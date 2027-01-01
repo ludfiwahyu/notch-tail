@@ -183,9 +183,7 @@ impl LyricView {
         let mut added = Vec::new();
         change(None, || {
             for shown in &content.lines {
-                let same = |block: &Block| {
-                    block.index == shown.index && block.line.text == shown.line.text
-                };
+                let same = |block: &Block| shown.is_written(block.index, &block.line);
                 let mut block = match old.iter().position(same) {
                     Some(position) => old.remove(position),
                     None => {
@@ -214,12 +212,16 @@ impl LyricView {
             &after,
             distances(style, before_length, after_length),
         );
+        let opacity = |block: &Block| if block.slot == 0 { 1.0 } else { NEXT_OPACITY };
         change(None, || {
             for block in blocks.iter().filter(|block| added.contains(&block.index)) {
                 // Masuk dari tempat yang membuatnya sampai bersama baris yang lain.
                 let from = Point::new(block.spot.x - distance.x, block.spot.y - distance.y);
                 let from = if animated { from } else { block.spot };
-                block.place(from, stack.scale(block.slot), 0.0);
+                // Yang ditulis ulang di tempatnya, misalnya tanpa pinyin, tidak berkedip.
+                let was_there = before.iter().any(|(index, _)| *index == block.index);
+                let opacity = if was_there { opacity(block) } else { 0.0 };
+                block.place(from, stack.scale(block.slot), opacity);
                 self.strip.addSublayer(&block.layer);
             }
         });
@@ -231,8 +233,7 @@ impl LyricView {
         change(animated.then_some(ROLL), || {
             self.strip.setPosition(NSPoint::ZERO);
             for block in blocks.iter() {
-                let opacity = if block.slot == 0 { 1.0 } else { NEXT_OPACITY };
-                block.place(block.spot, stack.scale(block.slot), opacity);
+                block.place(block.spot, stack.scale(block.slot), opacity(block));
             }
             for block in &old {
                 let Point { x, y } = block.spot;

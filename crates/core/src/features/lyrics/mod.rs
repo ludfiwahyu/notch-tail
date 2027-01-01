@@ -45,6 +45,14 @@ pub struct Shown {
     pub line: Line,
 }
 
+impl Shown {
+    /// Baris ini sama dengan `line` di urutan `index` yang sudah ditulis. Artinya boleh berbeda,
+    /// karena bisa datang belakangan.
+    pub fn is_written(&self, index: usize, line: &Line) -> bool {
+        self.index == index && self.line.text == line.text && self.line.pinyin == line.pinyin
+    }
+}
+
 /// Lirik yang tampil. `pinyin` dan `meaning` menyediakan tempat selama satu lagu, supaya baris
 /// tidak bergeser saat salah satunya tidak punya pinyin atau artinya belum selesai diterjemahkan.
 #[derive(Clone, Debug, Default, PartialEq)]

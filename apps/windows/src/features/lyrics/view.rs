@@ -134,8 +134,7 @@ impl LyricView {
         let before_length = length(style, stack, spans(&old));
         let mut added = Vec::new();
         for shown in &self.content.lines {
-            let same =
-                |block: &Block| block.index == shown.index && block.line.text == shown.line.text;
+            let same = |block: &Block| shown.is_written(block.index, &block.line);
             let mut block = if let Some(position) = old.iter().position(same) {
                 old.remove(position)
             } else {
@@ -174,20 +173,24 @@ impl LyricView {
             let promoted = shown.slot < block.slot;
             block.slot = shown.slot;
             let scale = stack.scale(block.slot);
+            let opacity = if block.slot == 0 {
+                1.0
+            } else {
+                f64::from(NEXT_OPACITY)
+            };
             let is_new = added.contains(&block.index);
             if is_new {
                 // Masuk dari tempat yang membuatnya sampai bersama baris yang lain.
                 let from = Point::new(spot.x - distance.x, spot.y - distance.y);
                 block.spot = Animated::new(if animated { from } else { spot }, now);
                 block.scale = Animated::new(scale, now);
+                // Yang ditulis ulang di tempatnya, misalnya tanpa pinyin, tidak berkedip.
+                if before.iter().any(|(index, _)| *index == block.index) {
+                    block.opacity = Animated::new(opacity, now);
+                }
             }
             block.spot.go(spot, curve, now);
             block.scale.go(scale, curve, now);
-            let opacity = if block.slot == 0 {
-                1.0
-            } else {
-                f64::from(NEXT_OPACITY)
-            };
             block.opacity.go(opacity, curve, now);
             // Di bawah baris yang baru naik masih ada baris berikutnya, jadi artinya menunggu
             // sampai guliran selesai.
@@ -443,6 +446,25 @@ mod tests {
         assert!(view.blocks[1].spot.at(end).y > 0.0);
         view.show(&writer, &style, &second, 0.0, end).unwrap();
         assert!(view.leaving.is_empty(), "sudah dilepas");
+    }
+
+    #[test]
+    fn hidden_pinyin_leaves_the_lines_at_once() {
+        let (writer, now) = (Writer::new().unwrap(), Instant::now());
+        let style = style(&Settings::default(), 500.0);
+        let mut view = LyricView::new(now);
+        let with = content(&[line(0, 0, "故事的小黄花"), line(1, 1, "从出生那年就飘着")]);
+        let mut without = with.clone();
+        without.pinyin = false;
+        for shown in &mut without.lines {
+            shown.line.pinyin = None;
+        }
+        for (content, rows) in [(&with, 2), (&without, 1), (&with, 2)] {
+            assert!(view.show(&writer, &style, content, 0.0, now).unwrap());
+            let written: Vec<_> = view.blocks.iter().map(|block| block.rows.len()).collect();
+            assert_eq!(written, [rows, rows]);
+            assert!(view.leaving.is_empty() && !view.is_moving(now));
+        }
     }
 
     #[test]
