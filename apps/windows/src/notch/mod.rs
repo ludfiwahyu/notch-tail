@@ -98,6 +98,8 @@ pub struct Notch {
     pressed: Option<Action>,
     /// Posisi lagu yang sedang dituju slider.
     dragged: Option<i64>,
+    /// Menunya sedang terbuka, jadi notch yang terbuka tidak ditutup.
+    pub menu_open: bool,
     playing: Linger,
     singing: Linger,
     /// ID lagu terakhir.
@@ -132,6 +134,7 @@ impl Notch {
             clicked: false,
             pressed: None,
             dragged: None,
+            menu_open: false,
             playing: Linger::default(),
             singing: Linger::default(),
             heard: String::new(),
@@ -338,7 +341,7 @@ impl Notch {
             Pointer {
                 inside,
                 clicked,
-                hold: dragging && self.hover.open,
+                hold: (dragging || self.menu_open) && self.hover.open,
                 delay: settings
                     .open_on_hover
                     .then(|| Duration::from_secs_f64(settings.hover_delay)),

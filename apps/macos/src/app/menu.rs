@@ -7,45 +7,17 @@ use objc2_app_kit::{NSControlStateValueOn, NSMenu, NSMenuItem};
 use objc2_foundation::{NSString, ns_string};
 
 use super::Controller;
+use crate::features::update::{Status, Version};
 use crate::settings::Toggle;
-use notch_tail_core::features::music::sync::{Lyrics, Translation};
-use notch_tail_core::strings::Strings;
 
 impl Controller {
-    /// Lagu yang sedang diputar serta keadaan lirik dan terjemahannya.
-    fn status(&self, text: &Strings) -> Vec<String> {
-        let state = self.ivars().sync.lock().unwrap();
-        if !state.is_permitted() {
-            return vec![text.not_permitted.into()];
-        }
-        let Some(track) = state.playback().map(|song| &song.track) else {
-            return vec![text.nothing_playing.into()];
-        };
-        let lyrics = match state.lyrics {
-            Lyrics::Searching => text.searching.into(),
-            Lyrics::Offline => text.offline.into(),
-            Lyrics::NotFound => text.not_found.into(),
-            Lyrics::Found(Some(service)) => format!("{} {service}", text.lyrics_from),
-            Lyrics::Found(None) => text.edited_lyrics.into(),
-        };
-        let translation = match state.translation {
-            Translation::Idle => None,
-            Translation::Running { done, total } => {
-                Some(format!("{} {done}/{total}", text.translating))
-            }
-            Translation::NotInstalled => Some(text.translation_not_installed.into()),
-            Translation::Failed => Some(text.translation_failed.into()),
-        };
-        let song = format!("{} — {}", track.name, track.artist);
-        [song, lyrics].into_iter().chain(translation).collect()
-    }
-
     pub(super) fn fill_menu(&self, menu: &NSMenu) {
         let mtm = self.mtm();
         let settings = self.ivars().settings.borrow();
         let text = settings.language.strings();
         menu.removeAllItems();
-        for status in self.status(text) {
+        let status = self.ivars().sync.lock().unwrap().status(text);
+        for status in status {
             add_inactive_item(menu, &status);
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -80,6 +52,17 @@ impl Controller {
         }
 
         menu.addItem(&NSMenuItem::separatorItem(mtm));
+        let update = self.ivars().updater.status();
+        if let Some(note) = update.note(text) {
+            add_inactive_item(menu, &note);
+        }
+        if matches!(update, Status::Ready(_)) {
+            self.add_item(menu, text.update.restart, sel!(reopen:), false);
+        } else if Version::current().is_some()
+            && !matches!(update, Status::Checking | Status::Downloading(_))
+        {
+            self.add_item(menu, text.update.check, sel!(checkUpdate:), false);
+        }
         self.add_item(menu, text.settings, sel!(openSettings:), false)
             .setKeyEquivalent(ns_string!(","));
         // SAFETY: tanpa target, `terminate:` sampai ke NSApplication.

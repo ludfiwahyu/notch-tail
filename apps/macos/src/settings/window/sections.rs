@@ -9,6 +9,7 @@ use super::{Facts, Section, position};
 use crate::app::AUTHOR_URL;
 use crate::features::calendar::{Access, List};
 use crate::features::shelf::view::service_names;
+use crate::features::update;
 use crate::settings::shortcuts::Recorder;
 use crate::settings::{
     Choice, Control, Height, Language, Meaning, Number, ShortcutAction, Source, Toggle,
@@ -306,7 +307,8 @@ impl Form<'_> {
             self.push(&row, true);
         }
         self.fact(text.app_name, "Notch Tail");
-        self.fact(text.version, env!("CARGO_PKG_VERSION"));
+        self.fact(text.version, &update::version_name());
+        self.toggle(Toggle::AutoUpdate);
         let address = AUTHOR_URL.trim_start_matches("https://");
         let link = self.button(text.created_by, address, sel!(openAuthor:));
         link.setBordered(false);

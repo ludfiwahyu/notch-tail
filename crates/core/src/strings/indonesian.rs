@@ -1,6 +1,6 @@
 //! Teks bahasa Indonesia.
 
-use super::{Groups, Strings};
+use super::{Groups, Strings, Update};
 
 pub const INDONESIAN: Strings = Strings {
     nothing_playing: "Tidak ada lagu yang diputar",
@@ -23,6 +23,17 @@ pub const INDONESIAN: Strings = Strings {
     edit_lyrics: "Edit Lirik…",
     refetch_lyrics: "Ambil Ulang Lirik",
     settings: "Pengaturan…",
+    open_at_login: "Buka Saat Login",
+    update: Update {
+        automatic: "Perbarui Otomatis",
+        check: "Cek Pembaruan",
+        checking: "Mencari versi baru…",
+        up_to_date: "Sudah versi terbaru",
+        downloading: "Mengunduh versi",
+        ready: "siap dipakai",
+        restart: "Buka Ulang dengan Versi Baru",
+        failed: "Pembaruan gagal",
+    },
     quit: "Keluar",
 
     settings_title: "Pengaturan Notch Tail",
@@ -122,6 +133,7 @@ pub const INDONESIAN: Strings = Strings {
         "Tampilkan juga baris berikutnya",
         "Perkecil baris berikutnya",
         "Lepas lirik dari notch (melayang)",
+        "Perbarui otomatis saat ada versi baru",
     ],
 
     drop_here: "Taruh file di sini",

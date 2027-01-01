@@ -60,6 +60,7 @@ pub enum Toggle {
     ClosedNext,
     SmallerNext,
     Overlay,
+    AutoUpdate,
 }
 
 /// Pengaturan yang dipilih dari daftar tetap.
@@ -92,7 +93,7 @@ pub enum Number {
 }
 
 impl Toggle {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::ClosedLyrics,
         Self::Pinyin,
         Self::Glow,
@@ -141,6 +142,7 @@ impl Toggle {
         Self::ClosedNext,
         Self::SmallerNext,
         Self::Overlay,
+        Self::AutoUpdate,
     ];
 
     pub fn of(self, settings: &mut Settings) -> &mut bool {
@@ -193,6 +195,7 @@ impl Toggle {
             Self::ClosedNext => &mut settings.closed_next,
             Self::SmallerNext => &mut settings.smaller_next,
             Self::Overlay => &mut settings.overlay,
+            Self::AutoUpdate => &mut settings.auto_update,
         }
     }
 

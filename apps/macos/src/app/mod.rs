@@ -33,6 +33,8 @@ use crate::features::lyrics::editor::Editor;
 use crate::features::lyrics::overlay::Overlay;
 use crate::features::music::{self, Command, Playback};
 use crate::features::shelf::view::{Store, service_names};
+use crate::features::update::swap::{self, Quiet};
+use crate::features::update::{self, Bundle, Status, Updater, Version};
 use crate::notch::geometry::Tab;
 use crate::notch::{Notch, displays};
 use crate::settings::shortcuts::{Recorder, Shortcuts};
@@ -91,6 +93,10 @@ pub struct Ivars {
     commands: Sender<Command>,
     /// Tempat lirik dan artinya disimpan.
     cache_dir: PathBuf,
+    updater: Updater,
+    quiet: RefCell<Quiet>,
+    /// Aplikasinya dibuka lagi setelah keluar, dengan versi yang baru dipasang.
+    reopens: Cell<bool>,
 }
 
 define_class!(
@@ -139,6 +145,7 @@ define_class!(
                 overlay.update(&state, &settings, shows_lyrics, hidden);
             }
             self.follow_editor();
+            self.follow_update(now);
             if keys_changed || lists_changed {
                 self.refill_preferences();
             }
@@ -320,6 +327,10 @@ define_class!(
             }
             if toggle.is_for_hud() {
                 self.first_notch().show_level(Kind::Volume, SAMPLE_LEVEL);
+            }
+            if toggle == Toggle::AutoUpdate {
+                let automatic = self.ivars().settings.borrow().auto_update;
+                self.ivars().updater.set_automatic(automatic);
             }
             // Dialog izinnya hanya muncul saat pengguna menyalakan HUD, bukan setiap aplikasi dibuka.
             if toggle == Toggle::Hud && self.ivars().settings.borrow().hud {
@@ -558,6 +569,16 @@ define_class!(
             }
         }
 
+        #[unsafe(method(checkUpdate:))]
+        fn check_update(&self, _sender: &AnyObject) {
+            self.ivars().updater.check_now();
+        }
+
+        #[unsafe(method(reopen:))]
+        fn reopen(&self, _sender: &AnyObject) {
+            self.open_new_version();
+        }
+
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: &AnyObject) {
             let ivars = self.ivars();
@@ -624,7 +645,18 @@ define_class!(
             if self.editor().is_none_or(|editor| editor.may_close()) {
                 NSApplicationTerminateReply::TerminateNow
             } else {
+                self.ivars().reopens.set(false);
                 NSApplicationTerminateReply::TerminateCancel
+            }
+        }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _notification: &NSNotification) {
+            if self.ivars().reopens.get()
+                && let Some(app) = Bundle::running()
+                && let Err(error) = app.open_after_exit()
+            {
+                eprintln!("versi baru gagal dibuka: {error}");
             }
         }
     }
@@ -676,6 +708,14 @@ impl Controller {
 
         let cache_dir = library.join("Caches/notch-tail");
         let (sync, commands) = sync::start(Arc::new(music::Mac), cache_dir.clone());
+        // Build lokal dan binary tanpa bundle tidak pernah memasang pembaruan.
+        let bundle = Bundle::running().filter(|_| Version::current().is_some());
+        if let Some(bundle) = &bundle {
+            swap::clean(bundle.old());
+        }
+        let current = bundle.is_some().then(Version::current).flatten();
+        let installer = Box::new(bundle.unwrap_or_default());
+        let updater = update::start(current, installer, settings.auto_update);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             notches: RefCell::default(),
             store: Store::load(settings_path.with_file_name("shelf.toml")),
@@ -697,6 +737,9 @@ impl Controller {
             sync,
             commands,
             cache_dir,
+            updater,
+            quiet: RefCell::default(),
+            reopens: Cell::default(),
         });
         // SAFETY: signature init milik NSObject.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -825,6 +868,26 @@ impl Controller {
         };
         let offset_ms = self.ivars().settings.borrow().offset_ms;
         editor.follow(playback.as_ref(), lyrics, offset_ms);
+    }
+
+    /// Membuka versi yang baru dipasang saat tidak ada lagu dan aplikasinya tidak dipakai.
+    fn follow_update(&self, now: Instant) {
+        let ivars = self.ivars();
+        let ready = ivars.settings.borrow().auto_update
+            && matches!(ivars.updater.status(), Status::Ready(_));
+        let playing = |state: &sync::State| state.playback().is_some_and(|song| song.playing);
+        let busy = playing(&ivars.sync.lock().unwrap())
+            || ivars.notches.borrow().iter().any(|notch| notch.is_open())
+            || ivars.preferences.get().is_some_and(Preferences::is_open)
+            || self.editor().is_some();
+        if ivars.quiet.borrow_mut().is_due(ready, busy, now) {
+            self.open_new_version();
+        }
+    }
+
+    fn open_new_version(&self) {
+        self.ivars().reopens.set(true);
+        NSApplication::sharedApplication(self.mtm()).terminate(None);
     }
 
     fn may_discard_lyrics(&self) -> bool {

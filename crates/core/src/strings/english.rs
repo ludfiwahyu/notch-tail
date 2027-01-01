@@ -1,6 +1,6 @@
 //! Teks bahasa Inggris.
 
-use super::{Groups, Strings};
+use super::{Groups, Strings, Update};
 
 pub const ENGLISH: Strings = Strings {
     nothing_playing: "Nothing playing",
@@ -23,6 +23,17 @@ pub const ENGLISH: Strings = Strings {
     edit_lyrics: "Edit Lyrics…",
     refetch_lyrics: "Fetch Lyrics Again",
     settings: "Settings…",
+    open_at_login: "Open at Login",
+    update: Update {
+        automatic: "Update Automatically",
+        check: "Check for Updates",
+        checking: "Looking for a new version…",
+        up_to_date: "This is the latest version",
+        downloading: "Downloading version",
+        ready: "is ready to use",
+        restart: "Reopen with the New Version",
+        failed: "Update failed",
+    },
     quit: "Quit",
 
     settings_title: "Notch Tail Settings",
@@ -122,6 +133,7 @@ pub const ENGLISH: Strings = Strings {
         "Also show the upcoming line",
         "Shrink upcoming lines",
         "Detach lyrics from the notch (floating)",
+        "Update automatically when a new version is released",
     ],
 
     drop_here: "Drop files here",

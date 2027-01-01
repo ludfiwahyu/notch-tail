@@ -103,6 +103,33 @@ impl State {
         self.artwork.as_ref().filter(|artwork| artwork.url == *url)
     }
 
+    /// Lagu yang sedang diputar serta keadaan lirik dan terjemahannya.
+    pub fn status(&self, text: &Strings) -> Vec<String> {
+        if !self.is_permitted() {
+            return vec![text.not_permitted.into()];
+        }
+        let Some(track) = self.playback().map(|song| &song.track) else {
+            return vec![text.nothing_playing.into()];
+        };
+        let lyrics = match self.lyrics {
+            Lyrics::Searching => text.searching.into(),
+            Lyrics::Offline => text.offline.into(),
+            Lyrics::NotFound => text.not_found.into(),
+            Lyrics::Found(Some(service)) => format!("{} {service}", text.lyrics_from),
+            Lyrics::Found(None) => text.edited_lyrics.into(),
+        };
+        let translation = match self.translation {
+            Translation::Idle => None,
+            Translation::Running { done, total } => {
+                Some(format!("{} {done}/{total}", text.translating))
+            }
+            Translation::NotInstalled => Some(text.translation_not_installed.into()),
+            Translation::Failed => Some(text.translation_failed.into()),
+        };
+        let song = format!("{} — {}", track.name, track.artist);
+        [song, lyrics].into_iter().chain(translation).collect()
+    }
+
     /// Langsung memakai posisi tujuan, tanpa menunggu pemutar melaporkannya.
     pub fn seek(&mut self, position_ms: i64) {
         if let Some(playback) = &mut self.playback {

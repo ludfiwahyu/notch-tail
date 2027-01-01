@@ -1,6 +1,7 @@
 //! Auto-update: mencari release baru di GitHub, mengunduhnya, memeriksa isinya, lalu menyerahkannya
 //! kepada platformnya untuk dipasang.
 
+pub mod swap;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +15,8 @@ use std::{fmt, thread};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+
+use crate::strings::Strings;
 
 /// Hanya release dari repo ini yang pernah dipasang.
 pub const ENDPOINT: &str = "https://api.github.com/repos/ludfiwahyu/notch-tail/releases/latest";
@@ -86,6 +89,21 @@ pub enum Status {
     /// Sudah terpasang, dan berlaku setelah aplikasinya dibuka lagi.
     Ready(Version),
     Failed(String),
+}
+
+impl Status {
+    /// Keterangannya di menu. `None` bila belum ada yang perlu diberitahukan.
+    pub fn note(&self, text: &Strings) -> Option<String> {
+        let text = &text.update;
+        Some(match self {
+            Self::Idle => return None,
+            Self::Checking => text.checking.into(),
+            Self::UpToDate => text.up_to_date.into(),
+            Self::Downloading(version) => format!("{} {version}…", text.downloading),
+            Self::Ready(version) => format!("{version} {}", text.ready),
+            Self::Failed(error) => format!("{}: {error}", text.failed),
+        })
+    }
 }
 
 enum Request {

@@ -31,6 +31,9 @@ pub struct Strings {
     pub edit_lyrics: &'static str,
     pub refetch_lyrics: &'static str,
     pub settings: &'static str,
+    /// Hanya di tray Windows. Di macOS pilihannya ada di jendela pengaturan, dengan teks `login`.
+    pub open_at_login: &'static str,
+    pub update: Update,
     pub quit: &'static str,
 
     // Jendela pengaturan.
@@ -83,7 +86,7 @@ pub struct Strings {
     /// Tombol pemutar ke-1 sampai ke-5.
     pub slot: &'static str,
     /// Urutannya sama dengan `Toggle::ALL`.
-    pub toggles: [&'static str; 48],
+    pub toggles: [&'static str; 49],
 
     // Rak file.
     pub drop_here: &'static str,
@@ -213,6 +216,21 @@ pub struct Strings {
 
     /// Lagu bukan favorit, dan favorit.
     pub favorite: [&'static str; 2],
+}
+
+/// Auto-update, di menu dan di jendela pengaturan.
+pub struct Update {
+    pub automatic: &'static str,
+    pub check: &'static str,
+    pub checking: &'static str,
+    pub up_to_date: &'static str,
+    /// Diikuti nomor versinya.
+    pub downloading: &'static str,
+    /// Didahului nomor versinya.
+    pub ready: &'static str,
+    pub restart: &'static str,
+    /// Diikuti penyebabnya.
+    pub failed: &'static str,
 }
 
 /// Judul kelompok di jendela pengaturan. Kelompok lain memakai judul yang sudah ada di `Strings`.

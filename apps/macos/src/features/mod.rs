@@ -8,3 +8,4 @@ pub mod lyrics;
 pub mod mirror;
 pub mod music;
 pub mod shelf;
+pub mod update;

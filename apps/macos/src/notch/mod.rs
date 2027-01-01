@@ -341,6 +341,10 @@ impl Notch {
         self.place.borrow().as_ref().map(|place| place.id.clone())
     }
 
+    pub fn is_open(&self) -> bool {
+        self.hover.get().open
+    }
+
     /// Kursor sedang di layar tempat notch ini berada.
     pub fn is_under_cursor(&self) -> bool {
         let NSPoint { x, y } = NSEvent::mouseLocation();
