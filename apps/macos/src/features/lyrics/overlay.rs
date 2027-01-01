@@ -180,7 +180,8 @@ impl Overlay {
             self.panel.orderOut(None);
         }
         let mouse = flipped(NSEvent::mouseLocation());
-        let covers = *visible && floating.frame(1.0).contains(mouse);
+        // Klik tembus ke aplikasi di belakangnya, kecuali diminta atau selama diseret dari notch.
+        let covers = settings.overlay_clickable && *visible && floating.frame(1.0).contains(mouse);
         let clickable = covers || floating.is_dragged();
         self.panel.setIgnoresMouseEvents(!clickable);
     }

@@ -47,6 +47,20 @@ impl Cover {
             Fullscreen::Player => player.is_some_and(|app| apps::belongs_to(window, app)),
         }
     }
+
+    /// Ada aplikasi layar penuh, menurut pemeriksaan terakhir di `hides`.
+    pub fn is_on(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// Seolah-olah `window` memenuhi layarnya.
+    #[cfg(test)]
+    pub fn of(window: HWND) -> Self {
+        Self {
+            window: Some(window),
+            checked_at: None,
+        }
+    }
 }
 
 /// Jendela yang sedang aktif, bila memenuhi seluruh `screen`.

@@ -86,6 +86,8 @@ struct Tick<'a> {
     preview: Option<Preview>,
     /// Ada aplikasi layar penuh, jadi notch yang tertutup tidak menampilkan lagu.
     hidden: bool,
+    /// Ada aplikasi layar penuh, apa pun pilihan pengguna untuk itu.
+    covered: bool,
     /// Jarak ikon menu bar dari tengah layar, bila ikonnya tampil.
     icon: Option<f64>,
     reduce_motion: bool,
@@ -509,16 +511,18 @@ impl Notch {
         *heard = (id.to_string(), playing);
     }
 
-    /// Dipanggil tiap tick. `icon` adalah jarak ikon menu bar dari tepi kanan layarnya, yang sama di
+    /// Dipanggil tiap tick. `fullscreen` berarti lagunya disembunyikan oleh aplikasi layar penuh, dan
+    /// ada aplikasi layar penuh. `icon` adalah jarak ikon menu bar dari tepi kanan layarnya, yang sama di
     /// semua layar.
     pub fn update(
         &self,
         state: &State,
         settings: &Settings,
         preview: Option<Preview>,
-        hidden: bool,
+        fullscreen: (bool, bool),
         icon: Option<f64>,
     ) {
+        let (hidden, covered) = fullscreen;
         let Some(place) = self.place.borrow().clone() else {
             return;
         };
@@ -528,6 +532,7 @@ impl Notch {
             place: &place,
             preview,
             hidden,
+            covered,
             icon: icon.map(|icon| place.screen.size.width / 2.0 - icon),
             reduce_motion: reduce_motion(),
             mouse: from_screen(NSEvent::mouseLocation(), place.screen),

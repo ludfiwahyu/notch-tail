@@ -16,6 +16,8 @@ use crate::strings::{LANGUAGE_NAMES, Strings};
 pub enum Choice {
     ClosedLyrics,
     Overlay,
+    /// Lirik yang melayang bisa diklik dan digeser.
+    OverlayClicks,
     Pinyin,
     Sooner,
     Later,
@@ -92,6 +94,16 @@ pub fn items(facts: Facts) -> Vec<Item> {
             Choice::Overlay,
             settings.overlay,
         ),
+    ];
+    if settings.overlay {
+        items.push(switch(
+            Icon::Move,
+            text.move_overlay,
+            Choice::OverlayClicks,
+            settings.overlay_clickable,
+        ));
+    }
+    items.extend([
         switch(Icon::Pinyin, "Pinyin", Choice::Pinyin, settings.pinyin),
         Item::Stepper {
             icon: Icon::Clock,
@@ -102,7 +114,7 @@ pub fn items(facts: Facts) -> Vec<Item> {
             },
             choices: [Choice::Later, Choice::Sooner],
         },
-    ];
+    ]);
     if facts.has_song {
         items.extend([
             entry(Icon::Edit, text.edit_lyrics, Choice::Edit),
@@ -291,6 +303,33 @@ mod tests {
             assert!(!found[..index].contains(choice), "{choice:?} dua kali");
         }
         assert_eq!(found.len(), 14, "{found:?}");
+    }
+
+    #[test]
+    fn floating_lyrics_can_be_made_movable_from_the_menu() {
+        for overlay in [true, false] {
+            let settings = Settings {
+                overlay,
+                ..Settings::default()
+            };
+            let items = items(Facts {
+                settings: &settings,
+                status: Vec::new(),
+                has_song: true,
+                opens_at_login: false,
+                update: &Status::Idle,
+                updatable: true,
+            });
+            let found = items.iter().find_map(|item| match item {
+                Item::Switch {
+                    choice: Choice::OverlayClicks,
+                    on,
+                    ..
+                } => Some(*on),
+                _ => None,
+            });
+            assert_eq!(found, overlay.then_some(false), "mati sejak awal");
+        }
     }
 
     #[test]

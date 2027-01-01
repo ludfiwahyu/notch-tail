@@ -766,7 +766,10 @@ impl Notch {
         };
         // Kursor di popup yang menutupi notch juga tidak membukanya.
         let covered = self.menu_open && !self.hover.open;
-        let inside = !passing && !covered && area.is_some_and(|area| area.contains(mouse));
+        // Di atas permainan, notch hanya dibuka lewat pintasan.
+        let through = settings.clicks_through(self.cover.is_on(), self.hover.open);
+        let inside =
+            !passing && !covered && !through && area.is_some_and(|area| area.contains(mouse));
         if carrying && inside {
             self.tab = Tab::Shelf;
             clicked |= !self.hover.open;
@@ -796,7 +799,7 @@ impl Notch {
         // Windows hanya menawarkan yang sedang dibawa ke jendela yang bisa diklik.
         let receives = settings.shelf && pressed && self.pressed_outside && near;
         self.panel
-            .set_clickable(inside || on_lyrics || held || receives);
+            .set_clickable(held || !through && (inside || on_lyrics || receives));
     }
 
     /// Menggulir ke bawah membuka notch, ke atas menutupnya. Mengembalikan `true` atau `false`

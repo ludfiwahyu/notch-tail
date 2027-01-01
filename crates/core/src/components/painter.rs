@@ -29,6 +29,8 @@ pub enum Icon {
     Link,
     Lyrics,
     More,
+    /// Panah ke empat arah.
+    Move,
     Music,
     Open,
     OpenWith,

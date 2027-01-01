@@ -37,6 +37,7 @@ fn glyph(icon: Icon) -> char {
         Icon::Music => '\u{ec4f}',
         Icon::Open => '\u{e8e5}',
         Icon::OpenWith => '\u{e7ac}',
+        Icon::Move => '\u{e7c2}',
         Icon::Overlay => '\u{e8a7}',
         Icon::Pause => '\u{e769}',
         Icon::Pdf => '\u{ea90}',

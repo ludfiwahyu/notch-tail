@@ -121,6 +121,7 @@ fn action(choice: Choice) -> (Sel, isize) {
     match choice {
         Choice::ClosedLyrics => toggle(Toggle::ClosedLyrics),
         Choice::Overlay => toggle(Toggle::Overlay),
+        Choice::OverlayClicks => toggle(Toggle::OverlayClicks),
         Choice::Pinyin => toggle(Toggle::Pinyin),
         Choice::AutoUpdate => toggle(Toggle::AutoUpdate),
         Choice::Sooner => (sel!(showSooner:), 0),

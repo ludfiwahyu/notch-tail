@@ -23,6 +23,8 @@ pub struct Strings {
     // Menu.
     pub closed_lyrics: &'static str,
     pub overlay: &'static str,
+    /// Pilihan di menu selama liriknya melayang.
+    pub move_overlay: &'static str,
     /// Melepas lirik dari notch, dan mengembalikannya.
     pub move_lyrics: [&'static str; 2],
     pub offset: &'static str,
@@ -85,7 +87,7 @@ pub struct Strings {
     /// Tombol pemutar ke-1 sampai ke-5.
     pub slot: &'static str,
     /// Urutannya sama dengan `Toggle::ALL`.
-    pub toggles: [&'static str; 48],
+    pub toggles: [&'static str; 50],
 
     // Rak file.
     pub drop_here: &'static str,

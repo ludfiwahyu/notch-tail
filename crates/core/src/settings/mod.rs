@@ -99,6 +99,8 @@ pub struct Settings {
     pub overlay_backdrop: f64,
     /// Titik tengah atas lirik yang melayang, dalam koordinat layar platformnya.
     pub overlay_position: Option<[f64; 2]>,
+    /// Lirik yang melayang bisa diklik dan digeser. Selain itu, klik tembus ke aplikasi di belakangnya.
+    pub overlay_clickable: bool,
     pub battery: bool,
     pub battery_percentage: bool,
     /// Keterangan di samping notch saat pengisi daya dipasang atau dilepas.
@@ -149,6 +151,8 @@ pub struct Settings {
     pub hide_in_recordings: bool,
     pub lock_screen: bool,
     pub fullscreen: Fullscreen,
+    /// Notch bisa diklik dan dibuka dengan kursor di atas aplikasi layar penuh.
+    pub fullscreen_clicks: bool,
     /// Urutannya sama dengan `ShortcutAction::ALL`.
     pub shortcuts: Vec<Shortcut>,
     /// Tab tampil walaupun rak kosong.
@@ -388,6 +392,7 @@ impl Default for Settings {
             overlay_font_size: 28.0,
             overlay_backdrop: 70.0,
             overlay_position: None,
+            overlay_clickable: false,
             battery: true,
             battery_percentage: true,
             power_notices: true,
@@ -420,6 +425,7 @@ impl Default for Settings {
             hide_in_recordings: false,
             lock_screen: false,
             fullscreen: Fullscreen::Player,
+            fullscreen_clicks: true,
             shortcuts: vec![Shortcut::default(); ShortcutAction::ALL.len()],
             always_tabs: true,
             gear: true,
@@ -491,6 +497,12 @@ impl Settings {
             Backdrop::Black => 1.0,
             Backdrop::Clear | Backdrop::Objects => self.backdrop_opacity / 100.0,
         }
+    }
+
+    /// Klik di notch tembus ke aplikasi di belakangnya. `covered` berarti aplikasi itu memenuhi
+    /// layarnya. Notch yang sudah terbuka, misalnya lewat pintasan, tetap bisa dipakai.
+    pub fn clicks_through(&self, covered: bool, open: bool) -> bool {
+        covered && !open && !self.fullscreen_clicks
     }
 
     /// Lirik tampil di notch yang tertutup.
@@ -634,6 +646,22 @@ impl From<Color> for String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn clicks_pass_through_only_over_a_fullscreen_app() {
+        let mut settings = Settings {
+            fullscreen_clicks: false,
+            ..Settings::default()
+        };
+        assert!(settings.clicks_through(true, false));
+        assert!(!settings.clicks_through(false, false));
+        assert!(
+            !settings.clicks_through(true, true),
+            "dibuka lewat pintasan"
+        );
+        settings.fullscreen_clicks = true;
+        assert!(!settings.clicks_through(true, false));
+    }
+
     fn temporary(name: &str) -> std::path::PathBuf {
         let name = format!("notch-tail-core-{name}-{}.toml", std::process::id());
         std::env::temp_dir().join(name)
@@ -771,6 +799,7 @@ mod tests {
             overlay_font_size: 40.0,
             overlay_backdrop: 25.0,
             overlay_position: Some([700.5, 300.0]),
+            overlay_clickable: true,
             battery: false,
             battery_percentage: false,
             power_notices: false,
@@ -803,6 +832,7 @@ mod tests {
             hide_in_recordings: true,
             lock_screen: true,
             fullscreen: Fullscreen::Never,
+            fullscreen_clicks: false,
             shortcuts: vec![
                 Shortcut::default(),
                 Shortcut {

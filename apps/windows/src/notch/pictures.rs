@@ -463,6 +463,41 @@ fn every_enabled_button_is_visible_and_clickable() {
 }
 
 #[test]
+fn clicks_pass_through_the_notch_over_a_fullscreen_app() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let mut settings = settings::defaults();
+    scenery.picture(&settings, false, AWAY);
+    let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+    let lyrics = layout.lyrics;
+    let places = [
+        Point::new(0.0, 5.0),
+        Point::new(lyrics.x + lyrics.width / 2.0, lyrics.y + 5.0),
+    ];
+    // Tombol mouse yang sedang ditekan pengguna mengubah hasilnya.
+    let clickable = |notch: &mut Notch, settings: &Settings, mouse| loop {
+        notch.hover = Hover::new(Instant::now());
+        notch.follow_mouse(mouse, settings, false, Instant::now());
+        if !window::is_pressed() {
+            break notch.panel.is_clickable();
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let notch = &mut scenery.notch;
+    for mouse in places {
+        assert!(clickable(notch, &settings, mouse), "tanpa layar penuh");
+    }
+    notch.cover = Cover::of(notch.panel.window);
+    for mouse in places {
+        assert!(!clickable(notch, &settings, mouse));
+        assert!(!notch.hover.inside, "tidak membuka notch");
+    }
+    settings.fullscreen_clicks = true;
+    for mouse in places {
+        assert!(clickable(notch, &settings, mouse), "diizinkan pengguna");
+    }
+}
+
+#[test]
 fn lyrics_can_be_dragged_out_of_the_notch() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
     for open in [true, false] {

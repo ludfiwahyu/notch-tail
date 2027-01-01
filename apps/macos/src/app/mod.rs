@@ -121,9 +121,11 @@ define_class!(
                 let state = ivars.sync.lock().unwrap();
                 let settings = ivars.settings.borrow();
                 for (index, notch) in notches.iter().enumerate() {
-                    let hidden = notch
-                        .display()
-                        .is_some_and(|display| self.is_hidden(&display, &state, &settings));
+                    let display = notch.display();
+                    let hidden = display
+                        .as_ref()
+                        .is_some_and(|display| self.is_hidden(display, &state, &settings));
+                    let covered = display.is_some_and(|display| self.is_covered(&display));
                     // Lirik yang melayang tidak ada di notch, jadi notch-nya tidak perlu terbuka.
                     let preview = if shows_lyrics && settings.overlay {
                         Some(Preview::Closed)
@@ -131,7 +133,7 @@ define_class!(
                         preview
                     };
                     let preview = preview.filter(|_| index == 0);
-                    notch.update(&state, &settings, preview, hidden, icon);
+                    notch.update(&state, &settings, preview, (hidden, covered), icon);
                     lists_changed |= settings.calendar && notch.calendar.follow();
                 }
                 let overlay = &ivars.overlay;

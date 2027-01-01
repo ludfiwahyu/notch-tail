@@ -101,6 +101,11 @@ impl Panel {
     }
 
     /// Selama `false`, klik sampai ke jendela di belakangnya.
+    #[cfg(test)]
+    pub fn is_clickable(&self) -> bool {
+        self.clickable.get()
+    }
+
     pub fn set_clickable(&self, clickable: bool) {
         if self.clickable.replace(clickable) == clickable {
             return;

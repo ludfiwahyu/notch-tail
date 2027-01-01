@@ -42,6 +42,8 @@ pub fn defaults() -> Settings {
         source: Source::NowPlaying,
         // Notch tidak menutupi permainan dan film.
         fullscreen: Fullscreen::Always,
+        // Bila dipilih tetap tampil, notch tidak menghalangi klik di dalam permainan.
+        fullscreen_clicks: false,
         plain_height: Height::Custom,
         // Ctrl+Alt+Shift+H dan Ctrl+Alt+Shift+I, yang hampir tidak pernah dipakai aplikasi lain.
         shortcuts: [(VK_H, "H"), (VK_I, "I")]

@@ -16,6 +16,7 @@ pub const INDONESIAN: Strings = Strings {
 
     closed_lyrics: "Lirik di Notch Tertutup",
     overlay: "Lirik Melayang",
+    move_overlay: "Lirik Melayang Bisa Digeser",
     move_lyrics: ["Lepas Lirik dari Notch", "Kembalikan Lirik ke Notch"],
     offset: "Offset Lirik",
     sooner: "+100 ms (lebih cepat)",
@@ -133,6 +134,8 @@ pub const INDONESIAN: Strings = Strings {
         "Perkecil baris berikutnya",
         "Lepas lirik dari notch (melayang)",
         "Perbarui otomatis saat ada versi baru",
+        "Bisa diklik dan digeser",
+        "Notch bisa diklik di atas aplikasi layar penuh",
     ],
 
     drop_here: "Taruh file di sini",
@@ -255,7 +258,7 @@ pub const INDONESIAN: Strings = Strings {
     roll_choices: ["Dari bawah ke atas", "Dari kanan ke kiri"],
     weight_choices: ["Tipis", "Normal", "Tebal"],
     backdrop_choices: ["Hitam", "Tembus pandang", "Hanya di belakang objek"],
-    overlay_hint: "Atau seret liriknya keluar dari notch. Seret lagi ke notch untuk mengembalikannya.",
+    overlay_hint: "Atau seret liriknya keluar dari notch. Klik di atasnya tembus ke aplikasi di belakangnya, kecuali pilihan di bawah ini menyala. Setelah itu, lirik bisa diseret, juga kembali ke notch.",
     any_app: "Aplikasi apa pun",
     youtube_hint: "Butuh aplikasi YouTube Music (th-ch) dengan plugin API Server",
     option_choices: ["Buka pengaturan sistem", "Tampilkan HUD", "Tidak ada"],

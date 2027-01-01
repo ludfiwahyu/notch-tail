@@ -16,6 +16,7 @@ pub const ENGLISH: Strings = Strings {
 
     closed_lyrics: "Lyrics in Closed Notch",
     overlay: "Floating Lyrics",
+    move_overlay: "Floating Lyrics Can Be Moved",
     move_lyrics: ["Detach Lyrics from Notch", "Return Lyrics to Notch"],
     offset: "Lyric Offset",
     sooner: "+100 ms (earlier)",
@@ -133,6 +134,8 @@ pub const ENGLISH: Strings = Strings {
         "Shrink upcoming lines",
         "Detach lyrics from the notch (floating)",
         "Update automatically when a new version is released",
+        "Can be clicked and moved",
+        "The notch can be clicked over full-screen apps",
     ],
 
     drop_here: "Drop files here",
@@ -255,7 +258,7 @@ pub const ENGLISH: Strings = Strings {
     roll_choices: ["Bottom to top", "Right to left"],
     weight_choices: ["Light", "Regular", "Bold"],
     backdrop_choices: ["Black", "See-through", "Only behind objects"],
-    overlay_hint: "Or drag the lyrics off the notch. Drag them back to the notch to return them.",
+    overlay_hint: "Or drag the lyrics off the notch. Clicks pass through them to the app behind, unless the option below is on. They can then be dragged, also back to the notch.",
     any_app: "Any app",
     youtube_hint: "Needs the YouTube Music app (th-ch) with its API Server plugin",
     option_choices: ["Open the system settings", "Show the HUD", "Nothing"],

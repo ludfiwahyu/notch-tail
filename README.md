@@ -45,13 +45,13 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 - **Tutup Notch Tail** di baris terakhir menu itu menutup aplikasinya.
 - **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil. Ikonnya bisa dimatikan di Pengaturan.
 - **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
-- Selama ada aplikasi layar penuh, notch menghilang.
+- Selama ada aplikasi layar penuh, notch menghilang. Dengan **Tetap tampil** di **Umum > Saat layar penuh**, notch tetap ada di atas game, tetapi klik tembus ke gamenya. Kursor yang lewat tidak membukanya, dan pintasannya tetap berfungsi. **Notch bisa diklik di atas aplikasi layar penuh** mengubahnya.
 
 Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Tombol yang tidak didukung pemutarnya berwarna abu-abu. Tombol volume mengatur volume pemutarnya saja, bukan volume Windows. Klik sampulnya untuk membuka pemutarnya.
 
 Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server** yang menyala, karena pemutar lain tidak menyediakannya di Windows.
 
-**Lirik melayang.** Seret lirik keluar dari notch untuk melepasnya, lalu geser ke mana saja. Seret kembali ke notch untuk mengembalikannya. Bisa juga lewat menu atau Pengaturan. Letaknya diingat.
+**Lirik melayang.** Seret lirik keluar dari notch untuk melepasnya, atau nyalakan lewat menu atau Pengaturan. Klik di atas lirik itu tembus ke aplikasi di belakangnya. Untuk menggesernya lagi atau menyeretnya kembali ke notch, nyalakan **Lirik Melayang Bisa Digeser** di menu. Letaknya diingat.
 
 **Baterai** laptop ada di kanan atas notch yang terbuka. Klik untuk melihat rinciannya. Keterangan singkat tampil saat pengisi daya dipasang atau dilepas.
 
@@ -91,7 +91,7 @@ Aplikasi tidak muncul di Dock. Kendalinya ada di notch dan di ikon daftar lagu d
 
 **Lirik salah atau tidak ketemu.** Tekan tombol panah melingkar di kanan atas notch yang terbuka. Lirik yang tersimpan dihapus, lalu dicari lagi di semua layanan. Jika hasilnya tetap salah, pilih sendiri lewat **Edit Lirik…**.
 
-**Lirik melayang.** Seret lirik keluar dari notch untuk melepasnya, lalu geser ke mana saja. Seret kembali ke notch untuk mengembalikannya. Bisa juga lewat klik kanan pada lirik, menu bar, atau Pengaturan. Letaknya diingat.
+**Lirik melayang.** Seret lirik keluar dari notch untuk melepasnya, atau nyalakan lewat klik kanan di notch, menu bar, atau Pengaturan. Klik di atas lirik itu tembus ke aplikasi di belakangnya. Untuk menggesernya lagi atau menyeretnya kembali ke notch, nyalakan **Lirik Melayang Bisa Digeser** di menu bar. Letaknya diingat.
 
 **Rak file.** Bawa file, tautan, atau teks ke notch untuk menitipkannya, lalu bawa keluar lagi ke aplikasi lain. Kotak di kiri langsung membagikan isinya, bawaannya lewat AirDrop. Klik kanan sebuah file untuk membukanya dengan aplikasi lain, Quick Look, mengompres, mengganti nama, atau mengolah gambar: hapus latar, ubah format, dan buat PDF. File hasilnya ditaruh di samping file aslinya.
 
@@ -113,7 +113,7 @@ Aplikasi tidak muncul di Dock. Kendalinya ada di notch dan di ikon daftar lagu d
 - **Perbarui Otomatis** dan **Cek Pembaruan**. Cek Pembaruan hanya aktif di aplikasi yang diunduh dari release.
 - **Tutup Notch Tail** di baris terakhir.
 
-Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tampil di layar utama. Layar lain bisa dipilih di Pengaturan. Selama pemutar musiknya memenuhi layar, notch hanya sebesar notch aslinya. Gerakan berpegas mati selama **Reduce Motion** di System Settings menyala.
+Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tampil di layar utama. Layar lain bisa dipilih di Pengaturan. Selama pemutar musiknya memenuhi layar, notch hanya sebesar notch aslinya. Matikan **Notch bisa diklik di atas aplikasi layar penuh** di **Umum** supaya notch tidak terbuka di atas game. Gerakan berpegas mati selama **Reduce Motion** di System Settings menyala.
 
 ### Pengaturan
 

@@ -89,7 +89,9 @@ impl Overlay {
         self.panel.show(self.surface.is_some());
         let visible = self.opacity.target() > 0.0;
         let scale = near(self.floating.top()).scale;
-        let covers = visible && self.floating.frame(scale).contains(cursor());
+        // Klik tembus ke aplikasi di belakangnya, kecuali diminta atau selama diseret dari notch.
+        let covers =
+            settings.overlay_clickable && visible && self.floating.frame(scale).contains(cursor());
         self.panel
             .set_clickable(covers || self.floating.is_dragged() || self.press.is_held());
         Ok(())

@@ -64,6 +64,8 @@ pub enum Toggle {
     SmallerNext,
     Overlay,
     AutoUpdate,
+    OverlayClicks,
+    FullscreenClicks,
 }
 
 /// Pengaturan yang dipilih dari daftar tetap.
@@ -102,7 +104,7 @@ pub enum Number {
 }
 
 impl Toggle {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 50] = [
         Self::ClosedLyrics,
         Self::Pinyin,
         Self::Glow,
@@ -151,6 +153,8 @@ impl Toggle {
         Self::SmallerNext,
         Self::Overlay,
         Self::AutoUpdate,
+        Self::OverlayClicks,
+        Self::FullscreenClicks,
     ];
 
     pub fn of(self, settings: &mut Settings) -> &mut bool {
@@ -203,6 +207,8 @@ impl Toggle {
             Self::SmallerNext => &mut settings.smaller_next,
             Self::Overlay => &mut settings.overlay,
             Self::AutoUpdate => &mut settings.auto_update,
+            Self::OverlayClicks => &mut settings.overlay_clickable,
+            Self::FullscreenClicks => &mut settings.fullscreen_clicks,
         }
     }
 
@@ -258,6 +264,9 @@ impl Toggle {
             | Self::HudOpen => settings.hud,
             Self::HudOpenPercentage => settings.hud && settings.hud_open,
             Self::ColoredBars => settings.closed_song,
+            Self::OverlayClicks => settings.overlay,
+            // Notch yang selalu sembunyi tidak ada di atas aplikasi layar penuh.
+            Self::FullscreenClicks => settings.fullscreen != Fullscreen::Always,
             // Bayangannya akan terlihat di balik latar yang tembus pandang.
             Self::Shadow => settings.backdrop == Backdrop::Black,
             Self::BigCorners => settings.backdrop != Backdrop::Objects,

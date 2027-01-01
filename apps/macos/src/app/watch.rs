@@ -101,11 +101,18 @@ impl Controller {
             return;
         }
         ivars.fullscreen_checked_at.set(Some(now));
+        let settings = ivars.settings.borrow();
         if let Some(spaces) = &ivars.spaces
-            && ivars.settings.borrow().fullscreen != Fullscreen::Never
+            && (settings.fullscreen != Fullscreen::Never || !settings.fullscreen_clicks)
         {
             ivars.fullscreen.replace(spaces.fullscreen());
         }
+    }
+
+    /// Layar itu sedang dipenuhi aplikasi.
+    pub(super) fn is_covered(&self, display: &str) -> bool {
+        let fullscreen = self.ivars().fullscreen.borrow();
+        fullscreen.iter().any(|space| space.is_on(display))
     }
 
     /// Lagu di layar itu disembunyikan, karena layarnya sedang dipenuhi aplikasi.

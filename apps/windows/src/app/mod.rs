@@ -972,6 +972,9 @@ impl App {
                 self.finish(leaving);
             }
             Choice::Overlay => self.change(|settings| settings.overlay = !settings.overlay),
+            Choice::OverlayClicks => self.change(|settings| {
+                settings.overlay_clickable = !settings.overlay_clickable;
+            }),
             Choice::Edit => self.open_editor(),
             Choice::Settings => self.open_settings(),
             Choice::BatterySettings => visit("ms-settings:batterysaver"),

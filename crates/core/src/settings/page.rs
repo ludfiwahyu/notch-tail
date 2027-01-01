@@ -547,7 +547,11 @@ impl Builder<'_> {
 
         self.group(text.groups.hiding);
         self.choice(Choice::Fullscreen);
-        self.toggles(&[Toggle::HideInRecordings, Toggle::LockScreen]);
+        self.toggles(&[
+            Toggle::FullscreenClicks,
+            Toggle::HideInRecordings,
+            Toggle::LockScreen,
+        ]);
     }
 
     fn behavior(&mut self) {
@@ -702,6 +706,7 @@ impl Builder<'_> {
             self.group(text.overlay);
             self.toggle(Toggle::Overlay);
             self.hint(text.overlay_hint);
+            self.toggle(Toggle::OverlayClicks);
             self.number(Number::OverlayFontSize);
             self.number(Number::OverlayBackdrop);
         }
