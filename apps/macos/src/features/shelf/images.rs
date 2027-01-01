@@ -21,64 +21,17 @@ use objc2_pdf_kit::{PDFDocument, PDFPage};
 use objc2_uniform_type_identifiers::{UTType, UTTypeImage};
 use objc2_vision::{VNGenerateForegroundInstanceMaskRequest, VNImageRequestHandler, VNRequest};
 
-use crate::features::shelf::{file_url, free_path};
+use crate::features::shelf::conversion::{Conversion, Format};
+use crate::features::shelf::{beside, file_url, pdf_path};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Format {
-    Png,
-    Jpeg,
-    Heic,
-    Tiff,
-    Bmp,
-}
-
-impl Format {
-    pub const ALL: [Self; 5] = [Self::Png, Self::Jpeg, Self::Heic, Self::Tiff, Self::Bmp];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Png => "PNG",
-            Self::Jpeg => "JPEG",
-            Self::Heic => "HEIC",
-            Self::Tiff => "TIFF",
-            Self::Bmp => "BMP",
-        }
+fn type_id(format: Format) -> &'static str {
+    match format {
+        Format::Png => "public.png",
+        Format::Jpeg => "public.jpeg",
+        Format::Heic => "public.heic",
+        Format::Tiff => "public.tiff",
+        Format::Bmp => "com.microsoft.bmp",
     }
-
-    fn type_id(self) -> &'static str {
-        match self {
-            Self::Png => "public.png",
-            Self::Jpeg => "public.jpeg",
-            Self::Heic => "public.heic",
-            Self::Tiff => "public.tiff",
-            Self::Bmp => "com.microsoft.bmp",
-        }
-    }
-
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Png => "png",
-            Self::Jpeg => "jpg",
-            Self::Heic => "heic",
-            Self::Tiff => "tiff",
-            Self::Bmp => "bmp",
-        }
-    }
-
-    /// Mutunya bisa dikurangi supaya filenya lebih kecil.
-    pub fn is_lossy(self) -> bool {
-        matches!(self, Self::Jpeg | Self::Heic)
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Conversion {
-    pub format: Format,
-    /// Antara 0 dan 1. Hanya untuk format yang `is_lossy`.
-    pub quality: f64,
-    /// Piksel di sisi terpanjang. Gambar yang lebih kecil tidak diperbesar.
-    pub max_size: Option<f64>,
-    pub keep_metadata: bool,
 }
 
 pub fn is_image(path: &Path) -> bool {
@@ -96,7 +49,7 @@ pub fn is_image(path: &Path) -> bool {
 pub fn convert(path: &Path, conversion: Conversion) -> Option<PathBuf> {
     let output = beside(path, conversion.format.extension())?;
     let source = open(path)?;
-    let kind = CFString::from_static_str(conversion.format.type_id());
+    let kind = CFString::from_static_str(type_id(conversion.format));
     let quality = CFNumber::new_f64(conversion.quality);
     // ImageIO memperbesar gambar yang lebih kecil dari batasnya.
     let longest = longest_side(&source)?;
@@ -127,10 +80,7 @@ pub fn convert(path: &Path, conversion: Conversion) -> Option<PathBuf> {
 
 /// Satu halaman untuk setiap gambar.
 pub fn create_pdf(paths: &[PathBuf]) -> Option<PathBuf> {
-    let output = match paths {
-        [path] => beside(path, "pdf")?,
-        _ => free_path(paths.first()?.parent()?, "Images", "pdf"),
-    };
+    let output = pdf_path(paths)?;
     // SAFETY: tanpa syarat, dan urutan halamannya selalu di akhir dokumen.
     unsafe {
         let document = PDFDocument::new();
@@ -179,11 +129,6 @@ pub fn remove_background(path: &Path) -> Option<PathBuf> {
             .ok()?;
     }
     Some(output)
-}
-
-fn beside(path: &Path, extension: &str) -> Option<PathBuf> {
-    let name = path.file_stem()?.to_string_lossy();
-    Some(free_path(path.parent()?, &name, extension))
 }
 
 fn open(path: &Path) -> Option<CFRetained<CGImageSource>> {

@@ -6,27 +6,46 @@ use crate::utils::drawing::{Font, Limit, Paint};
 /// Gambar kecil di menu dan tombol. Setiap platform memakai ikon bawaannya sendiri.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Icon {
+    Archive,
     Battery,
     Check,
     Clock,
+    /// Huruf dan gambar yang disalin.
+    Copy,
     Close,
     /// Tombol tutup di title bar.
     CloseWindow,
+    /// Objek yang dipisahkan dari latarnya.
+    Cutout,
+    Delete,
     Download,
     Edit,
+    Eye,
+    Folder,
     Globe,
+    Image,
+    Info,
     Less,
+    Link,
     Lyrics,
     More,
     Music,
+    Open,
+    OpenWith,
     Overlay,
     Pause,
+    Pdf,
     Pinyin,
     Play,
     Power,
+    /// Mutu gambar.
+    Quality,
     Refresh,
+    Rename,
+    Resize,
     Restart,
     Settings,
+    Share,
     Sync,
     Warning,
 }

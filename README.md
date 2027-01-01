@@ -234,6 +234,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
 | `features/mirror` | kapan kameranya menyala dan mati | membaca gambar kamera, tampilan cermin |
+| `features/shelf` | isi rak, yang dipilih, menu, letak isinya, pilihan ubah format | seret dan lepas, gambar kecil, menjalankan aksinya |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | lembar menu, pemilih warna, sakelar, tombol, batang gulir, title bar | jendela dan popup, tombol notch, slider, kotak teks, dan alat gambar untuk komponen `core` |

@@ -153,6 +153,7 @@ pub const INDONESIAN: Strings = Strings {
         "Salin Path",
         "Hapus dari Rak",
     ],
+    show_in_explorer: "Tampilkan di File Explorer",
     default_app: "bawaan",
     no_apps: "Tidak ada aplikasi yang cocok",
     other_app: "Lainnya…",

@@ -9,16 +9,14 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, ns_string};
 
-use crate::features::shelf::images::{Conversion, Format};
 use notch_tail_core::strings::Strings;
+
+pub use notch_tail_core::features::shelf::conversion::*;
 
 const FORM: NSSize = NSSize::new(360.0, 154.0);
 const LABEL_WIDTH: f64 = 100.0;
 const VALUE_WIDTH: f64 = 60.0;
 const ROW: f64 = 32.0;
-const QUALITY: f64 = 0.85;
-/// Sisi terpanjang untuk pilihan besar, sedang, dan kecil.
-const SIZES: [f64; 3] = [1280.0, 640.0, 320.0];
 
 pub struct Controls {
     format: Retained<NSPopUpButton>,
@@ -30,15 +28,15 @@ pub struct Controls {
 }
 
 define_class!(
-    // SAFETY: NSObject boleh di-subclass, dan Form tidak mengimplementasikan Drop.
+    // SAFETY: NSObject boleh di-subclass, dan Dialog tidak mengimplementasikan Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Controls]
-    struct Form;
+    struct Dialog;
 
-    unsafe impl NSObjectProtocol for Form {}
+    unsafe impl NSObjectProtocol for Dialog {}
 
-    impl Form {
+    impl Dialog {
         #[unsafe(method(changeConversion:))]
         fn change(&self, _sender: &AnyObject) {
             self.refresh();
@@ -46,7 +44,7 @@ define_class!(
     }
 );
 
-impl Form {
+impl Dialog {
     fn refresh(&self) {
         let controls = self.ivars();
         let lossy = self.format().is_lossy();
@@ -142,7 +140,7 @@ pub fn ask(mtm: MainThreadMarker, text: &Strings) -> Option<Conversion> {
     percent.setAlignment(NSTextAlignment::Right);
     place(&percent, 3, FORM.width - VALUE_WIDTH, VALUE_WIDTH);
 
-    let form = Form::alloc(mtm).set_ivars(Controls {
+    let form = Dialog::alloc(mtm).set_ivars(Controls {
         format,
         size,
         custom,
@@ -151,7 +149,7 @@ pub fn ask(mtm: MainThreadMarker, text: &Strings) -> Option<Conversion> {
         percent,
     });
     // SAFETY: signature init milik NSObject.
-    let form: Retained<Form> = unsafe { msg_send![super(form), init] };
+    let form: Retained<Dialog> = unsafe { msg_send![super(form), init] };
     let controls = form.ivars();
     let changing: [&NSControl; 3] = [&controls.format, &controls.size, &controls.quality];
     for control in changing {

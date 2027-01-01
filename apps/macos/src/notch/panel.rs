@@ -13,7 +13,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect};
 
-use crate::features::shelf::view::{Shelf, Target, accepted_types};
+use crate::features::shelf::strip::Target;
+use crate::features::shelf::view::{Shelf, accepted_types};
 use notch_tail_core::components::press::Press;
 use notch_tail_core::notch::geometry::Point;
 use notch_tail_core::notch::gesture::Swipe;
@@ -175,14 +176,9 @@ impl NotchView {
 
     fn follow_drag(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
         let state = self.ivars();
-        // Item dari rak ini sendiri tidak perlu dititipkan lagi, tetapi boleh lewat AirDrop.
         let own = info.draggingSource().is_some();
         let over = contains(state.share.get(), info.draggingLocation());
-        let target = match (over, own) {
-            (true, _) => Some(Target::Share),
-            (false, false) => Some(Target::Shelf),
-            (false, true) => None,
-        };
+        let target = Target::of(over, own);
         state.target.set(target);
         if target.is_some() {
             NSDragOperation::Copy

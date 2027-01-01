@@ -5,6 +5,7 @@ use objc2::DefinedClass;
 use super::*;
 use crate::features::lyrics;
 use crate::features::lyrics::Content;
+use crate::features::shelf::strip::has_tabs;
 use crate::notch::displays::Place;
 use crate::notch::geometry::{Body, Columns, InWindow, Layout, NOTE_HEIGHT, Tab};
 use crate::settings::{Preview, Settings, Source};
@@ -25,7 +26,7 @@ impl Notch {
         } = tick;
         let text = settings.language.strings();
         let tab = self.tab.get();
-        let tabs = settings.shelf && (settings.always_tabs || !self.shelf.is_empty());
+        let tabs = has_tabs(settings, self.shelf.is_empty());
         let hud = settings.hud_open && self.hud.is_active(now);
         let battery = self.battery.get().battery();
         let lyrics = state.playback().map(|_| state.lyrics);

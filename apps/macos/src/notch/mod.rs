@@ -42,6 +42,7 @@ use crate::features::music::artwork::{self, Artwork};
 use crate::features::music::peek::Peek;
 use crate::features::music::view::PlayerView;
 use crate::features::music::visualizer::Visualizer;
+use crate::features::shelf::strip::next_tab;
 use crate::features::shelf::view::{Options, Shelf, Store};
 use crate::notch::displays::Place;
 use crate::notch::geometry::{
@@ -499,10 +500,10 @@ impl Notch {
         } else if was_open && !hover.open {
             self.mirror.stop();
         }
-        if settings.shelf && !hover.open && !settings.remember_tab {
-            let shelf_first = settings.open_shelf && !self.shelf.is_empty();
+        if !hover.open {
+            let last = self.tab.get();
             self.tab
-                .set(if shelf_first { Tab::Shelf } else { Tab::Player });
+                .set(next_tab(last, settings, self.shelf.is_empty()));
         }
         self.shelf.options.set(Options {
             copy_only: settings.copy_on_drag,

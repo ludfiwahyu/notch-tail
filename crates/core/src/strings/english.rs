@@ -153,6 +153,7 @@ pub const ENGLISH: Strings = Strings {
         "Copy Path",
         "Remove from Shelf",
     ],
+    show_in_explorer: "Show in File Explorer",
     default_app: "default",
     no_apps: "No compatible apps found",
     other_app: "Other…",

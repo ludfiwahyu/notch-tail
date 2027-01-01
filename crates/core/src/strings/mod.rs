@@ -93,6 +93,8 @@ pub struct Strings {
     /// Buka, buka dengan, tampilkan di Finder, pratinjau, bagikan, gambar, hapus latar, ubah format,
     /// buat PDF, kompres, ganti nama, salin, salin path, hapus.
     pub shelf_menu: [&'static str; 14],
+    /// Pengganti "tampilkan di Finder" di Windows.
+    pub show_in_explorer: &'static str,
     pub default_app: &'static str,
     pub no_apps: &'static str,
     pub other_app: &'static str,

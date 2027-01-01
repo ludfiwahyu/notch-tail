@@ -43,19 +43,19 @@ use crate::components::button::IconButton;
 use crate::components::label::Label;
 use crate::features::shelf::conversion;
 use crate::features::shelf::images;
+use crate::features::shelf::menu::{self, Action, Chosen, Entry};
 use crate::features::shelf::quick_look::QuickLook;
-use crate::features::shelf::{self, Item, file_url, free_path};
+use crate::features::shelf::strip::{
+    DASH, DASH_WIDTH, ICON, ICON_TOP, ITEM, ITEM_GAP, PANEL_PADDING, RADII, Target,
+};
+use crate::features::shelf::{self, Item, Selection, TRACKER, archive_path, file_url};
 use crate::notch::geometry::{self, InWindow, Size};
 use crate::utils::animation::change;
 use crate::utils::drawing::medium;
 use crate::utils::drawing::{draw_text, image, rounded, symbol, text_size};
 use notch_tail_core::strings::Strings;
 
-const ITEM: NSSize = NSSize::new(115.0, 108.0);
-const ITEM_GAP: f64 = 8.0;
-const ICON: f64 = 56.0;
-const PANEL_PADDING: f64 = 8.0;
-const DASH_WIDTH: f64 = 3.0;
+const ITEM_SIZE: NSSize = NSSize::new(ITEM.width, ITEM.height);
 /// Kursor harus bergeser sejauh ini sebelum item ikut terbawa.
 const DRAG_DISTANCE: f64 = 3.0;
 
@@ -134,7 +134,7 @@ define_class!(
         fn menu_for_event(&self, _event: &NSEvent) -> Option<Retained<NSMenu>> {
             let shelf = self.ivars().shelf.upgrade();
             shelf.map(|shelf| {
-                if !shelf.selected.borrow().contains(&self.ivars().id) {
+                if !shelf.selected.borrow().contains(self.ivars().id) {
                     shelf.select(self.ivars().id, false);
                 }
                 self.menu(&shelf)
@@ -238,7 +238,8 @@ define_class!(
         fn compress_items(&self, _sender: &AnyObject) {
             self.with_shelf(|shelf| {
                 if let Some(archive) = compress(&shelf.selected_paths()) {
-                    shelf.add(vec![Item::file(archive)]);
+                    let item = shelf.store.shelf.borrow().file(archive);
+                    shelf.add(vec![item]);
                 }
             });
         }
@@ -246,7 +247,7 @@ define_class!(
         #[unsafe(method(removeItems:))]
         fn remove_items(&self, _sender: &AnyObject) {
             self.with_shelf(|shelf| {
-                let ids = shelf.selected.borrow().clone();
+                let ids = shelf.selected.borrow().ids().clone();
                 shelf.remove(&ids);
             });
         }
@@ -298,7 +299,7 @@ impl ItemView {
             id,
             pressed: RefCell::default(),
         });
-        let frame = NSRect::new(NSPoint::ZERO, ITEM);
+        let frame = NSRect::new(NSPoint::ZERO, ITEM_SIZE);
         // SAFETY: signature init milik NSView.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         this.setWantsLayer(true);
@@ -307,7 +308,7 @@ impl ItemView {
         let picture = NSImageView::imageViewWithImage(&shelf.store.picture(item), mtm);
         picture.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
         picture.setFrame(NSRect::new(
-            NSPoint::new((ITEM.width - ICON) / 2.0, ITEM.height - 10.0 - ICON),
+            NSPoint::new((ITEM.width - ICON) / 2.0, ITEM.height - ICON_TOP - ICON),
             NSSize::new(ICON, ICON),
         ));
         this.addSubview(&picture);
@@ -357,7 +358,7 @@ impl ItemView {
         let Some(shelf) = self.ivars().shelf.upgrade() else {
             return;
         };
-        shelf.dragged.replace(shelf.selected.borrow().clone());
+        shelf.dragged.replace(shelf.selected.borrow().ids().clone());
         let items: Vec<_> = shelf
             .selected_items()
             .iter()
@@ -372,7 +373,7 @@ impl ItemView {
                 let size = NSSize::new(width * scale, height * scale);
                 let place = NSPoint::new(
                     (ITEM.width - size.width) / 2.0,
-                    ITEM.height - 10.0 - (ICON + size.height) / 2.0,
+                    ITEM.height - ICON_TOP - (ICON + size.height) / 2.0,
                 );
                 let frame = NSRect::new(place, size);
                 // SAFETY: isi gambar drag boleh berupa NSImage.
@@ -389,58 +390,38 @@ impl ItemView {
 
     fn menu(&self, shelf: &Shelf) -> Retained<NSMenu> {
         let text = shelf.text.get();
-        let has_files = !shelf.selected_paths().is_empty();
-        let images = shelf.selected_images().len();
         let menu = NSMenu::new(self.mtm());
-        let add = |title: &str, action: Sel| self.add_to(&menu, title, Some(action));
-        let [
-            open,
-            open_with,
-            reveal,
-            preview,
-            share,
-            image,
-            remove_background,
-            convert,
-            create_pdf,
-            compress,
-            rename,
-            copy,
-            copy_path,
-            remove,
-        ] = text.shelf_menu;
-        add(open, sel!(openItems:));
-        if let Some(url) = shelf.url_to_open(self.ivars().id) {
-            self.add_to(&menu, open_with, None)
-                .setSubmenu(Some(&self.apps_menu(&url, text)));
-        }
-        if has_files {
-            add(reveal, sel!(revealItems:));
-            add(preview, sel!(previewItems:));
-        }
-        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        add(share, sel!(shareItems:));
-        if images > 0 {
-            let submenu = NSMenu::new(self.mtm());
-            if images == 1 {
-                self.add_to(&submenu, remove_background, Some(sel!(removeBackground:)));
-                self.add_to(&submenu, convert, Some(sel!(convertImage:)));
-            }
-            self.add_to(&submenu, create_pdf, Some(sel!(createPdf:)));
-            self.add_to(&menu, image, None).setSubmenu(Some(&submenu));
-        }
-        if has_files {
-            add(compress, sel!(compressItems:));
-            if shelf.selected.borrow().len() == 1 {
-                add(rename, sel!(renameItem:));
+        let chosen = Chosen {
+            items: shelf.selected.borrow().ids().len(),
+            files: shelf.selected_paths().len(),
+            images: shelf.selected_images().len(),
+            opens: shelf.url_to_open(self.ivars().id).is_some(),
+        };
+        let add = |menu: &NSMenu, action: Action| {
+            let title = action.title(&menu::Platform::COMPLETE, text);
+            self.add_to(menu, title, selector(action))
+        };
+        for entry in menu::entries(chosen, &menu::Platform::COMPLETE) {
+            match entry {
+                Entry::Line => menu.addItem(&NSMenuItem::separatorItem(self.mtm())),
+                Entry::Action(action) => {
+                    let item = add(&menu, action);
+                    if let (Action::OpenWith, Some(url)) =
+                        (action, shelf.url_to_open(self.ivars().id))
+                    {
+                        item.setSubmenu(Some(&self.apps_menu(&url, text)));
+                    }
+                }
+                Entry::Images(actions) => {
+                    let submenu = NSMenu::new(self.mtm());
+                    for action in actions {
+                        add(&submenu, action);
+                    }
+                    self.add_to(&menu, menu::images_title(text), None)
+                        .setSubmenu(Some(&submenu));
+                }
             }
         }
-        add(copy, sel!(copyItems:));
-        if has_files {
-            add(copy_path, sel!(copyPaths:));
-        }
-        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        add(remove, sel!(removeItems:));
         menu
     }
 
@@ -495,6 +476,25 @@ impl ItemView {
     }
 }
 
+/// Method ItemView untuk aksi itu. `None` berarti isinya submenu.
+fn selector(action: Action) -> Option<Sel> {
+    Some(match action {
+        Action::Open => sel!(openItems:),
+        Action::OpenWith => return None,
+        Action::Reveal => sel!(revealItems:),
+        Action::Preview => sel!(previewItems:),
+        Action::Share => sel!(shareItems:),
+        Action::RemoveBackground => sel!(removeBackground:),
+        Action::Convert => sel!(convertImage:),
+        Action::CreatePdf => sel!(createPdf:),
+        Action::Compress => sel!(compressItems:),
+        Action::Rename => sel!(renameItem:),
+        Action::Copy => sel!(copyItems:),
+        Action::CopyPaths => sel!(copyPaths:),
+        Action::Remove => sel!(removeItems:),
+    })
+}
+
 /// Nama aplikasi menurut nama bundelnya.
 fn app_name(path: &str) -> String {
     let name = Path::new(path).file_stem().unwrap_or_default();
@@ -503,11 +503,9 @@ fn app_name(path: &str) -> String {
 
 /// Isi rak, dipakai bersama oleh rak di semua layar.
 pub struct Store {
-    path: PathBuf,
-    items: RefCell<Vec<(u64, Item)>>,
-    next_id: Cell<u64>,
-    /// Bertambah setiap kali isinya berubah.
-    version: Cell<u64>,
+    shelf: RefCell<shelf::Store>,
+    /// Bertambah setiap kali ada gambar yang baru jadi.
+    pictures: Cell<u64>,
     /// Gambar isi setiap file. `None` selama masih dibuat, atau bila tidak bisa dibuat.
     thumbnails: RefCell<HashMap<PathBuf, Option<Retained<NSImage>>>>,
     /// Gambar yang baru jadi, dibuat di thread lain.
@@ -520,16 +518,18 @@ type Channel<T> = (Sender<T>, Receiver<T>);
 
 impl Store {
     pub fn load(path: PathBuf) -> Rc<Self> {
-        let items: Vec<_> = (0..).zip(shelf::load(&path)).collect();
         Rc::new(Self {
-            path,
-            next_id: Cell::new(items.len() as u64),
-            items: RefCell::new(items),
-            version: Cell::new(1),
+            shelf: RefCell::new(shelf::Store::load(path, TRACKER)),
+            pictures: Cell::default(),
             thumbnails: RefCell::default(),
             drawn: mpsc::channel(),
             finished: mpsc::channel(),
         })
+    }
+
+    /// Berubah setiap kali tampilannya harus disusun ulang.
+    fn version(&self) -> (u64, u64) {
+        (self.shelf.borrow().version(), self.pictures.get())
     }
 
     /// Gambar isi file bila sudah jadi, atau ikonnya.
@@ -552,7 +552,7 @@ impl Store {
             // Ukuran nol berarti sebesar pikselnya.
             let image = NSImage::initWithCGImage_size(NSImage::alloc(), &image, NSSize::ZERO);
             self.thumbnails.borrow_mut().insert(path, Some(image));
-            self.version.set(self.version.get() + 1);
+            self.pictures.set(self.pictures.get() + 1);
         }
     }
 }
@@ -590,9 +590,9 @@ fn draw_thumbnail(path: PathBuf, drawn: Sender<(PathBuf, Retained<CGImage>)>) {
 pub struct Shelf {
     store: Rc<Store>,
     /// `Store::version` yang sedang tampil.
-    version: Cell<u64>,
+    version: Cell<(u64, u64)>,
     views: RefCell<Vec<Retained<ItemView>>>,
-    selected: RefCell<HashSet<u64>>,
+    selected: RefCell<Selection>,
     /// Yang sedang dibawa ke aplikasi lain.
     dragged: RefCell<HashSet<u64>>,
     pub options: Cell<Options>,
@@ -629,7 +629,7 @@ impl Shelf {
             border.setLineWidth(DASH_WIDTH);
             border.setLineCap(ns_string!("round"));
             border.setLineDashPattern(Some(&NSArray::from_retained_slice(&[
-                objc2_foundation::NSNumber::new_f64(10.0),
+                objc2_foundation::NSNumber::new_f64(DASH),
             ])));
             border.setHidden(true);
             layers.addSublayer(&border);
@@ -676,12 +676,12 @@ impl Shelf {
 
     /// Dipanggil tiap tick. Isinya bisa berubah lewat rak di layar lain.
     pub fn follow(self: &Rc<Self>) {
-        let finished: Vec<_> = self.store.finished.1.try_iter().map(Item::file).collect();
+        let finished: Vec<_> = self.store.finished.1.try_iter().collect();
         if !finished.is_empty() {
-            self.add(finished);
+            self.add(self.files(finished));
         }
         self.store.receive_thumbnails();
-        let version = self.store.version.get();
+        let version = self.store.version();
         if self.version.replace(version) != version {
             self.rebuild();
         }
@@ -726,7 +726,12 @@ impl Shelf {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.store.items.borrow().is_empty()
+        self.store.shelf.borrow().is_empty()
+    }
+
+    fn files(&self, paths: Vec<PathBuf>) -> Vec<Item> {
+        let shelf = self.store.shelf.borrow();
+        paths.into_iter().map(|path| shelf.file(path)).collect()
     }
 
     pub fn place(&self, notch: Size, window: NSSize) {
@@ -735,8 +740,8 @@ impl Shelf {
         self.tile.setFrame(tile);
         change(None, || {
             for (border, rect, radius) in [
-                (&self.borders[0], tile, 12.0),
-                (&self.borders[1], panel, 16.0),
+                (&self.borders[0], tile, RADII[0]),
+                (&self.borders[1], panel, RADII[1]),
             ] {
                 let inset = DASH_WIDTH / 2.0;
                 let rect = NSRect::new(
@@ -795,7 +800,7 @@ impl Shelf {
 
     /// `true` bila isinya diterima.
     pub fn drop_on(self: &Rc<Self>, target: Target, pasteboard: &NSPasteboard) -> bool {
-        let items = read(pasteboard);
+        let items = read(pasteboard, &self.store.shelf.borrow());
         if items.is_empty() {
             return false;
         }
@@ -807,48 +812,18 @@ impl Shelf {
     }
 
     fn add(self: &Rc<Self>, new: Vec<Item>) {
-        {
-            let mut items = self.store.items.borrow_mut();
-            for item in new {
-                if !items.iter().any(|(_, old)| old.is_same(&item)) {
-                    let id = self.store.next_id.get();
-                    self.store.next_id.set(id + 1);
-                    items.push((id, item));
-                }
-            }
-        }
-        self.changed();
+        self.store.shelf.borrow_mut().add(new);
+        self.follow();
     }
 
     fn remove(self: &Rc<Self>, ids: &HashSet<u64>) {
-        let mut items = self.store.items.borrow_mut();
-        items.retain(|(id, _)| !ids.contains(id));
-        drop(items);
-        self.changed();
+        self.store.shelf.borrow_mut().remove(ids);
+        self.follow();
     }
 
     /// Mengikuti file yang dipindah, dan membuang yang sudah tidak ada.
     pub fn clean_up(self: &Rc<Self>) {
-        let changed = {
-            let mut items = self.store.items.borrow_mut();
-            let before = items.clone();
-            items.retain_mut(|(_, item)| item.locate());
-            *items != before
-        };
-        if changed {
-            self.changed();
-        }
-    }
-
-    fn changed(self: &Rc<Self>) {
-        let store = &self.store;
-        let items = store.items.borrow();
-        shelf::save(
-            &store.path,
-            items.iter().map(|(_, item)| item.clone()).collect(),
-        );
-        drop(items);
-        store.version.set(store.version.get() + 1);
+        self.store.shelf.borrow_mut().clean_up();
         self.follow();
     }
 
@@ -856,8 +831,9 @@ impl Shelf {
         for view in self.views.take() {
             view.removeFromSuperview();
         }
-        let items = self.store.items.borrow();
-        let views: Vec<_> = items
+        let shelf = self.store.shelf.borrow();
+        let views: Vec<_> = shelf
+            .items()
             .iter()
             .map(|(id, item)| {
                 let view = ItemView::new(self, *id, item);
@@ -866,13 +842,11 @@ impl Shelf {
             })
             .collect();
         self.views.replace(views);
-        self.selected
-            .borrow_mut()
-            .retain(|selected| items.iter().any(|(id, _)| id == selected));
-        self.empty.field.setHidden(!items.is_empty());
-        self.empty_icon.setHidden(!items.is_empty());
-        self.scroll.setHidden(items.is_empty());
-        drop(items);
+        self.selected.borrow_mut().follow(&shelf);
+        self.empty.field.setHidden(!shelf.is_empty());
+        self.empty_icon.setHidden(!shelf.is_empty());
+        self.scroll.setHidden(shelf.is_empty());
+        drop(shelf);
         self.arrange();
         self.show_selection();
     }
@@ -889,18 +863,7 @@ impl Shelf {
     }
 
     fn select(&self, id: u64, add: bool) {
-        {
-            let mut selected = self.selected.borrow_mut();
-            if add {
-                if !selected.remove(&id) {
-                    selected.insert(id);
-                }
-            } else if !selected.contains(&id) {
-                // Item yang sudah terpilih tetap terpilih bersama yang lain, supaya semuanya bisa
-                // dibawa sekaligus.
-                *selected = HashSet::from([id]);
-            }
-        }
+        self.selected.borrow_mut().select(id, add);
         self.show_selection();
     }
 
@@ -912,21 +875,16 @@ impl Shelf {
     fn show_selection(&self) {
         let selected = self.selected.borrow();
         for view in self.views.borrow().iter() {
-            view.set_selected(selected.contains(&view.ivars().id), &self.accent.borrow());
+            view.set_selected(selected.contains(view.ivars().id), &self.accent.borrow());
         }
     }
 
     fn selected_items(&self) -> Vec<Item> {
-        let selected = self.selected.borrow();
-        let items = self.store.items.borrow();
-        let chosen = items.iter().filter(|(id, _)| selected.contains(id));
-        chosen.map(|(_, item)| item.clone()).collect()
+        self.selected.borrow().items(&self.store.shelf.borrow())
     }
 
     fn selected_paths(&self) -> Vec<PathBuf> {
-        let items = self.selected_items();
-        let paths = items.iter().filter_map(Item::path);
-        paths.map(Path::to_path_buf).collect()
+        self.selected.borrow().paths(&self.store.shelf.borrow())
     }
 
     fn selected_images(&self) -> Vec<PathBuf> {
@@ -942,10 +900,10 @@ impl Shelf {
 
     /// Penentu pilihan aplikasi: item `id`, atau item terpilih pertama yang bisa dibuka.
     fn url_to_open(&self, id: u64) -> Option<Retained<NSURL>> {
-        let items = self.store.items.borrow();
-        let clicked = items.iter().find(|(item, _)| *item == id);
+        let shelf = self.store.shelf.borrow();
+        let clicked = shelf.get(id);
         clicked
-            .and_then(|(_, item)| to_open(item))
+            .and_then(to_open)
             .or_else(|| self.urls_to_open().into_iter().next())
     }
 
@@ -970,7 +928,8 @@ impl Shelf {
         // SAFETY: konstanta UniformTypeIdentifiers.
         panel.setAllowedContentTypes(&NSArray::from_slice(&[unsafe { UTTypeApplication }]));
         panel.setDirectoryURL(Some(&file_url(Path::new("/Applications"))));
-        panel.setPrompt(Some(&NSString::from_str(text.shelf_menu[0])));
+        let open = Action::Open.title(&menu::Platform::COMPLETE, text);
+        panel.setPrompt(Some(&NSString::from_str(open)));
         // SAFETY: tanpa target dan action.
         let always = unsafe {
             let title = NSString::from_str(text.always_open_with);
@@ -998,16 +957,17 @@ impl Shelf {
     }
 
     fn rename(self: &Rc<Self>, id: u64) {
-        let items = self.store.items.borrow();
-        let item = items.iter().find(|(item, _)| *item == id);
-        let Some(old) = item.and_then(|(_, item)| Some(item.path()?.to_path_buf())) else {
+        let shelf = self.store.shelf.borrow();
+        let old = shelf.get(id).and_then(Item::path).map(Path::to_path_buf);
+        drop(shelf);
+        let Some(old) = old else {
             return;
         };
-        drop(items);
         let mtm = self.root.mtm();
         let text = self.text.get();
         let panel = NSSavePanel::savePanel(mtm);
-        let title = NSString::from_str(text.shelf_menu[10].trim_end_matches('…'));
+        let title = Action::Rename.title(&menu::Platform::COMPLETE, text);
+        let title = NSString::from_str(title.trim_end_matches('…'));
         panel.setTitle(Some(&title));
         panel.setPrompt(Some(&title));
         let name = old.file_name().unwrap_or_default().to_string_lossy();
@@ -1025,12 +985,8 @@ impl Shelf {
             warn(mtm, text.shelf_failures[3]);
             return;
         }
-        let mut items = self.store.items.borrow_mut();
-        if let Some((_, item)) = items.iter_mut().find(|(item, _)| *item == id) {
-            *item = Item::file(new);
-        }
-        drop(items);
-        self.changed();
+        self.store.shelf.borrow_mut().rename(id, new);
+        self.follow();
     }
 
     /// Menjalankan `make` di thread lain, lalu menitipkan hasilnya di rak. `failure` indeks di
@@ -1111,12 +1067,6 @@ fn to_open(item: &Item) -> Option<Retained<NSURL>> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Target {
-    Share,
-    Shelf,
-}
-
 /// Jenis isi yang bisa dititipkan.
 pub fn accepted_types() -> [&'static NSString; 3] {
     // SAFETY: konstanta AppKit.
@@ -1130,7 +1080,7 @@ pub fn accepted_types() -> [&'static NSString; 3] {
 }
 
 /// Isi pasteboard sebagai item. Setiap bagiannya dibaca sebagai file, lalu tautan, lalu teks.
-fn read(pasteboard: &NSPasteboard) -> Vec<Item> {
+fn read(pasteboard: &NSPasteboard, shelf: &shelf::Store) -> Vec<Item> {
     let Some(parts) = pasteboard.pasteboardItems() else {
         return Vec::new();
     };
@@ -1140,29 +1090,14 @@ fn read(pasteboard: &NSPasteboard) -> Vec<Item> {
         .filter_map(|part| {
             if let Some(url) = part.stringForType(file) {
                 let path = NSURL::URLWithString(&url)?.filePathURL()?.path()?;
-                return Some(Item::file(path.to_string().into()));
+                return Some(shelf.file(path.to_string().into()));
             }
             if let Some(url) = part.stringForType(link) {
                 return Some(Item::Link {
                     url: url.to_string(),
                 });
             }
-            let text = part.stringForType(text)?.to_string();
-            if text.trim().is_empty() {
-                return None;
-            }
-            let address = text.trim();
-            let is_link = ["http://", "https://"]
-                .iter()
-                .any(|scheme| address.starts_with(scheme))
-                && !address.contains(char::is_whitespace);
-            Some(if is_link {
-                Item::Link {
-                    url: address.to_string(),
-                }
-            } else {
-                Item::Text { text }
-            })
+            Item::from_text(&part.stringForType(text)?.to_string())
         })
         .collect()
 }
@@ -1236,14 +1171,7 @@ fn show_share_menu(items: &NSArray, view: &NSView) {
 
 /// Arsip ZIP di folder file pertamanya.
 fn compress(paths: &[PathBuf]) -> Option<PathBuf> {
-    let first = paths.first()?;
-    let dir = first.parent()?;
-    let stem = if paths.len() == 1 {
-        first.file_stem()?.to_string_lossy().into_owned()
-    } else {
-        "Archive".to_string()
-    };
-    let archive = free_path(dir, &stem, "zip");
+    let archive = archive_path(paths)?;
     // `zip` menyimpan path relatif, jadi dijalankan dari folder setiap filenya.
     for path in paths {
         let status = Command::new("/usr/bin/zip")
@@ -1319,13 +1247,21 @@ mod tests {
     use super::*;
     use std::fs;
 
+    fn empty_shelf() -> shelf::Store {
+        let path = std::env::temp_dir()
+            .join("notch-tail-tidak-ada")
+            .join("shelf.toml");
+        shelf::Store::load(path, TRACKER)
+    }
+
     #[test]
     fn reads_files_links_and_text() {
         let pasteboard = NSPasteboard::pasteboardWithUniqueName();
         let file = std::env::temp_dir().join(format!("notch-tail-drop-{}", std::process::id()));
         fs::write(&file, "isi").unwrap();
+        let shelf = empty_shelf();
         let items = [
-            Item::file(file.clone()),
+            shelf.file(file.clone()),
             Item::Link {
                 url: "https://example.com/".into(),
             },
@@ -1336,29 +1272,11 @@ mod tests {
         let writers: Vec<_> = items.iter().map(writer).collect();
         pasteboard.clearContents();
         assert!(pasteboard.writeObjects(&NSArray::from_retained_slice(&writers)));
-        let result = read(&pasteboard);
+        let result = read(&pasteboard, &shelf);
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].name(), items[0].name());
         assert_eq!(result[1..], items[1..]);
         fs::remove_file(&file).unwrap();
-    }
-
-    #[test]
-    fn copied_addresses_become_links() {
-        let pasteboard = NSPasteboard::pasteboardWithUniqueName();
-        for (text, is_link) in [
-            ("https://example.com/a", true),
-            ("https://example.com lihat ini", false),
-            ("example.com", false),
-        ] {
-            pasteboard.clearContents();
-            pasteboard.setString_forType(&NSString::from_str(text), accepted_types()[2]);
-            let item = &read(&pasteboard)[0];
-            assert_eq!(matches!(item, Item::Link { .. }), is_link, "{text}");
-        }
-        pasteboard.clearContents();
-        pasteboard.setString_forType(ns_string!("  \n"), accepted_types()[2]);
-        assert!(read(&pasteboard).is_empty());
     }
 
     #[test]
