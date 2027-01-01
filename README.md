@@ -6,6 +6,7 @@ Aplikasi yang menjadikan notch sebagai pemutar musik dan tempat lirik, untuk mac
 | --- | --- | --- |
 | Sampul, tombol pemutar, visualizer | ✓ | ✓ |
 | Lirik dan pinyin di notch | ✓ | ✓ |
+| Lirik untuk video YouTube di browser | ✓ | ✓ |
 | Auto-update | ✓ | ✓ |
 | Arti lirik, editor lirik, lirik melayang | ✓ | belum |
 | Rak file, kalender, cermin, HUD, baterai | ✓ | belum |
@@ -130,6 +131,13 @@ Jika terlanjur menolak, nyalakan lagi di **System Settings > Privacy & Security*
 Lirik diterjemahkan di Mac ini oleh fitur terjemahan bawaan macOS, tanpa mengirim lirik ke internet. Bahasa lagu dan bahasa artinya harus sudah diunduh di **System Settings > General > Language & Region > Translation Languages…**.
 
 Lagu yang baru pertama kali diputar diterjemahkan sekitar 2 detik per baris, mulai dari baris yang sedang dinyanyikan. Hasilnya disimpan, jadi langsung tampil saat lagu itu diputar lagi.
+
+## Lagu dari video YouTube
+
+Browser hanya memberi tahu judul video dan nama kanalnya. Notch Tail mencari nama lagu dan artis di dalam judul itu, misalnya dari `Hindia - Secukupnya (Official Music Video)` atau `周杰倫 Jay Chou【晴天 Sunny Day】`. Urutan artis dan lagunya boleh terbalik. Di macOS, pilih dulu pemutar **Aplikasi apa pun**.
+
+- Liriknya hanya tampil bila judul lagunya sama persis dengan salah satu bagian judul video, dan artisnya disebut di judul atau nama kanal. Karena itu vlog dan tutorial tidak mendapat lirik.
+- Durasi videonya harus sama dengan lagunya, dengan selisih paling banyak 3 detik. Video klip dengan cerita pembuka sering lebih panjang, jadi liriknya tidak tampil. Versi audio atau video liriknya biasanya cocok.
 
 ## Lirik yang tidak cocok
 
