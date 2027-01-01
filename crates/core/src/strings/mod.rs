@@ -118,7 +118,14 @@ pub struct Strings {
     pub unreachable: &'static str,
     /// Untuk hasil yang liriknya tidak sinkron.
     pub no_times: &'static str,
+    /// Untuk hasil yang ternyata tidak punya lirik.
+    pub no_lyrics: &'static str,
+    /// Selama lirik hasil yang dipilih diambil, lalu akibatnya.
+    pub fetching: &'static str,
     pub no_lyrics_here: &'static str,
+    pub fetch_failed: &'static str,
+    pub same_lyrics: &'static str,
+    pub save_to_use: &'static str,
     pub play_line: &'static str,
     pub stamp_line: &'static str,
     pub line_without_time: &'static str,

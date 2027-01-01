@@ -79,6 +79,14 @@ define_class!(
             self.start_search();
         }
 
+        // Baris yang sudah terpilih bisa diklik lagi, misalnya setelah liriknya gagal diambil.
+        #[unsafe(method(chooseAgain:))]
+        fn choose_again(&self, table: &NSTableView) {
+            // -1 di luar semua baris.
+            let row = table.clickedRow() as usize;
+            self.ivars().draft.borrow_mut().choose(row);
+        }
+
         #[unsafe(method(playLine:))]
         fn play_line(&self, _sender: &AnyObject) {
             let mut draft = self.ivars().draft.borrow_mut();
@@ -326,6 +334,8 @@ impl Editor {
                 field.setTarget(Some(&this));
                 field.setAction(Some(sel!(searchLyrics:)));
             }
+            ivars.table.setTarget(Some(&this));
+            ivars.table.setAction(Some(sel!(chooseAgain:)));
             ivars
                 .table
                 .setDataSource(Some(ProtocolObject::from_ref(&*this)));

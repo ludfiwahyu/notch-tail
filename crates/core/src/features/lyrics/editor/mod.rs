@@ -5,6 +5,7 @@
 
 pub mod page;
 
+use std::mem;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -95,8 +96,13 @@ pub struct Draft {
     rows: Rc<[Row]>,
     failed: Vec<Service>,
     search_status: String,
+    /// Isi `rows` berubah sejak `follow` terakhir.
+    has_new_rows: bool,
     chosen: Option<Candidate>,
+    /// Lirik hasil yang dipilih, selama masih diambil.
     download: Option<Receiver<Downloaded>>,
+    /// Hasil yang ternyata tidak punya lirik.
+    empty: Vec<Candidate>,
     /// Teks dari hasil yang dipilih, untuk mengetahui apakah pengguna mengubahnya.
     picked: Option<(Service, String)>,
 }
@@ -126,8 +132,10 @@ impl Draft {
             rows: Rc::default(),
             failed: Vec::new(),
             search_status: String::new(),
+            has_new_rows: false,
             chosen: None,
             download: None,
+            empty: Vec::new(),
             picked: None,
         }
     }
@@ -146,9 +154,11 @@ impl Draft {
         if current != self.described {
             self.say("", current);
         }
+        self.receive_candidates();
+        let picked = self.receive_lyrics(current);
         let mut changes = Changes {
-            results: self.receive_candidates(),
-            picked: self.receive_lyrics(),
+            picked,
+            results: mem::take(&mut self.has_new_rows),
             ..Changes::default()
         };
         let is_loading = matches!(lyrics, Lyrics::Searching | Lyrics::Offline);
@@ -297,12 +307,12 @@ impl Draft {
         self.failed.clear();
         self.chosen = None;
         self.download = None;
+        self.empty.clear();
     }
 
-    /// Mengembalikan `true` bila daftarnya berubah.
-    fn receive_candidates(&mut self) -> bool {
+    fn receive_candidates(&mut self) {
         let (Some(receiver), Some(wanted)) = (&self.found, &self.wanted) else {
-            return false;
+            return;
         };
         let mut has_changed = false;
         let is_done = loop {
@@ -318,8 +328,7 @@ impl Draft {
         };
         if has_changed {
             search::rank(&mut self.candidates, wanted);
-            let row = |candidate| describe(candidate, self.text);
-            self.rows = self.candidates.iter().map(row).collect();
+            self.fill_rows();
         }
         if is_done {
             self.found = None;
@@ -331,20 +340,48 @@ impl Draft {
                 self.search_status += &format!(", {service} {}", self.text.unreachable);
             }
         }
-        has_changed
     }
 
-    /// Mengambil lirik hasil ke-`index`, yang datang di `follow`.
+    fn fill_rows(&mut self) {
+        let row = |candidate| self.describe(candidate);
+        self.rows = self.candidates.iter().map(row).collect();
+        self.has_new_rows = true;
+    }
+
+    fn describe(&self, candidate: &Candidate) -> Row {
+        let text = self.text;
+        let duration = time::clock(candidate.duration_ms);
+        let details = format!("{duration}, {}, {}", candidate.service, candidate.artist);
+        let details = if self.download.is_some() && self.chosen.as_ref() == Some(candidate) {
+            text.fetching.to_string()
+        } else if self.empty.contains(candidate) {
+            format!("{}, {details}", text.no_lyrics)
+        } else if candidate.is_unsynced() {
+            format!("{}, {details}", text.no_times)
+        } else {
+            details
+        };
+        Row {
+            title: candidate.title.clone(),
+            details,
+        }
+    }
+
+    /// Mengambil lirik hasil ke-`index`, yang datang di `follow`. Hasil yang sama boleh dipilih lagi
+    /// setelah gagal diambil, atau setelah teksnya diubah.
     pub fn choose(&mut self, index: usize) {
         let Some(candidate) = self.candidates.get(index).cloned() else {
             return;
         };
-        if self.chosen.as_ref() == Some(&candidate) {
+        let picked = self.picked.as_ref().map(|(_, text)| text);
+        let is_done = self.download.is_some() || picked == Some(&self.described);
+        if is_done && self.chosen.as_ref() == Some(&candidate) {
             return;
         }
         let (sender, receiver) = mpsc::channel();
         self.download = Some(receiver);
         self.chosen = Some(candidate.clone());
+        self.fill_rows();
         thread::spawn(move || sender.send(candidate.download()));
     }
 
@@ -356,21 +393,37 @@ impl Draft {
             .position(|candidate| candidate == chosen)
     }
 
-    fn receive_lyrics(&mut self) -> Option<String> {
+    fn receive_lyrics(&mut self, current: &str) -> Option<String> {
         let received = self.download.as_ref()?.try_recv().ok()?;
         self.download = None;
-        let service = self.chosen.as_ref()?.service;
-        let lrc = received.unwrap_or_else(|error| {
-            eprintln!("gagal mengambil lirik pilihan: {error}");
-            None
-        });
-        let Some(lrc) = lrc else {
-            self.message = self.text.no_lyrics_here;
-            return None;
+        let chosen = self.chosen.clone()?;
+        let picked = match received {
+            Ok(Some(lrc)) => {
+                let text = lrc::editable(&lrc);
+                let message = if text == current {
+                    self.text.same_lyrics
+                } else if text == self.saved {
+                    ""
+                } else {
+                    self.text.save_to_use
+                };
+                self.say(message, &text);
+                self.picked = Some((chosen.service, text.clone()));
+                Some(text)
+            }
+            Ok(None) => {
+                self.empty.push(chosen);
+                self.say(self.text.no_lyrics_here, current);
+                None
+            }
+            Err(error) => {
+                eprintln!("gagal mengambil lirik pilihan: {error}");
+                self.say(self.text.fetch_failed, current);
+                None
+            }
         };
-        let text = lrc::editable(&lrc);
-        self.picked = Some((service, text.clone()));
-        Some(text)
+        self.fill_rows();
+        picked
     }
 
     // Tulisannya.
@@ -411,7 +464,9 @@ impl Draft {
         let text = self.text;
         let (lines, untimed) = lrc::count(current);
         let mut status = Vec::new();
-        if !self.message.is_empty() {
+        if self.download.is_some() {
+            status.push(text.fetching.to_string());
+        } else if !self.message.is_empty() {
             status.push(self.message.to_string());
         } else if self.track.is_some() && !self.is_current {
             status.push(text.other_song.to_string());
@@ -426,18 +481,6 @@ impl Draft {
             status.push(count);
         }
         status.join(". ")
-    }
-}
-
-fn describe(candidate: &Candidate, text: &Strings) -> Row {
-    let duration = time::clock(candidate.duration_ms);
-    let mut details = format!("{duration}, {}, {}", candidate.service, candidate.artist);
-    if candidate.is_unsynced() {
-        details = format!("{}, {details}", text.no_times);
-    }
-    Row {
-        title: candidate.title.clone(),
-        details,
     }
 }
 
@@ -665,11 +708,81 @@ mod tests {
         assert_eq!(desk.text, LRC);
         choose(&mut desk, "   ");
         assert_eq!(desk.text, LRC, "tidak ada yang diganti");
-        assert!(desk.status().starts_with("Layanan ini tidak punya"));
+        assert!(desk.status().starts_with("Hasil ini tidak punya lirik"));
         let text = desk.text.clone();
         desk.draft.save(&text);
         let saved = lrc::saved(&desk.folder, "a").unwrap();
         assert_eq!(lrc::origin(&saved), Some(Service::Lrclib));
+    }
+
+    /// Hasil pencarian yang semuanya berjudul sama.
+    fn searched(desk: &mut Desk, song: &Playback, bodies: &[&str]) {
+        let candidate = |body: &&str| Candidate {
+            service: Service::NetEase,
+            title: "Judul".into(),
+            artist: "Artis".into(),
+            duration_ms: 61_000,
+            body: Body::Text(body.to_string()),
+        };
+        desk.follow(Some(song), Lyrics::NotFound);
+        let (sender, receiver) = mpsc::channel();
+        desk.draft.found = Some(receiver);
+        desk.draft.wanted = Some(song.track.clone());
+        let found = bodies.iter().map(candidate).collect();
+        sender.send((Service::NetEase, Ok(found))).unwrap();
+        drop(sender);
+        assert!(desk.follow(Some(song), Lyrics::NotFound).results);
+    }
+
+    /// Jawaban unduhannya, menggantikan yang dari jaringan.
+    fn answer(desk: &mut Desk, song: &Playback, answer: Downloaded) -> Changes {
+        let (sender, receiver) = mpsc::channel();
+        desk.draft.download = Some(receiver);
+        sender.send(answer).unwrap();
+        desk.follow(Some(song), Lyrics::NotFound)
+    }
+
+    #[test]
+    fn a_result_without_lyrics_says_so_where_it_was_chosen() {
+        let mut desk = Desk::new();
+        let song = song("a");
+        searched(&mut desk, &song, &[LRC, "[00:05.00]lain"]);
+        let details = |desk: &Desk, index: usize| desk.draft.rows()[index].details.clone();
+        desk.draft.choose(1);
+        assert_eq!(details(&desk, 1), "Mengambil lirik…");
+        assert_eq!(desk.status(), "Mengambil lirik…");
+        let changes = answer(&mut desk, &song, Ok(None));
+        assert!(changes.results, "barisnya ditulis ulang");
+        assert_eq!(changes.picked, None);
+        assert_eq!(details(&desk, 1), "Tanpa lirik, 1:01, NetEase, Artis");
+        assert_eq!(details(&desk, 0), "1:01, NetEase, Artis");
+        assert!(desk.status().starts_with("Hasil ini tidak punya lirik"));
+    }
+
+    #[test]
+    fn a_failed_download_can_be_tried_again() {
+        let mut desk = Desk::new();
+        let song = song("a");
+        searched(&mut desk, &song, &[LRC]);
+        desk.draft.choose(0);
+        answer(&mut desk, &song, Err(ureq::Error::ConnectionFailed));
+        assert!(desk.status().starts_with("Liriknya gagal diambil"));
+        assert_eq!(desk.draft.rows()[0].details, "1:01, NetEase, Artis");
+        desk.draft.choose(0);
+        assert_eq!(desk.status(), "Mengambil lirik…");
+        answer(&mut desk, &song, Ok(Some(LRC.into())));
+        assert_eq!(desk.text, LRC);
+        assert_eq!(desk.status(), "Simpan untuk memakai lirik ini. 2 baris");
+
+        desk.draft.choose(0);
+        assert!(desk.draft.download.is_none(), "isinya sudah terpasang");
+        desk.text.push('!');
+        desk.follow(Some(&song), Lyrics::NotFound);
+        desk.draft.choose(0);
+        assert!(desk.draft.download.is_some(), "isinya sudah diubah");
+        answer(&mut desk, &song, Ok(Some(LRC.into())));
+        answer(&mut desk, &song, Ok(Some(LRC.into())));
+        assert_eq!(desk.status(), "Isinya sama dengan yang sekarang. 2 baris");
     }
 
     #[test]

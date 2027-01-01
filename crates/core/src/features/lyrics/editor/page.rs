@@ -434,6 +434,8 @@ impl Page {
             return Reply::Handled;
         };
         let index = match (key, self.shown.chosen) {
+            // Dipilih lagi, misalnya setelah gagal diambil.
+            (Key::Enter | Key::Space, Some(index)) => index,
             (Key::Up, Some(index)) => index.saturating_sub(1),
             (Key::Down, Some(index)) => (index + 1).min(last),
             (Key::Up | Key::Down | Key::Home, _) => 0,
@@ -862,6 +864,21 @@ mod tests {
         assert_eq!(page.scroll, most);
         assert_eq!(page.key(Key::Home), Reply::Does(Action::Choose(0)));
         assert_eq!(page.scroll, 0.0);
+    }
+
+    #[test]
+    fn enter_and_space_try_the_chosen_result_again() {
+        let mut page = page(3);
+        let mut shown = shown(3);
+        page.type_in(Field::Artist);
+        page.key(Key::Next);
+        page.key(Key::Next);
+        assert_eq!(page.focus, Stop::Results);
+        shown.chosen = Some(1);
+        page.show(shown);
+        for key in [Key::Enter, Key::Space] {
+            assert_eq!(page.key(key), Reply::Does(Action::Choose(1)));
+        }
     }
 
     #[test]

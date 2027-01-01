@@ -115,16 +115,42 @@ fn split(lrc: &str) -> Vec<(Option<i64>, String)> {
             }
             text = rest.trim_start();
         }
+        let text = without_word_times(text);
         if times.is_empty() && !is_metadata {
-            lines.push((None, text.to_string()));
+            lines.push((None, text.clone()));
         }
-        lines.extend(times.into_iter().map(|time| (Some(time), text.to_string())));
+        lines.extend(times.into_iter().map(|time| (Some(time), text.clone())));
     }
     // Konvensi LRC: offset positif membuat lirik muncul lebih cepat.
     for (time, _) in &mut lines {
         *time = time.map(|time| time - offset);
     }
     lines
+}
+
+/// Membuang waktu setiap kata, misalnya `<00:12.34>`, yang ditulis sebagian layanan di dalam barisnya.
+fn without_word_times(text: &str) -> String {
+    let mut output = String::new();
+    let (mut rest, mut has_times) = (text, false);
+    while let Some((before, after)) = rest.split_once('<') {
+        output.push_str(before);
+        let time = after.split_once('>').filter(|(tag, _)| {
+            let parts = tag.split_once(':');
+            parts.is_some_and(|(minutes, seconds)| parse_time(minutes, seconds).is_some())
+        });
+        rest = time.map_or(after, |(_, after)| after);
+        if time.is_some() {
+            has_times = true;
+        } else {
+            output.push('<');
+        }
+    }
+    output.push_str(rest);
+    if !has_times {
+        return output;
+    }
+    // Spasi di kedua sisi waktunya menjadi satu.
+    output.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Isi editor lirik: satu waktu di setiap baris, dan baris yang belum punya waktu tetap ada.
@@ -291,6 +317,26 @@ mod tests {
             parsed("[00:10.00][Chorus] la la"),
             lines(&[(10_000, "[Chorus] la la")])
         );
+    }
+
+    /// Sebagian lirik di LRCLIB mencatat waktu setiap katanya.
+    #[test]
+    fn drops_the_times_of_single_words() {
+        let lrc = "[00:00.28]<00:00.280>词<00:00.303> <00:00.326>Lyrics<00:00.349>：<00:00.372>祝\n\
+                   [00:10.14]<00:10.140>一<00:10.155>笑<00:10.170> <00:10.185>江<00:10.200>湖\n\
+                   [00:20.00] <00:20.00> When <00:20.50> the <00:21.00> truth\n\
+                   [00:30.00]a <3 b <c> <1:2:3>";
+        assert_eq!(
+            parsed(lrc),
+            lines(&[
+                (10_140, "一笑 江湖"),
+                (20_000, "When the truth"),
+                (30_000, "a <3 b <c> <1:2:3>"),
+            ])
+        );
+        let first = editable(lrc);
+        let first = first.lines().next().unwrap();
+        assert_eq!(first, "[00:00.28]词 Lyrics：祝");
     }
 
     #[test]
