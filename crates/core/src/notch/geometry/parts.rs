@@ -8,6 +8,11 @@ pub fn notice_sides(notch: Size) -> [Rect; 2] {
     beside(notch, NOTICE_WIDTH)
 }
 
+/// Ikon HUD beserta namanya di kiri notch yang tertutup, dan slidernya di kanan.
+pub fn hud_sides(notch: Size) -> [Rect; 2] {
+    beside(notch, HUD_WIDTH)
+}
+
 /// Judul dan artis di kiri dan kanan notch yang tertutup, di antara sampul dan visualizer.
 pub fn title_sides(notch: Size) -> [Rect; 2] {
     beside(notch, TITLE_WIDTH)
@@ -55,7 +60,7 @@ impl Meter {
             height: ROW_HEIGHT,
             ..rect
         };
-        let [left, right] = beside(notch, HUD_WIDTH).map(line);
+        let [left, right] = hud_sides(notch).map(line);
         let value = Rect {
             x: right.x + right.width - HUD_VALUE,
             width: HUD_VALUE,
@@ -334,6 +339,11 @@ impl Player {
         }
     }
 
+    /// Latar di belakang judul sampai tombolnya, untuk tema yang hanya gelap di belakang objeknya.
+    pub fn pad(self) -> Rect {
+        self.beside.grown(PAD_MARGIN)
+    }
+
     /// Apakah deretan tombol dengan ukuran itu muat di tempatnya.
     pub fn fits(self, sizes: &[Size]) -> bool {
         let widths: f64 = sizes.iter().map(|size| size.width + SLOT_GAP).sum();
@@ -378,6 +388,20 @@ impl Player {
         }
         (controls, self.slots(controls.map(size)))
     }
+}
+
+/// Latar di belakang sederet tombol, untuk tema yang hanya gelap di belakang objeknya. `None` bila
+/// tidak ada tombolnya.
+pub fn pad(buttons: impl IntoIterator<Item = Rect>) -> Option<Rect> {
+    let whole = buttons.into_iter().reduce(Rect::union)?;
+    // Ikonnya jauh lebih kecil daripada tombolnya, jadi atas dan bawahnya tidak butuh jarak lagi.
+    let height = whole.height.max(HEADER_BUTTON);
+    Some(Rect {
+        x: whole.x - PAD_MARGIN,
+        y: whole.y - (height - whole.height) / 2.0,
+        width: whole.width + 2.0 * PAD_MARGIN,
+        height,
+    })
 }
 
 /// Ukuran tombol pemutar yang slider volumenya sedang terbuka.

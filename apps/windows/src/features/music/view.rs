@@ -61,6 +61,8 @@ pub struct PlayerView {
     seekable: Option<i64>,
     volume: Option<Scrubber>,
     pub buttons: Vec<Button<Action>>,
+    /// Latarnya, di tema yang hanya gelap di belakang objek.
+    pub pad: Rect,
 }
 
 impl PlayerView {
@@ -108,6 +110,7 @@ impl PlayerView {
             seekable: (known && song.supports(Control::Back)).then_some(duration),
             volume,
             buttons,
+            pad: parts.pad(),
         }
     }
 

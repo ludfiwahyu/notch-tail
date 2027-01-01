@@ -2,9 +2,10 @@
 
 use std::time::Instant;
 
-use notch_tail_core::notch::geometry::{Layout, Rect, Segment, Sides};
+use notch_tail_core::notch::geometry::{Layout, Rect, Segment, Sides, Size};
 use notch_tail_core::notch::gesture;
 
+use crate::settings::Backdrop;
 use crate::utils::animation::{Animated, CLOSING, Curve, OPENING, RESIZING, SMOOTH};
 
 const GLOW_OPACITY: f64 = 0.55;
@@ -16,6 +17,11 @@ const CONTENT_SCALE: f64 = 0.8;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub layout: Layout,
+    /// Ukuran notch yang tertutup di layar ini.
+    pub closed: Size,
+    pub backdrop: Backdrop,
+    /// Kepekatan latarnya.
+    pub darkness: f64,
     /// Berbayang: terbuka, atau kursor sedang di atasnya.
     pub raised: bool,
     pub glowing: bool,
@@ -23,9 +29,45 @@ pub struct Look {
     pub singing: bool,
 }
 
+/// Latar di belakang satu objek di notch yang tertutup.
+pub struct Pad {
+    pub area: Animated<Rect>,
+    pub darkness: Animated<f64>,
+}
+
+impl Pad {
+    fn new(now: Instant) -> Self {
+        Self {
+            area: Animated::new(Rect::default(), now),
+            darkness: Animated::new(0.0, now),
+        }
+    }
+
+    /// Tanpa objeknya, latarnya memudar di tempat terakhirnya.
+    fn go(&mut self, area: Option<Rect>, darkness: f64, spring: Curve, now: Instant) {
+        let (shown, visible) = (self.darkness.target() > 0.0, area.is_some());
+        if let Some(area) = area {
+            // Yang baru muncul tidak bergeser dari tempat objek sebelumnya.
+            self.area.go(area, spring.when(shown), now);
+        }
+        let fade = if shown && visible {
+            spring
+        } else {
+            Curve::fade(visible).when(!matches!(spring, Curve::Jump))
+        };
+        let darkness = if visible { darkness } else { 0.0 };
+        self.darkness.go(darkness, fade, now);
+    }
+}
+
 /// Letak dan kepekatan setiap bagian, yang semuanya bergerak ke susunan terakhir.
 pub struct Motion {
     pub outline: Animated<[Segment; 9]>,
+    /// Kepekatan latar seluruh notch, dan latar di belakang objek di notch yang terbuka.
+    pub ground: Animated<f64>,
+    pub home_pads: Animated<f64>,
+    /// Latar di belakang objek di kiri, di kanan, dan di bawah notch yang tertutup.
+    pub pads: [Pad; 3],
     pub shadow: Animated<f64>,
     pub glow: Animated<f64>,
     pub art: Animated<Rect>,
@@ -53,6 +95,9 @@ impl Motion {
         let layout = look.layout;
         let mut motion = Self {
             outline: Animated::new(layout.outline(), now),
+            ground: Animated::new(0.0, now),
+            home_pads: Animated::new(0.0, now),
+            pads: [(); 3].map(|()| Pad::new(now)),
             shadow: Animated::new(0.0, now),
             glow: Animated::new(0.0, now),
             art: Animated::new(layout.art, now),
@@ -84,6 +129,18 @@ impl Motion {
         let spring = Curve::Spring(spring).when(animated);
         let on = |visible: bool| if visible { 1.0 } else { 0.0 };
         self.outline.go(layout.outline(), spring, now);
+        let objects = look.backdrop == Backdrop::Objects;
+        let (ground, home_pads, pads) = if objects {
+            (0.0, look.darkness, layout.pads(look.closed))
+        } else {
+            (look.darkness, 0.0, [None; 3])
+        };
+        let smooth = Curve::Spring(SMOOTH).when(animated);
+        self.ground.go(ground, smooth, now);
+        self.home_pads.go(home_pads, smooth, now);
+        for (pad, area) in self.pads.iter_mut().zip(pads) {
+            pad.go(area, look.darkness, spring, now);
+        }
         self.shadow
             .go(on(look.raised) * SHADOW_OPACITY, spring, now);
         self.glow.go(on(look.glowing) * GLOW_OPACITY, spring, now);
@@ -123,10 +180,16 @@ impl Motion {
 
     pub fn is_moving(&self, now: Instant) -> bool {
         self.outline.is_moving(now)
+            || self
+                .pads
+                .iter()
+                .any(|pad| pad.area.is_moving(now) || pad.darkness.is_moving(now))
             || self.art.is_moving(now)
             || self.app_icon.is_moving(now)
             || self.bars.is_moving(now)
             || [
+                &self.ground,
+                &self.home_pads,
                 &self.shadow,
                 &self.glow,
                 &self.art_radius,
@@ -156,6 +219,9 @@ mod tests {
     fn look(layout: Layout) -> Look {
         Look {
             layout,
+            closed: NOTCH,
+            backdrop: Backdrop::Black,
+            darkness: 1.0,
             raised: layout.open,
             glowing: layout.open,
             singing: false,
@@ -185,6 +251,37 @@ mod tests {
         assert_eq!(motion.home_opacity.at(end), 1.0);
         assert_eq!(motion.home_scale.at(end), 1.0);
         assert_eq!(motion.bars_opacity.at(end), 0.0);
+    }
+
+    #[test]
+    fn a_pad_appears_at_its_object_and_fades_where_it_was() {
+        let start = Instant::now();
+        let objects = |sides| Look {
+            backdrop: Backdrop::Objects,
+            darkness: 0.5,
+            ..look(Layout::closed(NOTCH, sides, Below::Nothing))
+        };
+        let mut motion = Motion::new(objects(Sides::Empty), start);
+        assert_eq!(
+            motion.ground.at(start),
+            0.0,
+            "notch-nya sendiri tidak berlatar"
+        );
+        let shown = objects(Sides::Song);
+        let [Some(cover), ..] = shown.layout.pads(NOTCH) else {
+            panic!("sampulnya berlatar");
+        };
+        motion.go(shown, false, true, start);
+        assert_eq!(motion.pads[0].area.at(start), cover);
+        assert_eq!(motion.pads[0].darkness.at(start), 0.0);
+        let middle = start + Duration::from_secs(2);
+        assert_eq!(motion.pads[0].darkness.at(middle), 0.5);
+
+        motion.go(objects(Sides::Empty), false, true, middle);
+        let end = middle + Duration::from_secs(2);
+        assert_eq!(motion.pads[0].area.at(end), cover);
+        assert_eq!(motion.pads[0].darkness.at(end), 0.0);
+        assert!(!motion.is_moving(end));
     }
 
     #[test]

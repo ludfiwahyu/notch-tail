@@ -80,6 +80,7 @@ pub enum Choice {
     ClosedPlace,
     Roll,
     Weight,
+    Backdrop,
 }
 
 /// Pengaturan berupa angka.
@@ -97,6 +98,7 @@ pub enum Number {
     CoverSize,
     PlayerHeight,
     PlayerWidth,
+    BackdropOpacity,
 }
 
 impl Toggle {
@@ -256,13 +258,16 @@ impl Toggle {
             | Self::HudOpen => settings.hud,
             Self::HudOpenPercentage => settings.hud && settings.hud_open,
             Self::ColoredBars => settings.closed_song,
+            // Bayangannya akan terlihat di balik latar yang tembus pandang.
+            Self::Shadow => settings.backdrop == Backdrop::Black,
+            Self::BigCorners => settings.backdrop != Backdrop::Objects,
             _ => true,
         }
     }
 }
 
 impl Choice {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::NotchHeight,
         Self::PlainHeight,
         Self::Fullscreen,
@@ -274,6 +279,7 @@ impl Choice {
         Self::ClosedPlace,
         Self::Roll,
         Self::Weight,
+        Self::Backdrop,
     ];
 
     /// Letak pilihan sekarang di daftarnya.
@@ -290,6 +296,7 @@ impl Choice {
             Self::ClosedPlace => index(&PeekStyle::ALL, settings.closed_place),
             Self::Roll => index(&Roll::ALL, settings.roll),
             Self::Weight => index(&Weight::ALL, settings.weight),
+            Self::Backdrop => index(&Backdrop::ALL, settings.backdrop),
         }
     }
 
@@ -306,6 +313,7 @@ impl Choice {
             Self::ClosedPlace => settings.closed_place = PeekStyle::ALL[index],
             Self::Roll => settings.roll = Roll::ALL[index],
             Self::Weight => settings.weight = Weight::ALL[index],
+            Self::Backdrop => settings.backdrop = Backdrop::ALL[index],
         }
     }
 
@@ -320,6 +328,7 @@ impl Choice {
             Self::OptionKey => text.option_choices.into(),
             Self::Roll => text.roll_choices.into(),
             Self::Weight => text.weight_choices.into(),
+            Self::Backdrop => text.backdrop_choices.into(),
         }
     }
 
@@ -327,7 +336,7 @@ impl Choice {
     pub fn preview(self) -> Option<Preview> {
         match self {
             Self::ClosedPlace | Self::PeekStyle | Self::HudStyle => Some(Preview::Closed),
-            Self::SliderColor => Some(Preview::Open),
+            Self::SliderColor | Self::Backdrop => Some(Preview::Open),
             _ => None,
         }
     }
@@ -348,7 +357,7 @@ pub(super) fn index<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 impl Number {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::HoverDelay,
         Self::GestureDistance,
         Self::PauseDelay,
@@ -361,6 +370,7 @@ impl Number {
         Self::CoverSize,
         Self::PlayerHeight,
         Self::PlayerWidth,
+        Self::BackdropOpacity,
     ];
 
     pub fn of(self, settings: &mut Settings) -> &mut f64 {
@@ -377,6 +387,7 @@ impl Number {
             Self::CoverSize => &mut settings.cover_size,
             Self::PlayerHeight => &mut settings.player_height,
             Self::PlayerWidth => &mut settings.player_width,
+            Self::BackdropOpacity => &mut settings.backdrop_opacity,
         }
     }
 
@@ -384,9 +395,11 @@ impl Number {
     pub fn preview(self) -> Option<Preview> {
         match self {
             Self::ClosedFontSize | Self::PauseDelay => Some(Preview::Closed),
-            Self::FontSize | Self::CoverSize | Self::PlayerHeight | Self::PlayerWidth => {
-                Some(Preview::Open)
-            }
+            Self::FontSize
+            | Self::CoverSize
+            | Self::PlayerHeight
+            | Self::PlayerWidth
+            | Self::BackdropOpacity => Some(Preview::Open),
             _ => None,
         }
     }
@@ -402,6 +415,7 @@ impl Number {
             Self::OverlayFontSize | Self::OverlayBackdrop => settings.overlay,
             // Di samping kalender, pemutarnya setinggi kalendernya.
             Self::CoverSize | Self::PlayerHeight | Self::PlayerWidth => !settings.calendar,
+            Self::BackdropOpacity => settings.backdrop != Backdrop::Black,
             _ => true,
         }
     }
@@ -421,6 +435,7 @@ impl Number {
             Self::CoverSize => COVER_SIZES,
             Self::PlayerHeight => PLAYER_HEIGHTS,
             Self::PlayerWidth => PLAYER_WIDTHS,
+            Self::BackdropOpacity => (0.0, 100.0, 1.0),
         }
     }
 
@@ -437,7 +452,7 @@ impl Number {
         match self {
             Self::HoverDelay => format!("{value:.1} s"),
             Self::PauseDelay => format!("{value:.0} s"),
-            Self::OverlayBackdrop => format!("{value:.0}%"),
+            Self::OverlayBackdrop | Self::BackdropOpacity => format!("{value:.0}%"),
             _ => format!("{value:.0} pt"),
         }
     }

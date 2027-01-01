@@ -305,6 +305,106 @@ fn small_covers_have_smaller_corners() {
 }
 
 #[test]
+fn the_middle_of_the_notch_stays_empty_between_the_pads() {
+    let inside = |outer: Rect, inner: Rect| {
+        outer.x <= inner.x
+            && outer.y <= inner.y
+            && right(inner) <= right(outer)
+            && bottom(inner) <= bottom(outer)
+    };
+    for notch in [NOTCH, WIDE, PLAIN] {
+        let lane = Lane {
+            width: 160.0,
+            height: 20.0,
+            song: true,
+        };
+        for (sides, below) in [
+            (Sides::Song, Below::Nothing),
+            (Sides::Song, Below::Lyrics(LYRICS)),
+            (Sides::Title, Below::Nothing),
+            (Sides::Lyrics(lane), Below::Nothing),
+        ] {
+            let layout = Layout::closed(notch, sides, below);
+            let [Some(left), Some(other), None] = layout.pads(notch) else {
+                panic!("{sides:?} berlatar di kiri dan kanan");
+            };
+            assert!(inside(left, layout.art) && inside(other, layout.bars));
+            let middle = Rect::new(-notch.width / 2.0, 0.0, notch.width, layout.height);
+            for pad in [left, other] {
+                assert!(!overlap(pad, middle), "{sides:?}");
+                assert!(!overlap(pad, layout.lyrics) && !overlap(pad, layout.next));
+                assert!(pad.y >= 0.0 && bottom(pad) <= layout.strip);
+            }
+        }
+        let face = Layout::closed(notch, Sides::Face, Below::Nothing);
+        let [None, Some(behind), None] = face.pads(notch) else {
+            panic!("hanya wajahnya yang berlatar");
+        };
+        assert!(inside(behind, face.bars));
+        for (sides, objects) in [
+            (Sides::Notice, notice_sides(notch)),
+            (Sides::Hud, hud_sides(notch)),
+        ] {
+            let layout = Layout::closed(notch, sides, Below::Nothing);
+            let [Some(left), Some(other), None] = layout.pads(notch) else {
+                panic!("{sides:?} berlatar di kiri dan kanan");
+            };
+            for (pad, object) in [left, other].into_iter().zip(objects) {
+                assert!(pad.x < object.x && right(pad) > right(object));
+                assert!(pad.x.abs().min(right(pad).abs()) > notch.width / 2.0);
+            }
+        }
+        let empty = Layout::closed(notch, Sides::Empty, Below::Nothing);
+        assert_eq!(empty.pads(notch), [None; 3]);
+        let row = Layout::closed(notch, Sides::Empty, Below::Row);
+        let [None, None, Some(behind)] = row.pads(notch) else {
+            panic!("hanya barisnya yang berlatar");
+        };
+        assert!(inside(behind, row.row()));
+        assert!(behind.y > notch.height && bottom(behind) < row.height);
+        let open = Layout::open(notch, PLAYING, Sizes::LARGEST, 60.0);
+        assert_eq!(open.pads(notch), [None; 3], "isinya berlatar sendiri");
+    }
+}
+
+#[test]
+fn a_row_of_buttons_shares_one_pad() {
+    assert_eq!(pad([]), None);
+    let header = Header::new(NOTCH);
+    let tabs = pad(header.tabs).expect("ada tabnya");
+    let buttons = pad([header.refetch, header.battery]).expect("ada tombolnya");
+    assert_eq!((tabs.y, tabs.height), (buttons.y, buttons.height));
+    for (pad, parts) in [(tabs, header.tabs), (buttons, [header.mirror, header.gear])] {
+        for part in parts {
+            assert!(pad.x < part.x && right(pad) > right(part));
+        }
+    }
+    assert!(right(tabs) < -NOTCH.width / 2.0 && buttons.x > NOTCH.width / 2.0);
+}
+
+#[test]
+fn the_pad_of_the_player_touches_nothing_else() {
+    for sizes in player_sizes().step_by(7) {
+        let player = Columns::new(NOTCH, sizes, false, false).parts();
+        let area = player.pad();
+        for part in [
+            player.title,
+            player.artist,
+            player.scrubber,
+            player.elapsed,
+            player.total,
+        ] {
+            assert!(area.x < part.x && right(part) < right(area), "{part:?}");
+            assert!(area.y <= part.y && bottom(part) <= bottom(area), "{part:?}");
+        }
+        let header = pad(Header::new(NOTCH).tabs).expect("ada tabnya");
+        assert!(!overlap(area, header) && !overlap(area, player.art));
+        let open = Layout::open(NOTCH, PLAYING, sizes, 60.0);
+        assert!(!overlap(area, open.lyrics) && right(area) < open.width / 2.0);
+    }
+}
+
+#[test]
 fn notice_is_beside_the_real_notch() {
     let layout = Layout::closed(NOTCH, Sides::Notice, Below::Nothing);
     assert_eq!(layout.art_opacity, 0.0);

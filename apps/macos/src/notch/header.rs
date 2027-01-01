@@ -15,7 +15,7 @@ use objc2_quartz_core::CALayer;
 
 use crate::components::button::{IconButton, Ink, Look};
 use crate::features::battery::{self, Battery};
-use crate::notch::geometry::{self, InWindow, Point, Size, Tab};
+use crate::notch::geometry::{self, InWindow, Point, Rect, Size, Tab, pad};
 use crate::settings::Settings;
 use crate::utils::animation::{SMOOTH, animate, change};
 use crate::utils::drawing::symbol;
@@ -39,6 +39,8 @@ pub struct HeaderView {
     parts: Cell<geometry::Header>,
     window: Cell<NSSize>,
     tab: Cell<Option<Tab>>,
+    /// Latar tab dan latar tombolnya, di tema yang hanya gelap di belakang objek.
+    pads: Cell<[Option<Rect>; 2]>,
     /// Baterai yang sedang digambar, serta apakah persentase dan ikon dayanya tampil.
     drawn: Cell<Option<(Battery, (bool, bool))>>,
 }
@@ -66,6 +68,7 @@ impl HeaderView {
             parts: Cell::new(geometry::Header::new(Size::ZERO)),
             window: Cell::default(),
             tab: Cell::default(),
+            pads: Cell::default(),
             drawn: Cell::default(),
         }
     }
@@ -148,6 +151,15 @@ impl HeaderView {
         self.refetch.show(refetch, parts.refetch.contains(mouse));
 
         self.battery.setHidden(hud || battery.is_none());
+        let shown = [
+            (&self.gear, parts.gear),
+            (&self.mirror, parts.mirror),
+            (&self.refetch, parts.refetch),
+            (&self.battery, parts.battery),
+        ];
+        let shown = shown.into_iter().filter(|(button, _)| !button.isHidden());
+        let tabs = tabs.then(|| pad(parts.tabs)).flatten();
+        self.pads.set([tabs, pad(shown.map(|(_, area)| area))]);
         let drawn = battery.map(|battery| {
             let options = (settings.battery_percentage, settings.power_icons);
             (battery, options)
@@ -165,6 +177,11 @@ impl HeaderView {
             self.battery.setImage(Some(&image));
             self.battery.set_label(&battery.title(text));
         }
+    }
+
+    /// Latar di belakang tab dan di belakang tombol-tombol di kanannya.
+    pub fn pads(&self) -> [Option<Rect>; 2] {
+        self.pads.get()
     }
 
     /// Membuka atau menutup rincian baterai.

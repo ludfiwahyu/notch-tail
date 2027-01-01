@@ -262,11 +262,20 @@ impl Picture {
 
     /// Di atas latar abu-abu muda, supaya bayangannya terlihat.
     fn save(&self, path: &Path) {
-        let over = |[b, g, r, a]: [u8; 4]| {
-            let back = 200 * u32::from(255 - a) / 255;
-            [b, g, r, 255].map(|value| (u32::from(value) + back).min(255) as u8)
+        self.save_over(path, |_, _| [200; 3]);
+    }
+
+    /// Di atas latar yang warnanya biru, hijau, dan merah dari `back`.
+    fn save_over(&self, path: &Path, back: impl Fn(usize, usize) -> [u8; 3]) {
+        let over = |(index, &[b, g, r, a]): (usize, &[u8; 4])| {
+            let behind = back(index % self.width, index / self.width);
+            let mix = |own: u8, behind: u8| {
+                let seen = u32::from(behind) * u32::from(255 - a) / 255;
+                (u32::from(own) + seen).min(255) as u8
+            };
+            [mix(b, behind[0]), mix(g, behind[1]), mix(r, behind[2]), 255]
         };
-        let pixels: Vec<_> = self.pixels.iter().copied().map(over).collect();
+        let pixels: Vec<_> = self.pixels.iter().enumerate().map(over).collect();
         fs::write(path, bmp(&pixels, self.width)).unwrap();
     }
 }
@@ -295,6 +304,66 @@ fn the_closed_notch_covers_only_its_own_shape() {
         assert_eq!(picture.at(0.0, notch.height - 2.0), [0, 0, 0, 255]);
         assert_eq!(picture.at(0.0, notch.height + 20.0), [0; 4]);
         assert_eq!(picture.at(notch.width / 2.0 + 60.0, 2.0), [0; 4]);
+    }
+}
+
+#[test]
+fn only_the_objects_are_dark_in_their_theme() {
+    for dpi in [96, 144] {
+        let mut scenery = Scenery::new(Some(song(true)), dpi);
+        let mut settings = Settings {
+            backdrop: Backdrop::Objects,
+            backdrop_opacity: 60.0,
+            closed_lyrics: false,
+            ..Settings::default()
+        };
+        let dark = |[blue, green, red, alpha]: [u8; 4], expected: u8| {
+            [blue, green, red] == [0; 3] && alpha.abs_diff(expected) <= 2
+        };
+        let picture = scenery.picture(&settings, false, AWAY);
+        let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+        let middle = layout.strip / 2.0;
+        let (left, right) = (-layout.width / 2.0, layout.width / 2.0);
+        for x in [-80.0, -40.0, 0.0, 40.0, 80.0, left + 1.0, right - 2.0] {
+            assert_eq!(picture.at(x, middle), [0; 4], "kosong di {x}");
+        }
+        let art = layout.art;
+        let cover = picture.at(art.x + art.width / 2.0, middle);
+        assert_eq!(cover[3], 255, "sampulnya tetap utuh");
+        // Di atas batang visualizer, yang tidak pernah sampai ke sana.
+        let bars = layout.bars;
+        let above = picture.at(bars.x + bars.width / 2.0, bars.y - 3.0);
+        assert!(dark(above, 153), "{above:?}");
+
+        settings.backdrop = Backdrop::Clear;
+        let picture = scenery.picture(&settings, false, AWAY);
+        for x in [-80.0, 0.0, 80.0] {
+            let pixel = picture.at(x, middle);
+            assert!(dark(pixel, 153), "{pixel:?}");
+        }
+        settings.backdrop_opacity = 0.0;
+        let picture = scenery.picture(&settings, false, AWAY);
+        assert_eq!(
+            picture.at(0.0, middle),
+            [0; 4],
+            "tidak berlatar sama sekali"
+        );
+
+        settings.backdrop = Backdrop::Objects;
+        settings.backdrop_opacity = 60.0;
+        let picture = scenery.picture(&settings, true, AWAY);
+        let home = scenery.notch.home.clone().unwrap();
+        let pads: Vec<_> = home.pads().collect();
+        assert_eq!(pads.len(), 3, "tab, tombol di kanannya, dan pemutar");
+        for pad in pads {
+            let pixel = picture.at(pad.x + 1.5, pad.y + pad.height / 2.0);
+            assert!(pixel[3] >= 151, "{pixel:?}");
+        }
+        assert_eq!(
+            picture.at(0.0, middle),
+            [0; 4],
+            "di antara tab dan tombolnya"
+        );
     }
 }
 
@@ -857,9 +926,57 @@ fn save_pictures() {
             save(&mut scenery, &name, &settings, open, AWAY);
         }
     }
+    save_themes(&folder);
     let mut silent = Scenery::new(None, 96);
     save(&mut silent, "kosong-tertutup", &below, false, AWAY);
     save(&mut silent, "kosong-terbuka", &below, true, AWAY);
+}
+
+/// Setiap tema latar di atas gambar yang ramai dan terang, seperti di dalam game.
+fn save_themes(folder: &Path) {
+    let game = |x: usize, y: usize| {
+        let light = (x / 24 + y / 24) % 2 == 0;
+        let shade = (x % 200) as u8 / 4;
+        if light {
+            [120 + shade, 205, 235]
+        } else {
+            [60, 130 + shade, 90]
+        }
+    };
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        for theme in Backdrop::ALL {
+            let mut scenery = Scenery::new(Some(song(true)), dpi);
+            let mut save = |name: &str, settings: &Settings, open| {
+                let name = format!("tema-{theme:?}-{name}-{scale}.bmp");
+                let picture = scenery.picture(settings, open, AWAY);
+                picture.save_over(&folder.join(name), game);
+            };
+            let mut settings = Settings {
+                backdrop: theme,
+                ..Settings::default()
+            };
+            save("lirik", &settings, false);
+            save("terbuka", &settings, true);
+            settings.closed_lyrics = false;
+            save("tertutup", &settings, false);
+            settings.closed_lyrics = true;
+            settings.closed_place = PeekStyle::Beside;
+            save("samping", &settings, false);
+            settings.closed_lyrics = false;
+            for hud_style in PeekStyle::ALL {
+                settings.hud_style = hud_style;
+                let notch = &mut scenery.notch;
+                notch.show_level(Kind::Volume, 0.6, Instant::now());
+                let picture = scenery.picture(&settings, false, AWAY);
+                let name = format!("tema-{theme:?}-hud-{hud_style:?}-{scale}.bmp");
+                picture.save_over(&folder.join(name), game);
+            }
+            scenery.notch.tab = Tab::Shelf;
+            let picture = scenery.picture(&settings, true, AWAY);
+            let name = format!("tema-{theme:?}-rak-{scale}.bmp");
+            picture.save_over(&folder.join(name), game);
+        }
+    }
 }
 
 /// Rak berisi file gambar, file teks, folder, tautan, dan teks.

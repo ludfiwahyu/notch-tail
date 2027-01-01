@@ -71,6 +71,8 @@ Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** 
 
 Di **Pemutar**, ukuran sampul dan pemutar di notch yang terbuka diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama cermin tampil, pemutarnya setinggi cerminnya.
 
+Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
+
 Pilihan di **Lirik**:
 
 - **Baris berikutnya**: sampai 3 baris di bawah baris yang sedang dinyanyikan, diatur terpisah untuk notch tertutup dan terbuka. Di samping notch selalu satu baris.
@@ -118,6 +120,8 @@ Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tamp
 Bagiannya dikelompokkan di sidebar: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin). Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
 
 Di **Pemutar**, ukuran sampul dan pemutar di notch yang terbuka diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
+
+Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
 
 Pilihan di **Lirik**:
 

@@ -235,6 +235,37 @@ impl Layout {
             .any(|rect| rect.height > 0.0 && rect.contains(point))
     }
 
+    /// Latar di belakang objek di kiri, di kanan, dan di bawah notch yang tertutup, untuk tema yang
+    /// hanya gelap di belakang objeknya. Lirik dan judul di samping notch tidak berlatar. `notch`
+    /// adalah ukuran notch yang tertutup.
+    pub fn pads(self, notch: Size) -> [Option<Rect>; 3] {
+        if self.open {
+            return [None; 3];
+        }
+        let [left, right] = match self.sides {
+            Sides::Notice => notice_sides(notch).map(Some),
+            Sides::Hud => hud_sides(notch).map(Some),
+            Sides::Face => [None, Some(self.bars)],
+            sides if sides.has_song() => [Some(self.art), Some(self.bars)],
+            _ => [None; 2],
+        };
+        // Semuanya setinggi latar sampul.
+        let side = |object: Option<Rect>| {
+            object.map(|object| Rect {
+                y: self.art.y - PAD_MARGIN,
+                height: self.art.height + 2.0 * PAD_MARGIN,
+                ..object.grown(PAD_MARGIN)
+            })
+        };
+        let edge = self.width / 2.0 - CLOSED_RADII.1;
+        let row = (self.below == Below::Row).then(|| Rect {
+            x: -edge,
+            width: 2.0 * edge,
+            ..self.row().grown(PAD_MARGIN)
+        });
+        [side(left), side(right), row]
+    }
+
     /// Bentuk notch. Jumlah bagiannya selalu sama, jadi perubahannya bisa dianimasikan.
     pub fn outline(self) -> [Segment; 9] {
         let (top, bottom) = if self.open && self.big_corners {

@@ -80,6 +80,10 @@ const VOLUME_WIDTH: f64 = 48.0;
 /// Ikon aplikasi pemutar di sudut sampul, dan seberapa jauh ikon itu keluar dari sampul.
 const APP_ICON: f64 = 30.0;
 const APP_ICON_OFFSET: f64 = 10.0;
+/// Sudut latar di belakang setiap objek di notch yang terbuka dan tertutup, dan jarak objeknya dari
+/// tepi latar itu.
+pub const PAD_RADII: (f64, f64) = (14.0, 8.0);
+const PAD_MARGIN: f64 = 4.0;
 /// Ukuran terkecilnya di notch yang terbuka, dibanding `APP_ICON`.
 const APP_ICON_SCALE: f64 = 0.55;
 /// Lebar keterangan di kiri dan kanan notch yang tertutup: status baterai, HUD, dan judul lagu.
@@ -198,6 +202,23 @@ impl Rect {
     fn scaled(self, scale: f64) -> Self {
         let (x, y) = (self.x + self.width / 2.0, self.y + self.height / 2.0);
         Self::centered(x, y, self.width * scale)
+    }
+
+    fn grown(self, margin: f64) -> Self {
+        Self::new(
+            self.x - margin,
+            self.y - margin,
+            self.width + 2.0 * margin,
+            self.height + 2.0 * margin,
+        )
+    }
+
+    /// Kotak terkecil yang memuat keduanya.
+    fn union(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let right = (self.x + self.width).max(other.x + other.width);
+        let bottom = (self.y + self.height).max(other.y + other.height);
+        Self::new(x, y, right - x, bottom - y)
     }
 
     pub fn contains(self, point: Point) -> bool {

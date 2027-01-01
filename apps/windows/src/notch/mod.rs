@@ -16,9 +16,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use notch_tail_core::components::press::Press;
+use notch_tail_core::features::lyrics::overlay::SHADOW as CONTENT_SHADOW;
 use notch_tail_core::features::music::sync::State;
 use notch_tail_core::features::shelf::strip::{Target, next_tab};
-use notch_tail_core::notch::geometry::{Below, Hover, Layout, Point, Pointer, Rect, Sides, Tab};
+use notch_tail_core::notch::geometry::{
+    Below, Hover, Layout, PAD_RADII, Point, Pointer, Rect, Sides, Tab,
+};
 use notch_tail_core::notch::gesture::Swipe;
 use notch_tail_core::utils::time::{Brief, Linger};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -49,7 +52,7 @@ use crate::notch::motion::{Look, Motion};
 use crate::notch::notice::Notice;
 use crate::notch::open::Home;
 pub use crate::notch::open::tallest_lyrics;
-use crate::settings::{Control, FONT_SIZES, Preview, Settings};
+use crate::settings::{Backdrop, Control, FONT_SIZES, Preview, Settings};
 use crate::utils::animation::{Animated, Curve, RESIZING, reduce_motion};
 use crate::utils::drawing::{BLACK, Canvas, Paint, WHITE};
 use crate::utils::spaces::Cover;
@@ -621,7 +624,12 @@ impl Notch {
         let scene = Scene {
             look: Look {
                 layout,
-                raised: settings.shadow && (open || self.hover.inside),
+                closed: tick.place.closed,
+                backdrop: settings.backdrop,
+                darkness: settings.darkness(),
+                raised: settings.shadow
+                    && settings.backdrop == Backdrop::Black
+                    && (open || self.hover.inside),
                 glowing: settings.glow && playing && open && self.tab == Tab::Player,
                 singing: matches!(layout.sides, Sides::Lyrics(_))
                     || matches!(layout.below, Below::Lyrics(_)),
@@ -1077,7 +1085,10 @@ impl Notch {
             })?;
             canvas.image(&shadow);
         }
-        canvas.fill(&outline, BLACK);
+        let ground = motion.ground.at(now);
+        if ground > 0.0 {
+            canvas.fill(&outline, BLACK.faded(ground));
+        }
 
         let (art, radius) = (motion.art.at(now), motion.art_radius.at(now));
         let glow = motion.glow.at(now);
@@ -1090,10 +1101,7 @@ impl Notch {
             })
             .transpose()?;
         let level_glow = self.hud.glow(canvas, now)?;
-        canvas.clipped(&outline, |canvas| {
-            if let Some(halo) = &halo {
-                canvas.image(halo);
-            }
+        let content = |canvas: &Canvas| {
             self.paint_artwork(canvas, art, radius, motion.art_opacity.at(now))?;
             let icon = motion.app_icon_opacity.at(now);
             if let Some(picture) = self.app_icon.picture.as_ref().filter(|_| icon > 0.0) {
@@ -1140,6 +1148,50 @@ impl Notch {
             self.notice.draw(canvas, &self.writer, now)?;
             self.hud
                 .draw(canvas, &self.writer, level_glow.as_ref(), now)
+        };
+        // Tanpa latar hitam, isinya tetap terbaca karena bayangannya sendiri.
+        let backdrop = scene.look.backdrop;
+        let content_shadow = (backdrop != Backdrop::Black)
+            .then(|| {
+                let (radius, opacity) = CONTENT_SHADOW;
+                let mut drawn = Ok(());
+                let shadow = canvas.blurred(BLACK.faded(opacity), radius, |canvas| {
+                    drawn = content(canvas);
+                });
+                drawn.and(shadow)
+            })
+            .transpose()?;
+        canvas.clipped(&outline, |canvas| {
+            if let Some(halo) = &halo {
+                canvas.image(halo);
+            }
+            self.paint_pads(canvas, motion, now)?;
+            if let Some(shadow) = &content_shadow {
+                canvas.image(shadow);
+            }
+            content(canvas)
+        })
+    }
+
+    /// Latar di belakang setiap objek, di tema yang hanya gelap di belakangnya.
+    fn paint_pads(&self, canvas: &Canvas, motion: &Motion, now: Instant) -> Result<()> {
+        let (open, closed) = PAD_RADII;
+        for pad in &motion.pads {
+            let darkness = pad.darkness.at(now);
+            if darkness > 0.0 {
+                canvas.rounded(pad.area.at(now), closed, BLACK.faded(darkness));
+            }
+        }
+        let home = motion.home_opacity.at(now) * motion.swipe_opacity.at(now);
+        let darkness = motion.home_pads.at(now) * home;
+        if darkness <= 0.0 {
+            return Ok(());
+        }
+        canvas.scaled(Point::ZERO, motion.home_scale.at(now), |canvas| {
+            for pad in self.home.iter().flat_map(Home::pads) {
+                canvas.rounded(pad, open, BLACK.faded(darkness));
+            }
+            Ok(())
         })
     }
 

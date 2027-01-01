@@ -3,7 +3,7 @@
 use notch_tail_core::features::music::sync::Lyrics;
 use notch_tail_core::features::shelf::strip::has_tabs;
 use notch_tail_core::notch::geometry::{
-    Body, Columns, Header, Layout, NOTE_HEIGHT, OPEN_LYRICS_WIDTH, Rect, shelf,
+    Body, Columns, Header, Layout, NOTE_HEIGHT, OPEN_LYRICS_WIDTH, Rect, pad, shelf,
 };
 use windows::core::Result;
 
@@ -46,6 +46,25 @@ impl Home {
     /// Judul dan artis beserta tempatnya. Kosong bila tidak ada lagu.
     fn titles(&self) -> &[(Rect, String)] {
         self.player.as_ref().map_or(&[], |player| &player.titles)
+    }
+
+    /// Latar di belakang setiap objeknya, untuk tema yang hanya gelap di belakang objek.
+    pub fn pads(&self) -> impl Iterator<Item = Rect> {
+        let areas = |buttons: &[Button<Action>]| -> Vec<Rect> {
+            buttons.iter().map(|button| button.rect).collect()
+        };
+        let battery = self.battery.map(|(area, _)| area);
+        let header = areas(&self.header).into_iter().chain(battery);
+        let rows = [
+            pad(areas(&self.tabs)),
+            pad(header),
+            self.player.as_ref().map(|player| player.pad),
+        ];
+        let shelf = self
+            .shelf
+            .iter()
+            .flat_map(|shelf| [shelf.tile, shelf.panel]);
+        rows.into_iter().flatten().chain(shelf)
     }
 
     /// `reflection` adalah gambar terakhir dari kamera.

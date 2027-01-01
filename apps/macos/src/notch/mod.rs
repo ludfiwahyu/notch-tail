@@ -21,7 +21,7 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSColor, NSEvent, NSFontWeightRegular, NSHapticFeedbackManager, NSHapticFeedbackPattern,
-    NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer, NSPanel, NSView,
+    NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer, NSPanel, NSShadow, NSView,
 };
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
@@ -52,9 +52,12 @@ use crate::notch::geometry::{
 use crate::notch::header::HeaderView;
 use crate::notch::notice::NoticeView;
 use crate::notch::panel::NotchView;
-use crate::settings::{FONT_SIZES, MAX_NEXT_LINES, Preview, Roll, Settings, accent_color};
+use crate::settings::{
+    Backdrop, FONT_SIZES, MAX_NEXT_LINES, Preview, Roll, Settings, accent_color,
+};
 use crate::utils::animation::{change, reduce_motion};
 use crate::utils::drawing::{bitmap, symbol};
+use notch_tail_core::features::lyrics::overlay::SHADOW as CONTENT_SHADOW;
 use notch_tail_core::features::music::sync::State;
 use notch_tail_core::utils::time::Linger;
 
@@ -94,6 +97,7 @@ struct Tick<'a> {
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
     layout: Layout,
+    backdrop: Backdrop,
     /// Ukuran notch yang tertutup di susunan ini.
     closed: Size,
     /// Berbayang: terbuka, atau kursor sedang di atasnya.
@@ -107,6 +111,11 @@ pub struct Notch {
     panel: Retained<NSPanel>,
     view: Retained<NotchView>,
     shape: Retained<CAShapeLayer>,
+    /// Latar di belakang objek di kiri, di kanan, dan di bawah notch yang tertutup.
+    pads: [Retained<CALayer>; 3],
+    /// Latar di belakang objek di notch yang terbuka: dua di baris tombol teratas, dan dua di
+    /// bawahnya.
+    home_pads: [Retained<CALayer>; 4],
     /// Membatasi cahaya sampul pada bentuk notch.
     glow_mask: Retained<CAShapeLayer>,
     glow: Retained<CALayer>,
@@ -120,6 +129,8 @@ pub struct Notch {
     face: Retained<CALayer>,
     /// Membatasi isi pada bentuk notch selama bentuknya berubah.
     mask: Retained<CAShapeLayer>,
+    /// Semua isi yang dibatasi `mask`.
+    content: Retained<NSView>,
     /// Induk kedua lirik di notch yang tertutup.
     closed_words: Retained<CALayer>,
     /// Lirik di bawah notch, atau baris yang sedang dinyanyikan di kirinya.
@@ -190,6 +201,11 @@ impl Notch {
         let backdrop = host(&view);
         backdrop.addSublayer(&shape);
         backdrop.addSublayer(&glow_window);
+        let pads = [(); 3].map(|()| CALayer::new());
+        for pad in &pads {
+            pad.setOpacity(0.0);
+            backdrop.addSublayer(pad);
+        }
         backdrop.addSublayer(&art);
         backdrop.addSublayer(&app_icon);
         backdrop.addSublayer(&visualizer.layer);
@@ -217,6 +233,12 @@ impl Notch {
         home.setAlphaValue(0.0);
         home.setHidden(true);
         fill(&content, &home);
+        // Yang pertama dan paling bawah, karena `shade` tidak memberinya bayangan.
+        let ground = host(&home);
+        let home_pads = [(); 4].map(|()| CALayer::new());
+        for pad in &home_pads {
+            ground.addSublayer(pad);
+        }
         let decorations = host(&home);
         let open_lyrics = LyricView::new(&decorations);
         let player = PlayerView::new(&home);
@@ -237,6 +259,8 @@ impl Notch {
             panel,
             view,
             shape,
+            pads,
+            home_pads,
             glow_mask,
             glow,
             art,
@@ -246,6 +270,7 @@ impl Notch {
             colored: Cell::default(),
             face,
             mask,
+            content,
             closed_words,
             closed_lyrics,
             closed_next,
@@ -312,11 +337,49 @@ impl Notch {
     /// Mengikuti pengaturan yang tidak diperiksa tiap tick.
     pub fn configure(&self, settings: &Settings) {
         hide_in_recordings(&self.panel, settings.hide_in_recordings);
+        let black = |darkness| NSColor::colorWithWhite_alpha(0.0, darkness).CGColor();
+        let darkness = settings.darkness();
+        change(None, || {
+            let ground = if settings.backdrop == Backdrop::Objects {
+                0.0
+            } else {
+                darkness
+            };
+            self.shape.setFillColor(Some(&black(ground)));
+            for pad in self.pads.iter().chain(&self.home_pads) {
+                pad.setBackgroundColor(Some(&black(darkness)));
+            }
+        });
+        self.shade(settings.backdrop != Backdrop::Black);
         let menu = lyrics::menu(self.panel.mtm(), settings);
         self.view.ivars().menu.replace(Some(menu));
         self.shelf.set_accent(accent_color(settings));
         self.shelf
             .set_service(&settings.share_service, settings.language.strings());
+    }
+
+    /// Tanpa latar hitam, isinya tetap terbaca karena bayangannya sendiri.
+    fn shade(&self, shaded: bool) {
+        let (radius, opacity) = CONTENT_SHADOW;
+        let shadow = shaded.then(|| {
+            let shadow = NSShadow::new();
+            shadow.setShadowBlurRadius(radius);
+            shadow.setShadowColor(Some(&NSColor::colorWithWhite_alpha(0.0, opacity)));
+            shadow
+        });
+        // Latar objeknya tidak dibayangi, supaya kepekatannya tetap seperti yang dipilih.
+        let inside = self.home.subviews().into_iter().skip(1);
+        let outside = self.content.subviews().into_iter();
+        for view in outside.filter(|view| *view != self.home).chain(inside) {
+            view.setShadow(shadow.as_deref());
+        }
+        change(None, || {
+            for layer in [&*self.closed_words, &self.visualizer.layer, &self.face] {
+                layer.setShadowOffset(NSSize::ZERO);
+                layer.setShadowRadius(radius);
+                layer.setShadowOpacity(if shaded { opacity as f32 } else { 0.0 });
+            }
+        });
     }
 
     /// Nomor jendelanya, untuk layar kunci.
@@ -517,8 +580,11 @@ impl Notch {
         };
         let look = Look {
             layout,
+            backdrop: settings.backdrop,
             closed,
-            raised: settings.shadow && (hover.open || hover.inside),
+            raised: settings.shadow
+                && settings.backdrop == Backdrop::Black
+                && (hover.open || hover.inside),
             glowing: settings.glow && playing && hover.open && self.tab.get() == Tab::Player,
             invisible: hidden
                 && !place.has_notch

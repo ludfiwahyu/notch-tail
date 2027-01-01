@@ -6,7 +6,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSValue, ns_string};
 use objc2_quartz_core::{CATransform3D, CATransform3DIdentity, NSValueCATransform3DAdditions};
 
 use super::*;
-use crate::notch::geometry::{Below, Layout, Rect, Sides};
+use crate::notch::geometry::{Below, Layout, PAD_RADII, Rect, Sides};
 use crate::utils::animation::{CLOSING, OPENING, RESIZING, SMOOTH, Spring, animate, change, fade};
 use crate::utils::drawing::rounded;
 
@@ -93,9 +93,39 @@ impl Notch {
             });
         }
 
+        self.place_pads(look, old, window, spring);
         self.place_lyrics(layout, old.map(|old| old.layout), window, spring);
         if was_open != layout.open || old.is_none() {
             self.show_home(layout.open, window, animated, now);
+        }
+    }
+
+    /// Latar di belakang setiap objek di notch yang tertutup. Tanpa objeknya, latarnya memudar di
+    /// tempat terakhirnya.
+    fn place_pads(&self, look: Look, old: Option<Look>, window: NSSize, spring: Option<Spring>) {
+        let pads = |look: Look| {
+            if look.backdrop == Backdrop::Objects {
+                look.layout.pads(look.closed)
+            } else {
+                [None; 3]
+            }
+        };
+        let old = old.map_or([None; 3], pads);
+        for ((layer, area), old) in self.pads.iter().zip(pads(look)).zip(old) {
+            if let Some(area) = area {
+                let frame = area.in_window(window);
+                // Yang baru muncul tidak bergeser dari tempat objek sebelumnya.
+                let spring = spring.filter(|_| old.is_some());
+                animate(layer, &["position", "bounds"], spring, || {
+                    layer.setPosition(center(frame));
+                    layer.setBounds(NSRect::new(NSPoint::ZERO, frame.size));
+                    layer.setCornerRadius(PAD_RADII.1);
+                });
+            }
+            let visible = area.is_some();
+            fade(layer, visible, spring.is_some(), || {
+                layer.setOpacity(if visible { 1.0 } else { 0.0 });
+            });
         }
     }
 

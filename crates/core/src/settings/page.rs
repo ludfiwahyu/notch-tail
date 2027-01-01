@@ -579,6 +579,10 @@ impl Builder<'_> {
 
     fn appearance(&mut self) {
         let (text, settings) = (self.text, self.settings);
+        self.group(text.groups.theme);
+        self.choice(Choice::Backdrop);
+        self.number(Number::BackdropOpacity);
+
         self.group(text.groups.open_notch);
         self.toggles(&[
             Toggle::AlwaysTabs,

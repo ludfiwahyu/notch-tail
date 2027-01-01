@@ -55,7 +55,7 @@ struct Shown {
 pub struct Scene {
     /// Kotak berbagi, yang juga tombol untuk memilih file.
     pub tile: Rect,
-    panel: Rect,
+    pub panel: Rect,
     target: Option<Target>,
     strip: Strip,
     items: Vec<Shown>,

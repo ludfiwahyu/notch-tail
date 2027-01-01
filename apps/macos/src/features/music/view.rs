@@ -145,6 +145,11 @@ impl PlayerView {
         }
     }
 
+    /// Latar di belakangnya, di tema yang hanya gelap di belakang objek. `None` bila tidak ada lagu.
+    pub fn pad(&self) -> Option<Rect> {
+        (!self.controls.isHidden()).then(|| self.parts.get().pad())
+    }
+
     pub fn is_dragging(&self) -> bool {
         self.scrubber.is_dragging() || self.volume.is_dragging()
     }

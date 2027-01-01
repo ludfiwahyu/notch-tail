@@ -7,8 +7,10 @@ use crate::features::lyrics;
 use crate::features::lyrics::Content;
 use crate::features::shelf::strip::has_tabs;
 use crate::notch::displays::Place;
-use crate::notch::geometry::{Body, Columns, InWindow, Layout, NOTE_HEIGHT, Tab};
-use crate::settings::{Preview, Settings, Source};
+use crate::notch::geometry::{
+    Body, Columns, InWindow, Layout, NOTE_HEIGHT, PAD_RADII, Rect, Tab, shelf,
+};
+use crate::settings::{Backdrop, Preview, Settings, Source};
 use notch_tail_core::features::music::sync::Lyrics;
 use notch_tail_core::strings::Strings;
 
@@ -44,6 +46,7 @@ impl Notch {
             self.mirror.hide();
             self.player.show_message("", "");
             self.open_lyrics.show(&style, &Content::default(), 0.0);
+            self.show_pads(place, settings, shelf(place.notch).map(Some));
             return corners(Layout::open(
                 place.notch,
                 Body::Shelf,
@@ -87,6 +90,7 @@ impl Notch {
             };
             self.player.show_message(message, note);
         }
+        self.show_pads(place, settings, [self.player.pad(), columns.calendar]);
         let message = if columns.calendar.or(columns.mirror).is_some() {
             Body::Columns
         } else {
@@ -96,6 +100,23 @@ impl Notch {
             playing: song.playing,
         });
         corners(Layout::open(place.notch, body, columns.sizes, height))
+    }
+
+    /// Latar di belakang setiap objek, di tema yang hanya gelap di belakangnya. `body` adalah latar
+    /// di bawah baris tombol teratas.
+    fn show_pads(&self, place: &Place, settings: &Settings, body: [Option<Rect>; 2]) {
+        let shown = settings.backdrop == Backdrop::Objects;
+        let areas = self.header.pads().into_iter().chain(body);
+        change(None, || {
+            for (layer, area) in self.home_pads.iter().zip(areas) {
+                let area = area.filter(|_| shown);
+                layer.setHidden(area.is_none());
+                if let Some(area) = area {
+                    layer.setFrame(area.in_window(place.window.size));
+                    layer.setCornerRadius(PAD_RADII.0);
+                }
+            }
+        });
     }
 
     /// Kalender dan cermin di samping pemutar.

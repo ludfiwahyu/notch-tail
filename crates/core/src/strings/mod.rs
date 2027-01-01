@@ -181,7 +181,7 @@ pub struct Strings {
     /// Pilihan layar pertama.
     pub automatic: &'static str,
     /// Urutannya sama dengan `Choice::ALL`.
-    pub choices: [&'static str; 11],
+    pub choices: [&'static str; 12],
     pub height_choices: [&'static str; 3],
     pub fullscreen_choices: [&'static str; 3],
     pub slider_choices: [&'static str; 3],
@@ -190,6 +190,8 @@ pub struct Strings {
     pub roll_choices: [&'static str; 2],
     /// Urutannya sama dengan `Weight::ALL`.
     pub weight_choices: [&'static str; 3],
+    /// Urutannya sama dengan `Backdrop::ALL`.
+    pub backdrop_choices: [&'static str; 3],
     /// Cara melepas lirik dari notch.
     pub overlay_hint: &'static str,
     /// Pilihan terakhir di `Source::ALL`. Yang lain adalah nama aplikasi.
@@ -197,7 +199,7 @@ pub struct Strings {
     pub youtube_hint: &'static str,
     pub option_choices: [&'static str; 3],
     /// Urutannya sama dengan `Number::ALL`.
-    pub numbers: [&'static str; 12],
+    pub numbers: [&'static str; 13],
     /// Nama kisi tempat ukuran sampul dan pemutar diubah.
     pub sizes: &'static str,
     pub accent: &'static str,
@@ -247,6 +249,7 @@ pub struct Groups {
     pub features: &'static str,
 
     // Di dalam setiap bagian.
+    pub theme: &'static str,
     pub open_notch: &'static str,
     pub closed_notch: &'static str,
     pub closed_size: &'static str,

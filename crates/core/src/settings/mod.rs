@@ -77,6 +77,9 @@ pub struct Settings {
     pub open_on_hover: bool,
     /// Detik kursor harus diam di atas notch sebelum terbuka.
     pub hover_delay: f64,
+    pub backdrop: Backdrop,
+    /// Kepekatan latar yang tidak hitam penuh, dalam persen.
+    pub backdrop_opacity: f64,
     pub shadow: bool,
     /// Sudut notch yang terbuka lebih besar daripada yang tertutup.
     pub big_corners: bool,
@@ -214,6 +217,18 @@ pub enum SliderColor {
 pub enum PeekStyle {
     Below,
     Beside,
+}
+
+/// Tema latar notch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backdrop {
+    #[default]
+    Black,
+    /// Seluruh latarnya tembus pandang.
+    Clear,
+    /// Hanya gelap di belakang setiap objek, misalnya sampul dan visualizer. Di antaranya kosong.
+    Objects,
 }
 
 /// Arah baris lirik bergulir.
@@ -360,6 +375,8 @@ impl Default for Settings {
             tint: true,
             open_on_hover: true,
             hover_delay: 0.3,
+            backdrop: Backdrop::Black,
+            backdrop_opacity: 50.0,
             shadow: true,
             big_corners: true,
             colored_bars: true,
@@ -468,6 +485,14 @@ impl Settings {
         Sizes::new(self.cover_size, player)
     }
 
+    /// Kepekatan latar notch, dari 0 sampai 1.
+    pub fn darkness(&self) -> f64 {
+        match self.backdrop {
+            Backdrop::Black => 1.0,
+            Backdrop::Clear | Backdrop::Objects => self.backdrop_opacity / 100.0,
+        }
+    }
+
     /// Lirik tampil di notch yang tertutup.
     pub fn shows_closed_lyrics(&self) -> bool {
         self.closed_lyrics && !self.overlay
@@ -521,6 +546,10 @@ impl SliderColor {
 
 impl PeekStyle {
     pub const ALL: [Self; 2] = [Self::Below, Self::Beside];
+}
+
+impl Backdrop {
+    pub const ALL: [Self; 3] = [Self::Black, Self::Clear, Self::Objects];
 }
 
 impl Roll {
@@ -729,6 +758,8 @@ mod tests {
             tint: false,
             open_on_hover: false,
             hover_delay: 0.5,
+            backdrop: Backdrop::Objects,
+            backdrop_opacity: 35.0,
             shadow: false,
             big_corners: false,
             colored_bars: false,
