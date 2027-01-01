@@ -27,7 +27,7 @@ use super::*;
 use crate::features::battery::Battery;
 use crate::features::{music, shelf};
 use crate::settings::{
-    self, Lock, LyricPlace, MAX_NEXT_LINES, PeekStyle, PlayerStyle, Roll, Source, Weight,
+    self, Color, Lock, LyricPlace, MAX_NEXT_LINES, PeekStyle, PlayerStyle, Roll, Source, Weight,
 };
 
 const SCREEN: RECT = RECT {
@@ -453,6 +453,34 @@ fn lyrics_inside_the_closed_notch_are_between_the_cover_and_the_bars() {
         look.layout.height, look.layout.strip,
         "tidak ada yang di bawahnya"
     );
+}
+
+#[test]
+fn letters_get_a_border_in_its_own_color() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let mut settings = Settings {
+        outline_color: Color(255, 0, 0),
+        ..Settings::default()
+    };
+    let mut red = |settings: &Settings, open| {
+        let picture = scenery.picture(settings, open, AWAY);
+        let area = scenery.notch.scene.as_ref().unwrap().look.layout.lyrics;
+        let places = (0..area.height as usize).flat_map(|y| {
+            (0..area.width as usize).map(move |x| (area.x + x as f64, area.y + y as f64))
+        });
+        places
+            .filter(|&(x, y)| {
+                let [blue, green, red, _] = picture.at(x, y);
+                red > 200 && blue < 60 && green < 60
+            })
+            .count()
+    };
+    for open in [false, true] {
+        settings.outline_width = 0.0;
+        assert_eq!(red(&settings, open), 0, "terbuka: {open}");
+        settings.outline_width = 10.0;
+        assert!(red(&settings, open) > 300, "terbuka: {open}");
+    }
 }
 
 #[test]
@@ -1008,6 +1036,27 @@ fn save_pictures() {
         );
         let name = format!("lagu-dalam-tanpa-pemutar-{scale}");
         save(&mut playing, &name, &settings, false, AWAY);
+    }
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut playing = Scenery::new(Some(song(true)), dpi);
+        for (outline_width, outline_color) in [
+            (5.0, below.outline_color),
+            (10.0, below.outline_color),
+            (15.0, Color(200, 30, 90)),
+        ] {
+            let mut settings = Settings {
+                outline_width,
+                outline_color,
+                ..below.clone()
+            };
+            let name = format!("garis-tepi-{outline_width:02}-{scale}");
+            save(&mut playing, &name, &settings, false, AWAY);
+            settings.backdrop = Backdrop::Objects;
+            settings.backdrop_opacity = 15.0;
+            settings.next_lines = 2;
+            let name = format!("garis-tepi-{outline_width:02}-objek-{scale}");
+            save(&mut playing, &name, &settings, true, AWAY);
+        }
     }
     let mut paused = Scenery::new(Some(song(false)), 96);
     save(&mut paused, "jeda-terbuka", &below, true, AWAY);

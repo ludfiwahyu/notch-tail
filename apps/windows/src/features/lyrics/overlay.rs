@@ -400,11 +400,16 @@ mod tests {
     #[ignore = "hanya untuk dilihat sendiri"]
     fn save_overlay() {
         let mut overlay = overlay();
-        for (name, backdrop, next_lines) in [("latar", 70.0, 1), ("bening", 0.0, 0)] {
+        for (name, backdrop, next_lines, outline_width) in [
+            ("latar", 70.0, 1, 0.0),
+            ("bening", 0.0, 0, 0.0),
+            ("garis-tepi", 0.0, 1, 8.0),
+        ] {
             let settings = Settings {
                 overlay: true,
                 overlay_backdrop: backdrop,
                 next_lines,
+                outline_width,
                 ..Settings::default()
             };
             let (mut pixels, width, _) = picture(&mut overlay, &settings);

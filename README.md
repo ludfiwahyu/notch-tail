@@ -86,6 +86,7 @@ Pilihan di **Lirik**:
 - **Ukuran font**: terpisah untuk notch tertutup dan terbuka.
 - **Jenis font**: semua font yang terpasang, dengan font Mandarin di urutan atas. Ketik namanya untuk mencarinya. Pinyin selalu memakai font bawaan Windows.
 - **Tebal huruf**: tipis, normal, atau tebal. Di layar dengan skala 100%, huruf Mandarin paling jelas dengan pilihan normal.
+- **Warna** lirik dan pinyin, dan **Garis tepi huruf** dengan warnanya sendiri. Tebal garisnya 0% sampai 15% dari ukuran font, dan 0% berarti tanpa garis. Garis tepi membuat lirik tetap terbaca di latar yang tembus pandang, misalnya di atas game.
 
 ## macOS
 
@@ -141,6 +142,7 @@ Pilihan di **Lirik**:
 - **Perkecil baris berikutnya**: mati sejak awal, jadi semua baris memakai ukuran font yang sama. Baris yang terlalu panjang tetap mengecil supaya muat saat bergulir ke atas, atau bergeser sendiri saat bergulir ke kiri.
 - **Ukuran font** diatur terpisah untuk notch tertutup, notch terbuka, dan lirik melayang.
 - **Jenis font** dan **Tebal huruf**: semua font yang terpasang, dengan font Mandarin di urutan atas. Pinyin dan artinya selalu memakai font bawaan sistem.
+- **Warna** lirik, pinyin, dan artinya, dan **Garis tepi huruf** dengan warnanya sendiri. Tebal garisnya 0% sampai 15% dari ukuran font, dan 0% berarti tanpa garis. Garis tepi membuat lirik tetap terbaca di latar yang tembus pandang, misalnya di atas game.
 
 ### Sumber musik
 

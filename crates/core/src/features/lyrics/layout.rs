@@ -53,6 +53,9 @@ pub struct Style {
     pub text_color: Color,
     pub pinyin_color: Color,
     pub meaning_color: Color,
+    /// Tebal garis di sekeliling huruf dibanding ukuran font-nya. 0 berarti tanpa garis.
+    pub outline: f64,
+    pub outline_color: Color,
     /// Piksel per poin di layar tempat liriknya berada.
     pub pixels: f64,
 }
@@ -79,6 +82,8 @@ impl Style {
             text_color: settings.text_color,
             pinyin_color: settings.pinyin_color,
             meaning_color: settings.meaning_color,
+            outline: settings.outline_width / 100.0,
+            outline_color: settings.outline_color,
             pixels,
         }
     }

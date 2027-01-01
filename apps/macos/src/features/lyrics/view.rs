@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
-    NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSStringDrawing,
+    NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSGraphicsContext,
+    NSStringDrawing, NSStrokeColorAttributeName, NSStrokeWidthAttributeName,
 };
-use objc2_core_graphics::CGColor;
+use objc2_core_graphics::{CGColor, CGContext, CGLineJoin};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use objc2_quartz_core::{
     CAGradientLayer, CALayer, CAMediaTimingFunction, CATransaction, kCAFilterTrilinear,
@@ -343,7 +344,7 @@ impl Block {
         self.widths.1 = 0.0;
         if let Some(meaning) = meaning {
             let row = pen.row(meaning, &pen.0.small, MEANING_SCALE, pen.0.meaning_color);
-            self.widths.1 = row.size.width;
+            self.widths.1 = row.width();
             let above = line_height(self.line.pinyin.is_some());
             let image = pen.image(&[row], above * pen.0.font_size);
             image.setOpacity(0.0);
@@ -392,12 +393,14 @@ struct Row {
     font: Retained<NSFont>,
     color: Color,
     size: NSSize,
+    /// Tebal garis di sekeliling hurufnya.
+    edge: f64,
     /// Tinggi yang disediakan. Teks yang dikecilkan berada di tengahnya.
     height: f64,
 }
 
 fn widest(rows: &[Row]) -> f64 {
-    rows.iter().map(|row| row.size.width).fold(0.0, f64::max)
+    rows.iter().map(Row::width).fold(0.0, f64::max)
 }
 
 /// Menggambar teks menurut sebuah gaya.
@@ -418,8 +421,9 @@ impl Pen<'_> {
         let (mut font, mut size) = measure(font_size);
         // Huruf kecil relatif lebih lebar, jadi sekali mengecilkan belum tentu cukup.
         let mut fitted = font_size;
-        while self.0.shrinks() && size.width > self.0.max_width {
-            fitted *= 0.99 * self.0.max_width / size.width;
+        let wide = |size: NSSize, font_size: f64| size.width + 2.0 * self.0.outline * font_size;
+        while self.0.shrinks() && wide(size, fitted) > self.0.max_width {
+            fitted *= 0.99 * self.0.max_width / wide(size, fitted);
             (font, size) = measure(fitted);
         }
         Row {
@@ -427,6 +431,7 @@ impl Pen<'_> {
             font,
             color,
             size,
+            edge: self.0.outline * fitted,
             height: font_size * LINE_HEIGHT,
         }
     }
@@ -435,7 +440,7 @@ impl Pen<'_> {
     fn image(&self, rows: &[Row], top: f64) -> Retained<CALayer> {
         let pixels = self.0.pixels;
         let centered = self.0.roll == Roll::Up;
-        let bleed = self.0.align(self.0.font_size * BLEED);
+        let bleed = self.0.align(self.0.font_size * (BLEED + self.0.outline));
         let width = widest(rows) + 2.0 * bleed;
         let height = rows.iter().map(|row| row.height).sum::<f64>() + 2.0 * bleed;
         // Lebar genap, supaya tepi gambar yang ditengahkan tepat di batas piksel.
@@ -448,16 +453,29 @@ impl Pen<'_> {
         let (anchor, x) = if centered { (0.5, 0.0) } else { (0.0, -bleed) };
         layer.setAnchorPoint(NSPoint::new(anchor, 1.0));
         layer.setPosition(NSPoint::new(x, bleed - self.0.align(top)));
+        let mut y = size.height - bleed;
+        let spots = rows.iter().map(|row| {
+            y -= row.height;
+            let x = if centered {
+                (size.width - row.size.width) / 2.0
+            } else {
+                bleed + row.edge
+            };
+            NSPoint::new(x, y + (row.height - row.size.height) / 2.0)
+        });
+        let spots: Vec<NSPoint> = spots.collect();
         let image = bitmap(size, pixels, || {
-            let mut y = size.height - bleed;
-            for row in rows {
-                y -= row.height;
-                let x = if centered {
-                    (size.width - row.size.width) / 2.0
-                } else {
-                    bleed
-                };
-                row.draw(NSPoint::new(x, y + (row.height - row.size.height) / 2.0));
+            if self.0.outline > 0.0 {
+                let context = NSGraphicsContext::currentContext();
+                let context = context.map(|context| context.CGContext());
+                CGContext::set_line_join(context.as_deref(), CGLineJoin::Round);
+                // Semua garis lebih dulu, supaya tidak menutupi huruf di baris lain.
+                for (row, spot) in rows.iter().zip(&spots) {
+                    row.trace(*spot, self.0);
+                }
+            }
+            for (row, spot) in rows.iter().zip(&spots) {
+                row.draw(*spot);
             }
         });
         // SAFETY: konstanta Core Animation, dan `contents` memang CGImage.
@@ -470,6 +488,27 @@ impl Pen<'_> {
 }
 
 impl Row {
+    fn width(&self) -> f64 {
+        self.size.width + 2.0 * self.edge
+    }
+
+    /// Garis di sekeliling hurufnya. Separuhnya masuk ke dalam huruf, jadi hurufnya ditulis di atasnya.
+    fn trace(&self, origin: NSPoint, style: &Style) {
+        let color = style.outline_color.with_alpha(1.0);
+        // Satuannya persen dari ukuran font.
+        let width = NSNumber::new_f64(2.0 * style.outline * 100.0);
+        // SAFETY: tipe setiap nilai sesuai dengan key atributnya.
+        unsafe {
+            let attributes = attributes(&[
+                (NSFontAttributeName, &self.font),
+                (NSStrokeColorAttributeName, &color),
+                (NSStrokeWidthAttributeName, &width),
+            ]);
+            self.text
+                .drawAtPoint_withAttributes(origin, Some(&attributes));
+        }
+    }
+
     fn draw(&self, origin: NSPoint) {
         let color = self.color.with_alpha(1.0);
         // SAFETY: tipe setiap nilai sesuai dengan key atributnya.

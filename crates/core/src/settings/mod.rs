@@ -30,6 +30,7 @@ pub const PLAYER_HEIGHTS: Range = (54.0, 138.0, 1.0);
 pub const PLAYER_WIDTHS: Range = (430.0, 578.0, 1.0);
 pub const HOVER_DELAYS: Range = (0.0, 1.0, 0.1);
 pub const PAUSE_DELAYS: Range = (0.0, 10.0, 1.0);
+pub const OUTLINE_WIDTHS: Range = (0.0, 15.0, 1.0);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +58,10 @@ pub struct Settings {
     pub text_color: Color,
     pub pinyin_color: Color,
     pub meaning_color: Color,
+    /// Tebal garis di sekeliling huruf lirik, dalam persen dari ukuran font-nya supaya sama di semua
+    /// tempat. 0 berarti tanpa garis.
+    pub outline_width: f64,
+    pub outline_color: Color,
     /// Ukuran font lirik saat notch terbuka.
     pub font_size: f64,
     /// Positif membuat lirik muncul lebih cepat, sama seperti tag `[offset:]` di LRC.
@@ -424,6 +429,9 @@ impl Default for Settings {
             text_color: Color(255, 255, 255),
             pinyin_color: Color(255, 255, 255),
             meaning_color: Color(255, 224, 138),
+            outline_width: 0.0,
+            // Terlihat di notch yang hitam, dan tetap membuat huruf putih terbaca di latar yang terang.
+            outline_color: Color(37, 84, 217),
             font_size: 22.0,
             offset_ms: 0,
             player: true,
@@ -928,6 +936,8 @@ mod tests {
             text_color: Color(0, 128, 255),
             pinyin_color: Color(1, 2, 3),
             meaning_color: Color(255, 255, 255),
+            outline_width: 7.0,
+            outline_color: Color(4, 5, 6),
             font_size: 18.0,
             offset_ms: -300,
             player: false,

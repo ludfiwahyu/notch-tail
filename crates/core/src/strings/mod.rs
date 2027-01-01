@@ -42,6 +42,7 @@ pub struct Strings {
     pub text_color: &'static str,
     pub pinyin_color: &'static str,
     pub meaning_color: &'static str,
+    pub outline_color: &'static str,
     pub next_lines: &'static str,
     /// Pilihan 0 sampai 3 baris.
     pub next_lines_choices: [&'static str; 4],
@@ -220,7 +221,7 @@ pub struct Strings {
     pub youtube_hint: &'static str,
     pub option_choices: [&'static str; 3],
     /// Urutannya sama dengan `Number::ALL`.
-    pub numbers: [&'static str; 13],
+    pub numbers: [&'static str; 14],
     /// Nama kisi tempat ukuran sampul dan pemutar diubah.
     pub sizes: &'static str,
     pub accent: &'static str,
@@ -280,6 +281,7 @@ pub struct Groups {
     pub scrolling: &'static str,
     pub shortcuts: &'static str,
     pub colors: &'static str,
+    pub outline: &'static str,
     pub source: &'static str,
     pub buttons: &'static str,
     pub letters: &'static str,

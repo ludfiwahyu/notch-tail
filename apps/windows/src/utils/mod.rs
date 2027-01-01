@@ -12,6 +12,7 @@ pub mod games;
 pub mod imaging;
 pub mod local;
 pub mod ole;
+pub mod outline;
 pub mod spaces;
 pub mod surface;
 pub mod theme;

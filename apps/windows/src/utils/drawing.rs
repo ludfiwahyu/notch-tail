@@ -3,6 +3,7 @@
 //! Satuannya poin, sama seperti `notch::geometry`. Titik asalnya ditentukan pemilik jendelanya: di
 //! tengah tepi atas untuk notch, dan di kiri atas untuk jendela pengaturan.
 
+use std::cell::OnceCell;
 use std::mem::ManuallyDrop;
 
 use notch_tail_core::notch::geometry::{Point, Rect, Segment, Size};
@@ -17,6 +18,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::settings::page::{Family, HAN};
 use crate::settings::{Typeface, Weight};
+use crate::utils::outline::Outline;
 
 /// Font teks. Huruf Mandarin dan Jepang diambil dari font lain oleh DirectWrite.
 const TEXT_FAMILY: &str = "Segoe UI";
@@ -28,10 +30,30 @@ const ICON_FAMILIES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 const GAMMA: f32 = 1.4;
 const CONTRAST: f32 = 1.0;
 
+thread_local! {
+    /// Tidak pernah dilepas, karena Direct2D bisa sudah ditutup saat aplikasinya selesai.
+    static FACTORY: OnceCell<ManuallyDrop<ID2D1Factory1>> = const { OnceCell::new() };
+}
+
+/// Pembuat bentuk untuk semua kanvas di thread ini. Bentuk dari factory lain tidak bisa digambar.
+pub(super) fn factory() -> Result<ID2D1Factory1> {
+    FACTORY.with(|shared| {
+        if let Some(factory) = shared.get() {
+            return Ok(ID2D1Factory1::clone(factory));
+        }
+        // SAFETY: factory ini hanya dipakai di thread yang membuatnya.
+        let factory: ID2D1Factory1 =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        Ok(ID2D1Factory1::clone(
+            shared.get_or_init(|| ManuallyDrop::new(factory)),
+        ))
+    })
+}
+
 /// Teks yang sudah disusun.
 #[derive(Clone)]
 pub struct Text {
-    layout: IDWriteTextLayout,
+    pub(super) layout: IDWriteTextLayout,
     pub size: Size,
 }
 
@@ -288,8 +310,7 @@ impl Canvas {
     pub fn new(device: &IDXGIDevice, origin: i32, pixels: f64) -> Result<Self> {
         // SAFETY: semua objeknya dipakai di thread yang membuatnya.
         unsafe {
-            let factory: ID2D1Factory1 =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let factory = factory()?;
             let context = factory
                 .CreateDevice(device)?
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
@@ -562,6 +583,31 @@ impl Canvas {
                 self.ink(paint),
                 options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
+        }
+    }
+
+    /// Menggambar garis di sekeliling teks yang letaknya di `at`. `moving` bila teksnya ditulis dengan
+    /// `write_moving`.
+    pub fn trace(&self, outline: &Outline, at: Point, paint: Paint, moving: bool) {
+        let Vector2 { x, mut y } = vector(at);
+        let mut old = Matrix3x2::identity();
+        // SAFETY: `old` hidup selama ditulis, dan dipasang lagi setelahnya.
+        unsafe {
+            self.context.GetTransform(&mut old);
+            if !moving {
+                // Garis dasar teksnya dibulatkan ke piksel, jadi garis ini ikut digeser.
+                let line = (y + outline.baseline) * old.m22 + old.m32;
+                y += (line.round() - line) / old.m22;
+            }
+            self.context
+                .SetTransform(&(Matrix3x2::translation(x, y) * old));
+            self.context.DrawGeometry(
+                &outline.letters,
+                self.ink(paint),
+                outline.width,
+                &outline.stroke,
+            );
+            self.context.SetTransform(&old);
         }
     }
 

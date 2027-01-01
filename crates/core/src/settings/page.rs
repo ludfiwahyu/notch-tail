@@ -786,6 +786,15 @@ impl Builder<'_> {
             )
             .when(settings.meaning != Meaning::Off);
         }
+
+        self.group(text.groups.outline);
+        self.number(Number::OutlineWidth);
+        self.color(
+            text.outline_color,
+            settings.outline_color,
+            |settings, color| settings.outline_color = color,
+        )
+        .when(settings.outline_width > 0.0);
     }
 
     /// Banyaknya baris berikutnya yang ikut tampil.
@@ -1200,6 +1209,12 @@ mod tests {
         assert!(applies(&settings, text.pinyin_color));
         settings.pinyin = false;
         assert!(!applies(&settings, text.pinyin_color));
+        assert!(
+            !applies(&settings, text.outline_color),
+            "belum ada garisnya"
+        );
+        settings.outline_width = 1.0;
+        assert!(applies(&settings, text.outline_color));
     }
 
     #[test]

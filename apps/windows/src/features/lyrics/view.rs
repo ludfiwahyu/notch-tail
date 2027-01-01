@@ -17,6 +17,7 @@ use crate::features::lyrics::{Content, Line, Shown};
 use crate::settings::{Color, Roll, Typeface};
 use crate::utils::animation::{Animated, Curve};
 use crate::utils::drawing::{Canvas, Paint, Text, Writer};
+use crate::utils::outline::Outline;
 
 pub struct LyricView {
     style: Option<Style>,
@@ -241,7 +242,7 @@ impl LyricView {
         let sliding = self.panned.is_moving(now) || self.area.is_moving(now);
         canvas.feathered(line, fades, |canvas| {
             for block in self.leaving.iter().chain(&self.blocks) {
-                block.draw(canvas, origin, style.roll, (opacity, sliding), now)?;
+                block.draw(canvas, origin, style, (opacity, sliding), now)?;
             }
             Ok(())
         })
@@ -295,7 +296,7 @@ impl Block {
 
     fn width(&self) -> f64 {
         let rows = self.rows.iter().chain(&self.meaning);
-        rows.map(|row| row.text.size.width).fold(0.0, f64::max)
+        rows.map(Row::width).fold(0.0, f64::max)
     }
 
     /// Arti bisa datang belakangan, karena diterjemahkan sambil lagu berjalan.
@@ -326,7 +327,7 @@ impl Block {
         &self,
         canvas: &Canvas,
         origin: Point,
-        roll: Roll,
+        style: &Style,
         (opacity, sliding): (f64, bool),
         now: Instant,
     ) -> Result<()> {
@@ -334,31 +335,48 @@ impl Block {
         let spot = self.spot.at(now);
         let at = Point::new(origin.x + spot.x, origin.y + spot.y);
         let moving = sliding || self.spot.is_moving(now) || self.scale.is_moving(now);
-        canvas.scaled(at, self.scale.at(now), |canvas| {
-            let mut y = 0.0;
-            let mut write = |row: &Row, opacity: f64| {
-                let size = row.text.size;
-                let x = match roll {
-                    Roll::Up => -size.width / 2.0,
-                    Roll::Left => 0.0,
-                };
-                // Teks yang dikecilkan berada di tengah tinggi yang disediakan.
-                let at = Point::new(x, y + (row.height - size.height) / 2.0);
-                let paint = row.paint.faded(opacity);
-                if moving {
-                    canvas.write_moving(&row.text, at, paint);
-                } else {
-                    canvas.write(&row.text, at, paint);
-                }
-                y += row.height;
+        let rows = self.rows.iter().map(|row| (row, 1.0));
+        let meaning = self.meaning.iter();
+        let meaning = meaning.map(|row| (row, self.meaning_opacity.at(now)));
+        let (mut placed, mut y) = (Vec::new(), 0.0);
+        for (row, opacity) in rows.chain(meaning) {
+            let size = row.text.size;
+            let x = match style.roll {
+                Roll::Up => -size.width / 2.0,
+                Roll::Left => row.edge,
             };
-            for row in &self.rows {
-                write(row, opacity);
+            // Teks yang dikecilkan berada di tengah tinggi yang disediakan.
+            let at = Point::new(x, y + (row.height - size.height) / 2.0);
+            placed.push((row, at, opacity));
+            y += row.height;
+        }
+        let write = |canvas: &Canvas, opacity: f64| {
+            for (row, at, own) in &placed {
+                let paint = row.paint.faded(opacity * own);
+                if moving {
+                    canvas.write_moving(&row.text, *at, paint);
+                } else {
+                    canvas.write(&row.text, *at, paint);
+                }
             }
-            if let Some(row) = &self.meaning {
-                write(row, opacity * self.meaning_opacity.at(now));
+        };
+        canvas.scaled(at, self.scale.at(now), |canvas| {
+            if style.outline <= 0.0 {
+                write(canvas, opacity);
+                return Ok(());
             }
-            Ok(())
+            // Huruf dan garisnya memudar sebagai satu gambar, supaya garisnya tidak terlihat di balik
+            // huruf. Semua garis lebih dulu, supaya tidak menutupi huruf di baris lain.
+            canvas.faded(opacity, |canvas| {
+                let paint = Paint::from(style.outline_color);
+                for (row, at, own) in &placed {
+                    if let Some(outline) = &row.outline {
+                        canvas.trace(outline, *at, paint.faded(*own), moving);
+                    }
+                }
+                write(canvas, 1.0);
+                Ok(())
+            })
         })
     }
 }
@@ -367,8 +385,17 @@ impl Block {
 struct Row {
     text: Text,
     paint: Paint,
+    outline: Option<Outline>,
+    /// Tebal garis di sekeliling hurufnya.
+    edge: f64,
     /// Tinggi yang disediakan.
     height: f64,
+}
+
+impl Row {
+    fn width(&self) -> f64 {
+        self.text.size.width + 2.0 * self.edge
+    }
 }
 
 /// Menyusun teks menurut sebuah gaya.
@@ -381,18 +408,26 @@ impl Pen<'_> {
     fn row(&self, text: &str, typeface: &Typeface, scale: f64, color: Color) -> Result<Row> {
         let style = self.style;
         let font_size = style.font_size * scale;
+        let write = |font_size: f64| -> Result<Row> {
+            Ok(Row {
+                text: self.writer.typed(text, typeface, font_size)?,
+                paint: color.into(),
+                outline: None,
+                edge: style.outline * font_size,
+                height: scale * style.font_size * LINE_HEIGHT,
+            })
+        };
         let (mut fitted, widest) = (font_size, style.max_width);
-        let mut line = self.writer.typed(text, typeface, fitted)?;
+        let mut row = write(fitted)?;
         // Huruf kecil relatif lebih lebar, jadi sekali mengecilkan belum tentu cukup.
-        while style.shrinks() && line.size.width > widest {
-            fitted *= 0.99 * widest / line.size.width;
-            line = self.writer.typed(text, typeface, fitted)?;
+        while style.shrinks() && row.width() > widest {
+            fitted *= 0.99 * widest / row.width();
+            row = write(fitted)?;
         }
-        Ok(Row {
-            text: line,
-            paint: color.into(),
-            height: font_size * LINE_HEIGHT,
-        })
+        if row.edge > 0.0 {
+            row.outline = Outline::new(&row.text, row.edge)?;
+        }
+        Ok(row)
     }
 }
 
@@ -492,11 +527,20 @@ mod tests {
 
     #[test]
     fn long_lines_shrink_until_they_fit() {
-        let (writer, style) = (Writer::new().unwrap(), style(&Settings::default(), 120.0));
-        let now = Instant::now();
-        let mut view = LyricView::new(now);
+        let (writer, now) = (Writer::new().unwrap(), Instant::now());
         let long = content(&[line(0, 0, "这一行歌词实在是太长了所以一定放不下")]);
-        view.show(&writer, &style, &long, 0.0, now).unwrap();
-        assert!(view.widest() <= 120.0 && view.widest() > 90.0);
+        for outline_width in [0.0, 15.0] {
+            let settings = Settings {
+                outline_width,
+                ..Settings::default()
+            };
+            let mut view = LyricView::new(now);
+            view.show(&writer, &style(&settings, 120.0), &long, 0.0, now)
+                .unwrap();
+            assert!(view.widest() <= 120.0 && view.widest() > 90.0);
+            let row = &view.blocks[0].rows[0];
+            assert_eq!(row.outline.is_some(), outline_width > 0.0);
+            assert_eq!(row.width() > row.text.size.width, outline_width > 0.0);
+        }
     }
 }

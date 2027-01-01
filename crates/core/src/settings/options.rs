@@ -103,6 +103,7 @@ pub enum Number {
     PlayerHeight,
     PlayerWidth,
     BackdropOpacity,
+    OutlineWidth,
 }
 
 impl Toggle {
@@ -380,7 +381,7 @@ pub(super) fn index<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 impl Number {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::HoverDelay,
         Self::GestureDistance,
         Self::PauseDelay,
@@ -394,6 +395,7 @@ impl Number {
         Self::PlayerHeight,
         Self::PlayerWidth,
         Self::BackdropOpacity,
+        Self::OutlineWidth,
     ];
 
     pub fn of(self, settings: &mut Settings) -> &mut f64 {
@@ -411,6 +413,7 @@ impl Number {
             Self::PlayerHeight => &mut settings.player_height,
             Self::PlayerWidth => &mut settings.player_width,
             Self::BackdropOpacity => &mut settings.backdrop_opacity,
+            Self::OutlineWidth => &mut settings.outline_width,
         }
     }
 
@@ -462,6 +465,7 @@ impl Number {
             Self::PlayerHeight => PLAYER_HEIGHTS,
             Self::PlayerWidth => PLAYER_WIDTHS,
             Self::BackdropOpacity => (0.0, 100.0, 1.0),
+            Self::OutlineWidth => OUTLINE_WIDTHS,
         }
     }
 
@@ -478,7 +482,9 @@ impl Number {
         match self {
             Self::HoverDelay => format!("{value:.1} s"),
             Self::PauseDelay => format!("{value:.0} s"),
-            Self::OverlayBackdrop | Self::BackdropOpacity => format!("{value:.0}%"),
+            Self::OverlayBackdrop | Self::BackdropOpacity | Self::OutlineWidth => {
+                format!("{value:.0}%")
+            }
             _ => format!("{value:.0} pt"),
         }
     }
