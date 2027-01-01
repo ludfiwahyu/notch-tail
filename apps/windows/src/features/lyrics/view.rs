@@ -95,6 +95,10 @@ impl LyricView {
             || self.leaving.iter().any(|block| block.is_moving(now))
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.content.lines.is_empty()
+    }
+
     /// Lebar isi yang paling lebar sejak `forget_width`. Dipakai supaya tempatnya tidak berubah
     /// ukuran di setiap baris.
     pub fn widest(&self) -> f64 {

@@ -2,6 +2,7 @@
 
 pub mod layout;
 pub mod lrc;
+pub mod overlay;
 pub mod pinyin;
 pub mod search;
 pub mod translation;

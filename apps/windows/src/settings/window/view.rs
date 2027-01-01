@@ -145,6 +145,11 @@ impl View {
         self.preview
     }
 
+    /// Bagian yang sedang tampil.
+    pub fn section(&self) -> Section {
+        self.section
+    }
+
     pub fn title(&self) -> &'static str {
         self.text().settings_title
     }
@@ -896,10 +901,6 @@ fn glyph(section: Section) -> char {
 /// Yang dilihat tes.
 #[cfg(test)]
 impl View {
-    pub fn section(&self) -> Section {
-        self.section
-    }
-
     pub fn colors_area(&self) -> Option<Rect> {
         self.colors.as_ref().map(|colors| colors.area)
     }

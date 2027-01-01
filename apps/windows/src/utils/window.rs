@@ -1,13 +1,14 @@
 //! Jendela Windows beserta penangan pesannya.
 
 use windows::Win32::Foundation::{
-    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY,
+    GetAsyncKeyState, GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY,
+    VK_LBUTTON, VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, Result, w};
@@ -95,6 +96,21 @@ impl Window {
 pub fn corner(lparam: LPARAM) -> (i32, i32) {
     let word = |value: isize| i32::from(value as u16 as i16);
     (word(lparam.0), word(lparam.0 >> 16))
+}
+
+/// Letak kursor dalam piksel layar. Selama layarnya terkunci, letaknya jauh di luar semua layar.
+pub fn cursor() -> (i32, i32) {
+    let mut point = POINT::default();
+    // SAFETY: `point` hidup selama ditulis.
+    let read = unsafe { GetCursorPos(&mut point) };
+    read.map_or((i32::MIN / 2, i32::MIN / 2), |()| (point.x, point.y))
+}
+
+/// Salah satu tombol mouse sedang ditekan.
+pub fn is_pressed() -> bool {
+    // SAFETY: fungsinya hanya membaca keadaan tombol.
+    let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 };
+    down(VK_LBUTTON) || down(VK_RBUTTON)
 }
 
 /// Tombolnya sedang ditekan, menurut pesan yang sedang ditangani.

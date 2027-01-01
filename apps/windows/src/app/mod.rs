@@ -17,28 +17,29 @@ use notch_tail_core::app::menu::{self, Choice};
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Owned, Result, init_sta, w};
 
+use crate::components::panel::Panel;
 use crate::components::popup::{Place, Popup};
 use crate::features::battery;
 use crate::features::hud::media_keys::{self, MediaKeys};
 use crate::features::hud::{Kind, SAMPLE_LEVEL, levels};
+use crate::features::lyrics::overlay::Overlay;
 use crate::features::music::{self, Command, Playback};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
-use crate::notch::panel::Panel;
 use crate::notch::{Action, Notch, displays, tallest_lyrics};
 use crate::settings::page::{Facts, Request};
 use crate::settings::shortcuts::{self, Shortcuts};
 use crate::settings::window::Preferences;
-use crate::settings::{self, Control, PLATFORM, Sample, Settings, ShortcutAction};
+use crate::settings::{self, Control, PLATFORM, Preview, Sample, Settings, ShortcutAction};
 use crate::utils::apps;
-use crate::utils::window::notches;
+use crate::utils::window::{self, notches};
 
 /// Jarak antar pengecekan baris lirik dan kursor.
 const TICK_MS: u32 = 50;
@@ -62,6 +63,8 @@ pub struct App {
     brightness: RefCell<levels::Watch>,
     /// Satu untuk setiap layar yang dipakai. Yang pertama selalu ada.
     notches: RefCell<Vec<Notch>>,
+    /// Lirik yang melayang di luar notch.
+    overlay: RefCell<Overlay>,
     /// Jendela pengaturan, sejak pertama kali dibuka.
     preferences: OnceCell<Preferences>,
     settings: RefCell<Settings>,
@@ -121,7 +124,7 @@ pub fn run() -> Result<()> {
 impl App {
     fn new(exe: Exe) -> Result<Rc<Self>> {
         let me: Rc<OnceCell<Weak<Self>>> = Rc::default();
-        let panel = panel(&me, 0)?;
+        let panel = notch_panel(&me, 0)?;
         let window = panel.window;
         // SAFETY: jendelanya baru saja dibuat.
         unsafe { SetTimer(Some(window), TICK, TICK_MS, None) };
@@ -132,6 +135,8 @@ impl App {
         let (sync, commands) = sync::start(platform, cache_dir.clone());
         sync.lock().unwrap().source = settings.source;
         let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
+        let mut overlay = Overlay::new(overlay_panel(&me)?)?;
+        overlay.configure(&settings);
         let app = Rc::new(Self {
             window,
             me: Rc::clone(&me),
@@ -141,6 +146,7 @@ impl App {
             media_keys: RefCell::default(),
             brightness: RefCell::default(),
             notches: RefCell::new(vec![Notch::new(panel)?]),
+            overlay: RefCell::new(overlay),
             preferences: OnceCell::new(),
             settings: RefCell::new(settings),
             settings_path: settings::path(),
@@ -171,7 +177,7 @@ impl App {
         // Notch pertama tetap ada walaupun tidak ada layar untuknya.
         notches.truncate(places.len().max(1));
         while notches.len() < places.len() {
-            let panel = panel(&self.me, notches.len())?;
+            let panel = notch_panel(&self.me, notches.len())?;
             notches.push(Notch::new(panel)?);
         }
         for notch in &mut *notches {
@@ -272,8 +278,11 @@ impl App {
         }
     }
 
-    /// Kapan gambar berikutnya dibutuhkan salah satu notch.
+    /// Kapan gambar berikutnya dibutuhkan salah satu notch atau lirik yang melayang.
     fn next_frame(&self, now: Instant) -> Option<Duration> {
+        if self.overlay.borrow().is_moving(now) {
+            return Some(Duration::ZERO);
+        }
         let notches = self.notches.borrow();
         notches
             .iter()
@@ -286,6 +295,10 @@ impl App {
             if notch.next_frame(now) == Some(Duration::ZERO) {
                 notch.draw(now);
             }
+        }
+        let mut overlay = self.overlay.borrow_mut();
+        if overlay.is_moving(now) {
+            overlay.draw(now);
         }
     }
 
@@ -348,7 +361,7 @@ impl App {
                 }
                 self.tick();
             }
-            WM_RBUTTONUP => self.open_menu(cursor()),
+            WM_RBUTTONUP => self.open_menu(window::cursor()),
             tray::CALLBACK => {
                 if let Some(place) = tray::requested_at(wparam, lparam) {
                     self.open_menu(place);
@@ -369,6 +382,65 @@ impl App {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+
+    /// Pesan untuk lirik yang melayang. Hasilnya sama seperti `receive`.
+    fn receive_overlay(&self, message: u32) -> Option<LRESULT> {
+        match message {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN if self.open_popup_now().is_some() => {
+                self.open_popup_now().into_iter().for_each(Popup::close);
+            }
+            WM_LBUTTONDOWN => self.overlay.borrow().press(),
+            WM_MOUSEMOVE => {
+                let dragged = self.overlay.borrow().moved();
+                if dragged {
+                    self.drag_lyrics();
+                }
+            }
+            WM_LBUTTONUP => {
+                let dragged = self.overlay.borrow().release();
+                if dragged {
+                    self.drop_lyrics();
+                }
+            }
+            WM_RBUTTONUP => self.open_menu(window::cursor()),
+            WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
+            _ => return None,
+        }
+        Some(LRESULT(0))
+    }
+
+    /// Lirik diseret keluar dari notch, atau sedang melayang dan diseret ke tempat lain.
+    fn drag_lyrics(&self) {
+        let floats = self.settings.borrow().overlay;
+        if !floats {
+            self.change(|settings| settings.overlay = true);
+        }
+        let returning = self.takes_lyrics();
+        if let Err(error) = self.overlay.borrow_mut().drag(returning) {
+            eprintln!("lirik melayang gagal dipindah: {error}");
+        }
+    }
+
+    /// Dilepas di dekat notch, liriknya kembali ke notch.
+    fn drop_lyrics(&self) {
+        let returned = self.takes_lyrics();
+        let top = self.overlay.borrow_mut().drop();
+        self.change(|settings| {
+            if returned {
+                settings.overlay = false;
+            } else {
+                settings.overlay_position = Some([top.x, top.y]);
+            }
+        });
+    }
+
+    /// Salah satu notch menerima lirik yang dilepas di letak kursor sekarang.
+    fn takes_lyrics(&self) -> bool {
+        let notches = self.notches.borrow();
+        notches
+            .iter()
+            .any(|notch| notch.accepts_lyrics(window::cursor()))
     }
 
     /// Menjalankan akibat mouse di notch ke-`index`.
@@ -461,6 +533,11 @@ impl App {
 
     fn tick(&self) {
         let now = Instant::now();
+        // Jendela lain bisa mengambil alih mouse sebelum tombolnya dilepas.
+        let dragged = self.overlay.borrow().is_dragged();
+        if dragged && !window::is_pressed() {
+            self.drop_lyrics();
+        }
         if let Some(popup) = self.open_popup_now() {
             popup.watch();
         }
@@ -471,11 +548,21 @@ impl App {
         let preferences = self.preferences.get();
         let mut notches = self.notches.borrow_mut();
         let settings = self.settings.borrow();
-        let preview = preferences.and_then(Preferences::preview);
+        // Lirik yang melayang tidak ada di notch, jadi notch-nya tidak perlu terbuka.
+        let shows_lyrics = preferences.is_some_and(Preferences::shows_lyrics);
+        let preview = if shows_lyrics && settings.overlay {
+            Some(Preview::Closed)
+        } else {
+            preferences.and_then(Preferences::preview)
+        };
         let updated = notches.iter_mut().try_for_each(|notch| {
             notch.menu_open = popup.is_some();
             notch.preview = preview;
             notch.update(&self.sync.lock().unwrap(), &settings, now)
+        });
+        let updated = updated.and_then(|()| {
+            let (mut overlay, state) = (self.overlay.borrow_mut(), self.sync.lock().unwrap());
+            overlay.update(&state, &settings, shows_lyrics, now)
         });
         match updated {
             Ok(()) => self.failed.set(false),
@@ -549,6 +636,8 @@ impl App {
             }
             Action::Refetch => self.refetch(),
             Action::Settings => self.open_settings(),
+            Action::DragLyrics => self.drag_lyrics(),
+            Action::DropLyrics => self.drop_lyrics(),
         }
     }
 
@@ -597,7 +686,7 @@ impl App {
             settings: &settings,
             status: state.status(text),
             has_song: state.playback().is_some(),
-            overlay: None,
+            overlay: Some(settings.overlay),
             editable: false,
             opens_at_login: self.autostart.is_on(),
             update: &self.updater.status(),
@@ -634,8 +723,9 @@ impl App {
                     self.fetch_again(&track_id);
                 }
             }
+            Choice::Overlay => self.change(|settings| settings.overlay = !settings.overlay),
             // Belum ada di menu Windows.
-            Choice::Overlay | Choice::Edit => {}
+            Choice::Edit => {}
             Choice::Settings => self.open_settings(),
             Choice::BatterySettings => visit("ms-settings:batterysaver"),
             Choice::Language(language) => self.change(|settings| settings.language = language),
@@ -663,6 +753,7 @@ impl App {
         }
         self.sync.lock().unwrap().source = new.source;
         self.tray.show(new.menu_icon);
+        self.overlay.borrow_mut().configure(&new);
         let screens = |settings: &Settings| {
             (
                 settings.display.clone(),
@@ -702,7 +793,7 @@ impl App {
         }
         self.discarding.replace(Some(track_id));
         let lowest = self.with_notch(|notch| notch.lowest());
-        let (x, y) = lowest.map_or_else(cursor, |(screen, lowest)| {
+        let (x, y) = lowest.map_or_else(window::cursor, |(screen, lowest)| {
             ((screen.left + screen.right) / 2, lowest)
         });
         self.open_popup(Place::Top(x, y));
@@ -764,11 +855,19 @@ impl App {
 }
 
 /// Jendela notch ke-`index`, yang pesannya diteruskan ke `App::receive`.
-fn panel(me: &Rc<OnceCell<Weak<App>>>, index: usize) -> Result<Panel> {
+fn notch_panel(me: &Rc<OnceCell<Weak<App>>>, index: usize) -> Result<Panel> {
     let receiver = Rc::clone(me);
     Panel::new(Box::new(move |message, wparam, lparam| {
         let app = receiver.get()?.upgrade()?;
         app.receive(index, message, wparam, lparam)
+    }))
+}
+
+/// Jendela lirik yang melayang, yang pesannya diteruskan ke `App::receive_overlay`.
+fn overlay_panel(me: &Rc<OnceCell<Weak<App>>>) -> Result<Panel> {
+    let receiver = Rc::clone(me);
+    Panel::new(Box::new(move |message, _, _| {
+        receiver.get()?.upgrade()?.receive_overlay(message)
     }))
 }
 
@@ -777,12 +876,4 @@ fn visit(address: &str) {
     let address = HSTRING::from(address);
     // SAFETY: alamatnya ada sampai fungsinya selesai.
     unsafe { ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL) };
-}
-
-/// Letak kursor di layar, untuk membuka menu di sana.
-fn cursor() -> (i32, i32) {
-    let mut point = POINT::default();
-    // SAFETY: `point` hidup selama ditulis. Bila gagal, menunya terbuka di sudut layar.
-    let _ = unsafe { GetCursorPos(&mut point) };
-    (point.x, point.y)
 }

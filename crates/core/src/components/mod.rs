@@ -3,6 +3,7 @@
 
 pub mod painter;
 pub mod picker;
+pub mod press;
 pub mod sheet;
 pub mod switch;
 

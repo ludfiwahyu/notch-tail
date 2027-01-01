@@ -6,5 +6,4 @@ pub mod label;
 pub mod marquee;
 pub mod menu;
 pub mod panel;
-pub mod press;
 pub mod scrubber;

@@ -133,6 +133,11 @@ pub fn list(title: &str) -> Vec<(String, String)> {
     list
 }
 
+/// Seluruh bagian sebuah layar, dalam piksel. Kosong bila layarnya sudah dicabut.
+pub fn frame(monitor: HMONITOR) -> RECT {
+    describe(monitor).map_or_else(RECT::default, |screen| screen.frame)
+}
+
 fn screens() -> Vec<Screen> {
     unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
         // SAFETY: `list` adalah alamat Vec di bawah, yang hidup selama fungsi ini dipanggil.

@@ -13,8 +13,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSPoint, NSRect};
 
-use crate::components::press::Press;
 use crate::features::shelf::view::{Shelf, Target, accepted_types};
+use notch_tail_core::components::press::Press;
+use notch_tail_core::notch::geometry::Point;
 use notch_tail_core::notch::gesture::Swipe;
 
 /// Satu langkah roda mouse kira-kira sejauh ini di trackpad.
@@ -51,7 +52,7 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let (state, point) = (self.ivars(), event.locationInWindow());
-            state.press.begin(point);
+            state.press.begin(Point::new(point.x, point.y));
             let on_lyrics = state.lyrics.get().iter().any(|rect| contains(*rect, point));
             state.moves_lyrics.set(on_lyrics);
         }
@@ -60,7 +61,8 @@ define_class!(
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
             let state = self.ivars();
-            if state.press.follow(event.locationInWindow()) && state.moves_lyrics.get() {
+            let NSPoint { x, y } = event.locationInWindow();
+            if state.press.follow(Point::new(x, y)) && state.moves_lyrics.get() {
                 self.send(sel!(dragLyrics:));
             }
         }

@@ -8,8 +8,8 @@ use windows::core::Result;
 
 use super::*;
 use crate::components::button::{Button, ICON_SIZE, Ink, icons};
-use crate::features::lyrics;
 use crate::features::lyrics::layout::Style;
+use crate::features::lyrics::{self, Content};
 use crate::features::music::view::{GRAY, PlayerView, Touch};
 use crate::settings::{MAX_NEXT_LINES, Preview, Roll, Settings};
 use crate::utils::drawing::{Canvas, Font, Writer};
@@ -80,7 +80,11 @@ impl Notch {
             content = lyrics::sample(settings, next_lines);
             has_lyrics = true;
         }
-        let (height, note) = if has_lyrics {
+        let (height, note) = if settings.overlay {
+            // Liriknya sedang melayang di luar notch.
+            content = Content::default();
+            (0.0, "")
+        } else if has_lyrics {
             (style.height(content.pinyin, content.meaning), "")
         } else if song.is_some() {
             (NOTE_HEIGHT, state.lyrics.note(text))

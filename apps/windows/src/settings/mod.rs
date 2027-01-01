@@ -22,7 +22,6 @@ pub static PLATFORM: Platform = Platform {
         Toggle::Haptics,
         Toggle::RememberTab,
         Toggle::AlwaysTabs,
-        Toggle::Overlay,
     ],
     no_choices: &[
         // Tidak ada layar Windows yang bernotch, dan tidak ada menu bar.

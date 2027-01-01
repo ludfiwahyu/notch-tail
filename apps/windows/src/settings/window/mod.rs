@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Result, w};
 
 use crate::features::music::artwork::Picture;
-use crate::settings::page::{Facts, Request};
+use crate::settings::page::{Facts, Request, Section};
 use crate::settings::{Preview, Settings, shortcuts};
 use crate::utils::clipboard;
 use crate::utils::surface::{Extent, Surface};
@@ -90,6 +90,11 @@ impl Preferences {
     pub fn preview(&self) -> Option<Preview> {
         let preview = self.view.borrow().preview();
         preview.filter(|_| self.is_open())
+    }
+
+    /// Bagian yang sedang tampil mengatur lirik.
+    pub fn shows_lyrics(&self) -> bool {
+        self.is_open() && self.view.borrow().section() == Section::Lyrics
     }
 
     /// Kombinasi tombol berikutnya menjadi pintasan.

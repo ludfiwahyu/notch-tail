@@ -139,6 +139,7 @@ impl Scenery {
         let panel = Panel::new(Box::new(|_, _, _| None)).unwrap();
         let place = Place::new(SCREEN, dpi, &settings::defaults(), tallest_lyrics());
         let mut notch = Notch::new(panel).unwrap();
+        notch.place = Some(place.clone());
         notch.surface = Some(Surface::new(notch.panel.window, &place.extent()).unwrap());
         Self {
             notch,
@@ -306,6 +307,29 @@ fn every_enabled_button_is_visible_and_clickable() {
         scenery.notch.button_at(Point::new(middle.x, middle.y)),
         None
     );
+}
+
+#[test]
+fn lyrics_can_be_dragged_out_of_the_notch() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    for open in [true, false] {
+        let mut settings = Settings::default();
+        scenery.picture(&settings, open, AWAY);
+        let notch = &scenery.notch;
+        let area = notch.scene.as_ref().unwrap().look.layout.lyrics;
+        let middle = Point::new(area.x + area.width / 2.0, area.y + area.height / 2.0);
+        assert!(notch.has_draggable_lyrics_at(middle), "terbuka: {open}");
+        assert!(!notch.has_draggable_lyrics_at(AWAY));
+        assert!(notch.accepts_lyrics(scenery.place.on_screen(Point::new(0.0, 10.0))));
+        assert!(!notch.accepts_lyrics(scenery.place.on_screen(AWAY)));
+
+        settings.overlay = true;
+        scenery.picture(&settings, open, AWAY);
+        let notch = &scenery.notch;
+        assert!(!notch.has_draggable_lyrics_at(middle), "sudah melayang");
+        let area = notch.scene.as_ref().unwrap().look.layout.lyrics;
+        assert_eq!(area.height, 0.0, "tempatnya ikut hilang");
+    }
 }
 
 #[test]

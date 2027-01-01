@@ -4,6 +4,7 @@ pub mod brush;
 pub mod button;
 pub mod card;
 pub mod marquee;
+pub mod panel;
 pub mod popup;
 pub mod scrubber;
 
