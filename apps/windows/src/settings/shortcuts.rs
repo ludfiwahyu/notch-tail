@@ -252,6 +252,19 @@ mod tests {
     }
 
     #[test]
+    fn the_usual_chord_is_named_after_its_keys() {
+        // Kode tombol F10 dan F11 di semua keyboard.
+        let keys = [(VK_F10, 0x44), (VK_F11, 0x57)];
+        let expected = Chord {
+            keys: keys.map(|(key, _)| key.0).into(),
+            name: keys
+                .map(|(key, code)| name(key, LPARAM(code << 16)))
+                .join("+"),
+        };
+        assert_eq!(crate::settings::defaults().unlock, expected);
+    }
+
+    #[test]
     fn messages_name_their_action() {
         assert_eq!(pressed(WPARAM(0)), Some(ShortcutAction::ALL[0]));
         assert_eq!(pressed(WPARAM(9)), None);

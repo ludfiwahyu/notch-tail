@@ -46,7 +46,7 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 - **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil. Ikonnya bisa dimatikan di Pengaturan.
 - **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
 - Selama ada aplikasi layar penuh, notch menghilang. Dengan **Tetap tampil** di **Game & Layar Penuh > Saat layar penuh**, notch tetap ada di atasnya.
-- **Saat main game** atau saat sebuah aplikasi memenuhi layar, klik menembus notch dan lirik yang melayang, dan kursor yang lewat tidak membuka notch. Tahan **F11+F12** untuk memakai keduanya dengan mouse. Pintasan keyboard tetap berfungsi. Tombol yang ditahan dan kapan notch terkunci diatur di **Game & Layar Penuh > Saat main game**.
+- **Saat main game** atau saat sebuah aplikasi memenuhi layar, klik menembus notch dan lirik yang melayang, dan kursor yang lewat tidak membuka notch. Tahan **F10+F11** untuk memakai keduanya dengan mouse. Pintasan keyboard tetap berfungsi. Tombol yang ditahan dan kapan notch terkunci diatur di **Game & Layar Penuh > Saat main game**.
 
 Game dikenali dari folder Steam dan Xbox, atau dari daftar game milik Windows. Bila sebuah game belum dikenali, buka Xbox Game Bar (Win+G) di game itu, lalu centang **Remember this is a game** di pengaturannya.
 
@@ -54,7 +54,7 @@ Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel vol
 
 Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server** yang menyala, karena pemutar lain tidak menyediakannya di Windows.
 
-**Lirik melayang.** Seret lirik keluar dari notch untuk melepasnya, atau nyalakan lewat menu atau Pengaturan. Klik di atas lirik itu tembus ke aplikasi di belakangnya. Untuk menggesernya lagi atau menyeretnya kembali ke notch, tahan **F11+F12**, atau nyalakan **Lirik Melayang Bisa Digeser** di menu. Letaknya diingat.
+**Lirik melayang.** Seret lirik keluar dari notch untuk melepasnya, atau nyalakan lewat menu atau Pengaturan. Klik di atas lirik itu tembus ke aplikasi di belakangnya. Untuk menggesernya lagi atau menyeretnya kembali ke notch, tahan **F10+F11**, atau nyalakan **Lirik Melayang Bisa Digeser** di menu. Letaknya diingat.
 
 **Baterai** laptop ada di kanan atas notch yang terbuka. Klik untuk melihat rinciannya. Keterangan singkat tampil saat pengisi daya dipasang atau dilepas.
 

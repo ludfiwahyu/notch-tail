@@ -9,7 +9,7 @@ use std::env;
 use std::path::PathBuf;
 
 use page::{Platform, Section};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F11, VK_F12, VK_H, VK_I};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F10, VK_F11, VK_H, VK_I};
 
 const FOLDER: &str = "notch-tail";
 
@@ -44,8 +44,8 @@ pub fn defaults() -> Settings {
         // Bila dipilih tetap tampil, notch tidak menghalangi klik di dalam permainan.
         lock: Lock::Fullscreen,
         unlock: Chord {
-            keys: vec![VK_F11.0, VK_F12.0],
-            name: "F11+F12".into(),
+            keys: vec![VK_F10.0, VK_F11.0],
+            name: "F10+F11".into(),
         },
         plain_height: Height::Custom,
         // Ctrl+Alt+Shift+H dan Ctrl+Alt+Shift+I, yang hampir tidak pernah dipakai aplikasi lain.
