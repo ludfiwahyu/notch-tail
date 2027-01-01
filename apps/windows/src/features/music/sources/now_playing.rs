@@ -1,9 +1,10 @@
-//! Aplikasi mana pun yang sedang memutar sesuatu, lewat sesi media Windows.
+//! Aplikasi mana pun yang sedang memutar sesuatu, lewat sesi media Windows. Bisa juga hanya aplikasi
+//! tertentu.
 //!
 //! Spotify, browser, dan kebanyakan pemutar mengisi sesi ini sendiri, sama seperti yang tampil di
 //! panel volume Windows.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -35,14 +36,15 @@ const LARGEST_ARTWORK: u64 = 20_000_000;
 
 pub struct NowPlaying {
     manager: Option<Manager>,
+    /// Memilih aplikasi yang boleh tampil, menurut ID-nya.
+    takes: fn(&str) -> bool,
     /// Lagu yang sampulnya sedang dibaca, dan berapa kali sudah dicoba.
     artwork_reads: RefCell<(String, u32)>,
-    playing: Cell<bool>,
 }
 
 impl NowPlaying {
     /// Hanya boleh dipakai di thread yang membuatnya.
-    pub fn new() -> Self {
+    pub fn new(takes: fn(&str) -> bool) -> Self {
         let connect = || -> Result<Manager> {
             init_mta()?;
             Manager::RequestAsync()?.join()
@@ -53,20 +55,61 @@ impl NowPlaying {
         }
         Self {
             manager: manager.ok(),
+            takes,
             artwork_reads: RefCell::default(),
-            playing: Cell::default(),
         }
     }
 
     /// Sesi pilihan Windows, atau sesi lain yang sedang memutar sesuatu bila yang itu dijeda.
     fn session(&self) -> Option<Session> {
-        let manager = self.manager.as_ref()?;
-        let current = manager.GetCurrentSession().ok();
+        let current = self.manager.as_ref()?.GetCurrentSession().ok();
+        let current = current.filter(|session| (self.takes)(&app(session)));
         if current.as_ref().is_some_and(is_playing) {
             return current;
         }
-        let sessions = manager.GetSessions().ok()?;
-        sessions.into_iter().find(is_playing).or(current)
+        let mut sessions = self.sessions();
+        let playing = sessions.iter().position(is_playing);
+        let other = playing.or((current.is_none() && !sessions.is_empty()).then_some(0));
+        other.map(|index| sessions.swap_remove(index)).or(current)
+    }
+
+    /// Semua sesi yang boleh tampil, mulai dari pilihan Windows.
+    pub fn sessions(&self) -> Vec<Session> {
+        let Some(manager) = &self.manager else {
+            return Vec::new();
+        };
+        let Ok(sessions) = manager.GetSessions() else {
+            return Vec::new();
+        };
+        let takes = |session: &Session| (self.takes)(&app(session));
+        let mut sessions: Vec<_> = sessions.into_iter().filter(takes).collect();
+        if let Ok(current) = manager.GetCurrentSession() {
+            let current = app(&current);
+            sessions.sort_by_key(|session| app(session) != current);
+        }
+        sessions
+    }
+
+    /// Sesi milik aplikasi dengan ID `id`.
+    pub fn session_of(&self, id: &str) -> Option<Session> {
+        let mut sessions = self.sessions().into_iter();
+        sessions.find(|session| app(session) == id)
+    }
+
+    /// Sampul lagunya, dari pembacaan sebelumnya bila belum berganti.
+    pub fn fill_artwork(
+        &self,
+        song: &mut Playback,
+        previous: Option<&Playback>,
+        session: &Session,
+    ) {
+        let previous = previous.filter(|previous| previous.track.id == song.track.id);
+        let artwork = self.artwork(&song.track.id, previous, session);
+        let old = previous.and_then(|previous| previous.artwork.clone());
+        if let Some(artwork) = artwork.map(Arc::new).or(old) {
+            song.track.artwork_url.clone_from(&artwork.url);
+            song.artwork = Some(artwork);
+        }
     }
 
     fn artwork(&self, id: &str, previous: Option<&Playback>, session: &Session) -> Option<Artwork> {
@@ -92,65 +135,68 @@ impl Player for NowPlaying {
         let Some(session) = self.session() else {
             return Ok(None);
         };
-        let Some(mut playback) = playback(&session).map_err(number)? else {
+        let Some(mut playback) = playback(&session)? else {
             return Ok(None);
         };
-        self.playing.set(playback.playing);
         playback.volume = audio::volume(&playback.app);
-        let previous = previous.filter(|previous| previous.track.id == playback.track.id);
-        let artwork = self.artwork(&playback.track.id, previous, &session);
-        let old = previous.and_then(|previous| previous.artwork.clone());
-        if let Some(artwork) = artwork.map(Arc::new).or(old) {
-            playback.track.artwork_url.clone_from(&artwork.url);
-            playback.artwork = Some(artwork);
-        }
+        self.fill_artwork(&mut playback, previous, &session);
         Ok(Some(playback))
     }
 
     fn send(&self, command: Command) -> std::result::Result<(), Error> {
-        let Some(session) = self.session() else {
-            return Ok(());
-        };
-        let accepted = || -> Result<bool> {
-            match command {
-                Command::PlayPause => session.TryTogglePlayPauseAsync()?,
-                Command::Next => session.TrySkipNextAsync()?,
-                Command::Previous => session.TrySkipPreviousAsync()?,
-                Command::Seek(ms) => {
-                    session.TryChangePlaybackPositionAsync(ms.max(0) * TICKS_PER_MS)?
-                }
-                Command::Shuffle(on) => session.TryChangeShuffleActiveAsync(on)?,
-                Command::Repeat(repeat) => session.TryChangeAutoRepeatModeAsync(match repeat {
-                    Repeat::Off => RepeatMode::None,
-                    Repeat::All => RepeatMode::List,
-                    Repeat::One => RepeatMode::Track,
-                })?,
-                // Sesi media tidak punya volume, jadi yang diubah volume suara aplikasinya.
-                Command::Volume(percent) => {
-                    let app = session.SourceAppUserModelId()?.to_string_lossy();
-                    return audio::set_volume(&app, percent).map(|()| true);
-                }
-                Command::Favorite(_) => return Ok(true),
-            }
-            .join()
-        };
-        match accepted() {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(Error::Other(0)),
-            Err(error) => Err(number(error)),
-        }
+        self.session()
+            .map_or(Ok(()), |session| send(&session, command))
     }
 
     fn has_drifted(&self, playback: &Playback) -> bool {
-        let Some(session) = self.session() else {
-            return true;
-        };
-        if is_playing(&session) != self.playing.get() {
-            return true;
-        }
-        let position = report(&session).map(|report| report.position(now_ms()));
-        playback.is_far_from(position.map_err(number))
+        let session = self.session();
+        session.is_none_or(|session| has_drifted(&session, playback))
     }
+}
+
+pub fn send(session: &Session, command: Command) -> std::result::Result<(), Error> {
+    let accepted = || -> Result<bool> {
+        match command {
+            Command::PlayPause => session.TryTogglePlayPauseAsync()?,
+            Command::Next => session.TrySkipNextAsync()?,
+            Command::Previous => session.TrySkipPreviousAsync()?,
+            Command::Seek(ms) => {
+                session.TryChangePlaybackPositionAsync(ms.max(0) * TICKS_PER_MS)?
+            }
+            Command::Shuffle(on) => session.TryChangeShuffleActiveAsync(on)?,
+            Command::Repeat(repeat) => session.TryChangeAutoRepeatModeAsync(match repeat {
+                Repeat::Off => RepeatMode::None,
+                Repeat::All => RepeatMode::List,
+                Repeat::One => RepeatMode::Track,
+            })?,
+            // Sesi media tidak punya volume, jadi yang diubah volume suara aplikasinya.
+            Command::Volume(percent) => {
+                return audio::set_volume(&app(session), percent).map(|()| true);
+            }
+            Command::Favorite(_) => return Ok(true),
+        }
+        .join()
+    };
+    match accepted() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Error::Other(0)),
+        Err(error) => Err(number(error)),
+    }
+}
+
+/// Sama seperti `Player::has_drifted`.
+pub fn has_drifted(session: &Session, playback: &Playback) -> bool {
+    if is_playing(session) != playback.playing {
+        return true;
+    }
+    let position = report(session).map(|report| report.position(now_ms()));
+    playback.is_far_from(position.map_err(number))
+}
+
+/// ID aplikasi pemilik sesi itu.
+fn app(session: &Session) -> String {
+    let id = session.SourceAppUserModelId().unwrap_or_default();
+    id.to_string_lossy()
 }
 
 fn number(error: windows::core::Error) -> Error {
@@ -168,8 +214,12 @@ fn is_playing(session: &Session) -> bool {
     status.is_ok_and(|status| status == Status::Playing)
 }
 
-/// `None` bila sesinya belum punya judul.
-fn playback(session: &Session) -> Result<Option<Playback>> {
+/// Lagu di sesi itu, tanpa sampul dan volumenya. `None` bila sesinya belum punya judul.
+pub fn playback(session: &Session) -> std::result::Result<Option<Playback>, Error> {
+    read(session).map_err(number)
+}
+
+fn read(session: &Session) -> Result<Option<Playback>> {
     let song = session.TryGetMediaPropertiesAsync()?.join()?;
     let info = session.GetPlaybackInfo()?;
     let name = song.Title()?.to_string_lossy();
@@ -183,10 +233,11 @@ fn playback(session: &Session) -> Result<Option<Playback>> {
     } else {
         artist
     };
+    let (artist, album) = without_album(artist, album);
     let report = report(session)?;
     let repeat = info.AutoRepeatMode().and_then(|mode| mode.Value());
     Ok(Some(Playback {
-        app: text(session.SourceAppUserModelId()),
+        app: app(session),
         track: Track {
             id: track_id(&name, &artist, &album),
             name,
@@ -216,6 +267,14 @@ fn playback(session: &Session) -> Result<Option<Playback>> {
         read_ms: report.position(now_ms()),
         read_at: Instant::now(),
     }))
+}
+
+/// Apple Music menulis nama albumnya di belakang artisnya, misalnya `Jay Chou — Fantasy`.
+fn without_album(artist: String, album: String) -> (String, String) {
+    match artist.split_once(" — ") {
+        Some((artist, album_name)) if album.is_empty() => (artist.into(), album_name.into()),
+        _ => (artist, album),
+    }
 }
 
 /// Yang bisa dilakukan pemutarnya sekarang.
@@ -394,6 +453,16 @@ mod tests {
     }
 
     #[test]
+    fn an_album_behind_the_artist_is_not_part_of_the_name() {
+        let split = |artist: &str, album: &str| without_album(artist.into(), album.into());
+        let expected = ("周杰倫".to_string(), "范特西".to_string());
+        assert_eq!(split("周杰倫 — 范特西", ""), expected);
+        assert_eq!(split("周杰倫", "范特西"), expected);
+        assert_eq!(split("A — B", "C"), ("A — B".into(), "C".into()));
+        assert_eq!(split("A - B", ""), ("A - B".into(), String::new()));
+    }
+
+    #[test]
     fn a_player_that_is_opening_a_song_is_only_slow() {
         let not_ready = windows::core::Error::from(ERROR_NOT_READY.to_hresult());
         assert_eq!(number(not_ready), Error::Timeout);
@@ -406,7 +475,7 @@ mod tests {
     #[test]
     #[ignore = "tergantung lagu yang sedang diputar"]
     fn print_playback() {
-        let player = NowPlaying::new();
+        let player = NowPlaying::new(|_| true);
         println!("{:#?}", player.read(None));
     }
 
@@ -415,7 +484,7 @@ mod tests {
     #[test]
     #[ignore = "mengendalikan lagu yang sedang diputar"]
     fn press_every_button() {
-        let player = NowPlaying::new();
+        let player = NowPlaying::new(|_| true);
         let commands = [
             Command::Seek(120_000),
             Command::PlayPause,

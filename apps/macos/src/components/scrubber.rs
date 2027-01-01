@@ -57,12 +57,17 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            self.set_dragging(true);
-            self.follow(event);
+            if self.isEnabled() {
+                self.set_dragging(true);
+                self.follow(event);
+            }
         }
 
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
+            if !self.is_dragging() {
+                return;
+            }
             self.follow(event);
             let state = self.ivars();
             let sent = state.sent_at.get();
@@ -74,6 +79,9 @@ define_class!(
 
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
+            if !self.is_dragging() {
+                return;
+            }
             self.follow(event);
             self.set_dragging(false);
             self.send();
@@ -191,6 +199,9 @@ impl Scrubber {
     }
 
     fn step(&self, change: i64) -> bool {
+        if !self.isEnabled() {
+            return false;
+        }
         let state = self.ivars();
         let value = state.value.get() + change;
         state.value.set(value.clamp(0, state.max.get().max(0)));

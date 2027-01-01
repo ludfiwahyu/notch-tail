@@ -14,14 +14,15 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSButton,
-    NSCellImagePosition, NSColor, NSColorPanel, NSControl, NSFont, NSFontWeightMedium,
-    NSFontWeightSemibold, NSImage, NSScrollView, NSTextAlignment, NSTextField, NSView,
-    NSVisualEffectMaterial, NSVisualEffectView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
-    NSWindowTitleVisibility,
+    NSCellImagePosition, NSColor, NSColorPanel, NSControl, NSEvent, NSEventTrackingRunLoopMode,
+    NSFont, NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSScrollView, NSTextAlignment,
+    NSTextField, NSView, NSVisualEffectMaterial, NSVisualEffectView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask, NSWindowTitleVisibility,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
 use crate::components::container::flipped;
+use crate::features::music::Tab;
 use crate::settings::page::{Facts, Form, Request, Section};
 use crate::settings::{Language, PLATFORM, Preview, Settings};
 use crate::utils::drawing::{image, symbol};
@@ -142,6 +143,12 @@ impl Preferences {
         self.preview.set(section.preview());
     }
 
+    /// Isinya harus disamakan lagi, karena tab YouTube yang terbuka sekarang adalah `tabs`. Ditunda
+    /// selama sebuah kontrol sedang dipakai, karena semua kontrolnya akan dibuat ulang.
+    pub fn has_old_tabs(&self, tabs: &[Tab]) -> bool {
+        self.is_open() && self.facts.borrow().tabs != tabs && !is_used()
+    }
+
     /// Dipakai mulai `refresh` berikutnya.
     pub fn set_facts(&self, facts: Facts) {
         self.facts.replace(facts);
@@ -225,6 +232,14 @@ impl Preferences {
         }
         selected.scrollRectToVisible(selected.bounds());
     }
+}
+
+/// Sebuah menu sedang terbuka, atau tombol mouse sedang ditahan.
+fn is_used() -> bool {
+    // SAFETY: konstanta AppKit.
+    let tracking = unsafe { NSEventTrackingRunLoopMode };
+    let mode = NSRunLoop::currentRunLoop().currentMode();
+    NSEvent::pressedMouseButtons() != 0 || mode.is_some_and(|mode| &*mode == tracking)
 }
 
 /// Ikon bagian itu di sidebar.

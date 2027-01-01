@@ -182,7 +182,7 @@ impl App {
         let platform = Arc::new(music::Windows);
         let cache_dir = settings::cache_dir();
         let (sync, commands) = sync::start(platform, cache_dir.clone());
-        sync.lock().unwrap().source = settings.source;
+        sync.lock().unwrap().follow(&settings);
         let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
         let mut overlay = Overlay::new(overlay_panel(&me)?)?;
         overlay.configure(&settings);
@@ -694,6 +694,7 @@ impl App {
         Facts {
             displays: displays::list(settings.language.strings().display),
             login: self.autostart.is_on(),
+            tabs: self.sync.lock().unwrap().tabs.clone(),
             ..Facts::new(&PLATFORM)
         }
     }
@@ -731,6 +732,16 @@ impl App {
         }
     }
 
+    /// Jendela pengaturan menawarkan tab YouTube yang sedang terbuka.
+    fn follow_tabs(&self) {
+        let preferences = self.preferences.get();
+        let is_old = preferences
+            .is_some_and(|preferences| preferences.has_old_tabs(&self.sync.lock().unwrap().tabs));
+        if is_old {
+            self.refresh_preferences();
+        }
+    }
+
     fn tick(&self) {
         let now = Instant::now();
         // Jendela lain bisa mengambil alih mouse sebelum tombolnya dilepas.
@@ -744,6 +755,7 @@ impl App {
         if let Some(editor) = self.editor() {
             self.follow_editor(&editor);
         }
+        self.follow_tabs();
         let popup = self.open_popup_now();
         if let Some(popup) = popup {
             popup.refresh(self.popup_items());
@@ -1007,7 +1019,7 @@ impl App {
         if old.auto_update != new.auto_update {
             self.updater.set_automatic(new.auto_update);
         }
-        self.sync.lock().unwrap().source = new.source;
+        self.sync.lock().unwrap().follow(&new);
         self.tray.show(new.menu_icon);
         self.overlay.borrow_mut().configure(&new);
         let screens = |settings: &Settings| {

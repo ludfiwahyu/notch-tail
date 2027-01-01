@@ -6,10 +6,10 @@ use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventSendOptions, NSString
 
 use crate::features::music::Error;
 
-const TIMEOUT_SECONDS: f64 = 1.0;
+pub const TIMEOUT_SECONDS: f64 = 1.0;
 /// Event pertama memunculkan dialog izin Automation. Dialog itu ikut tertutup saat event
 /// timeout, jadi beri pengguna waktu untuk menjawabnya.
-const PERMISSION_TIMEOUT_SECONDS: f64 = 60.0;
+pub const PERMISSION_TIMEOUT_SECONDS: f64 = 60.0;
 
 /// errAEEventNotPermitted: pengguna menolak izin Automation.
 const NOT_PERMITTED: i32 = -1743;
@@ -31,6 +31,11 @@ impl App {
         Some(Self(apps.firstObject()?.processIdentifier()))
     }
 
+    /// ID prosesnya.
+    pub fn process(self) -> i32 {
+        self.0
+    }
+
     /// Setara dengan `get <properti>` di AppleScript, atau properti dari properti sebelumnya di
     /// `path`.
     pub fn get(self, path: &[&Code]) -> Result<Descriptor, Error> {
@@ -43,8 +48,7 @@ impl App {
     }
 
     pub fn text(self, path: &[&Code]) -> Result<String, Error> {
-        let value = self.get(path)?;
-        Ok(value.stringValue().map_or(String::new(), |s| s.to_string()))
+        self.get(path).map(|value| text(&value))
     }
 
     pub fn boolean(self, path: &[&Code]) -> Result<bool, Error> {
@@ -119,6 +123,19 @@ pub fn code(name: &Code) -> u32 {
     u32::from_be_bytes(*name)
 }
 
+pub fn text(value: &NSAppleEventDescriptor) -> String {
+    let text = value.stringValue();
+    text.map_or(String::new(), |text| text.to_string())
+}
+
+/// Isi sebuah daftar.
+pub fn items(list: &NSAppleEventDescriptor) -> Vec<Descriptor> {
+    let places = 1..=list.numberOfItems();
+    places
+        .filter_map(|index| list.descriptorAtIndex(index))
+        .collect()
+}
+
 /// Object specifier untuk properti aplikasi, atau properti dari properti sebelumnya di `path`.
 pub fn property(path: &[&Code]) -> Descriptor {
     let mut object = NSAppleEventDescriptor::nullDescriptor();
@@ -136,6 +153,22 @@ pub fn property_of(name: &Code, object: &NSAppleEventDescriptor) -> Descriptor {
 /// Elemen pertama berjenis `class` di `container`.
 pub fn first(class: &Code, container: &NSAppleEventDescriptor) -> Descriptor {
     specifier(class, b"indx", &integer(1), container)
+}
+
+/// Semua elemen berjenis `class` di `container`.
+pub fn every(class: &Code, container: &NSAppleEventDescriptor) -> Descriptor {
+    // kAEAll, dengan urutan byte milik prosesornya.
+    let all = code(b"all ").to_ne_bytes();
+    // SAFETY: isinya disalin dari `all`, yang hidup selama fungsinya berjalan.
+    let all = unsafe {
+        NSAppleEventDescriptor::descriptorWithDescriptorType_bytes_length(
+            code(b"abso"),
+            all.as_ptr().cast(),
+            all.len(),
+        )
+    };
+    let all = all.expect("empat byte selalu bisa disalin");
+    specifier(class, b"indx", &all, container)
 }
 
 fn specifier(

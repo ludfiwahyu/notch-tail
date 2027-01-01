@@ -15,8 +15,8 @@ use crate::features::lyrics::search::{self, Service};
 use crate::features::lyrics::translation;
 use crate::features::lyrics::{Content, Line, Shown};
 use crate::features::music::artwork::Artwork;
-use crate::features::music::{Command, Error, Platform, Playback, Player, Track};
-use crate::settings::Source;
+use crate::features::music::{Command, Error, Platform, Playback, Player, Tab, Track};
+use crate::settings::{Control, Settings, Source, YoutubeTab};
 use crate::strings::Strings;
 
 /// Status lengkap dibaca sekali per detik. Pemutar tidak memberi tahu saat lagu di-seek,
@@ -70,8 +70,12 @@ pub enum Translation {
 /// Diisi thread background, dibaca main thread tiap tick.
 #[derive(Default)]
 pub struct State {
-    /// Pemutar pilihan pengguna. Diisi main thread.
-    pub source: Source,
+    /// Pemutar pilihan pengguna.
+    source: Source,
+    /// Tab YouTube pilihan pengguna.
+    youtube_tab: YoutubeTab,
+    /// Tab YouTube yang sedang terbuka, bila sumbernya browser.
+    pub tabs: Vec<Tab>,
     /// Kode bahasa arti lirik pilihan pengguna. Diisi main thread.
     pub meaning: Option<&'static str>,
     pub lyrics: Lyrics,
@@ -130,9 +134,16 @@ impl State {
         [song, lyrics].into_iter().chain(translation).collect()
     }
 
+    /// Memakai sumber lagu pilihan pengguna.
+    pub fn follow(&mut self, settings: &Settings) {
+        self.source = settings.source;
+        self.youtube_tab.clone_from(&settings.youtube_tab);
+    }
+
     /// Langsung memakai posisi tujuan, tanpa menunggu pemutar melaporkannya.
     pub fn seek(&mut self, position_ms: i64) {
-        if let Some(playback) = &mut self.playback {
+        let playback = self.playback.as_mut();
+        if let Some(playback) = playback.filter(|song| song.supports(Control::Back)) {
             playback.read_ms = position_ms;
             playback.read_at = Instant::now();
         }
@@ -234,13 +245,23 @@ pub fn start(
         let mut check = 0;
         let mut source = shared.lock().unwrap().source;
         let mut player = platform.player(source);
+        let mut tab = None;
         loop {
             platform.scoped(&mut || {
-                let wanted = shared.lock().unwrap().source;
+                let (wanted, wanted_tab) = {
+                    let state = shared.lock().unwrap();
+                    (state.source, state.youtube_tab.clone())
+                };
                 if wanted != source {
                     source = wanted;
                     player = platform.player(source);
+                    tab = None;
                     shared.lock().unwrap().playback = None;
+                }
+                if tab.as_ref() != Some(&wanted_tab) {
+                    player.follow(&wanted_tab);
+                    tab = Some(wanted_tab);
+                    check = 0;
                 }
                 if check == 0 || has_drifted(&*player, &shared) {
                     read(&*player, &shared, &platform, &cache_dir);
@@ -298,6 +319,7 @@ fn read(
     let result = player.read(previous.as_ref());
 
     let mut state = shared.lock().unwrap();
+    state.tabs = player.tabs();
     let error = result.as_ref().err().copied();
     if error != state.error {
         eprintln!("status pemutar: {error:?}");
@@ -603,6 +625,10 @@ mod tests {
         let mut state = state(false, 10_000);
         state.seek(30_000);
         assert_eq!(text(&state, 0).as_deref(), Some("b"));
+        let song = state.playback.as_mut().unwrap();
+        song.unavailable.push(Control::Back);
+        state.seek(10_000);
+        assert_eq!(text(&state, 0).as_deref(), Some("b"), "pemutarnya menolak");
     }
 
     #[test]

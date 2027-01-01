@@ -217,6 +217,7 @@ impl PlayerView {
         let duration = song.track.duration_ms;
         self.paint_scrubber(settings);
         self.scrubber.show(song.position_ms(), duration);
+        self.scrubber.setEnabled(song.supports(Control::Back));
         let (elapsed, total) = (time::clock(self.scrubber.value()), time::clock(duration));
         if self.elapsed.set(&elapsed) | self.total.set(&total) {
             let label = NSString::from_str(text.position);
@@ -278,13 +279,8 @@ fn look(control: Control, song: &Playback, text: &'static Strings) -> Option<Loo
         ink: if on { Ink::Red } else { Ink::White },
         ..Look::new(icon, labels[usize::from(on)])
     };
-    // Tidak didukung sumber lagunya.
-    let missing = |icon, label| Look {
-        ink: Ink::Gray,
-        ..Look::new(icon, label)
-    };
     let label = text.controls[control as usize];
-    Some(match control {
+    let look = match control {
         Control::Empty => return None,
         Control::Shuffle => toggle("shuffle", text.shuffle, song.shuffling),
         Control::Previous => Look::new("backward.fill", label),
@@ -305,17 +301,25 @@ fn look(control: Control, song: &Playback, text: &'static Strings) -> Option<Loo
             };
             toggle(icon, text.repeat, song.repeat != Repeat::Off)
         }
-        Control::Volume => match song.volume {
-            Some(volume) => Look::new(symbol_name(volume_icon(volume)), label),
-            None => missing(symbol_name(Icon::Loud), label),
-        },
+        Control::Volume => {
+            let icon = song.volume.map_or(Icon::Loud, volume_icon);
+            Look::new(symbol_name(icon), label)
+        }
         Control::Favorite => match song.favorite {
             Some(true) => toggle("heart.fill", text.favorite, true),
             Some(false) => toggle("heart", text.favorite, false),
-            None => missing("heart", label),
+            None => Look::new("heart", label),
         },
         Control::Back => Look::new("gobackward.15", label),
         Control::Forward => Look::new("goforward.15", label),
+    };
+    Some(if song.supports(control) {
+        look
+    } else {
+        Look {
+            ink: Ink::Gray,
+            ..look
+        }
     })
 }
 

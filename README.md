@@ -50,7 +50,7 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 
 Game dikenali dari folder Steam dan Xbox, atau dari daftar game milik Windows. Bila sebuah game belum dikenali, buka Xbox Game Bar (Win+G) di game itu, lalu centang **Remember this is a game** di pengaturannya.
 
-Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Tombol yang tidak didukung pemutarnya berwarna abu-abu. Tombol volume mengatur volume pemutarnya saja, bukan volume Windows. Klik sampulnya untuk membuka pemutarnya.
+Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Untuk memakai satu pemutar saja, misalnya YouTube di satu tab, pilih [sumber musiknya](#sumber-musik). Tombol yang tidak didukung pemutarnya berwarna abu-abu. Tombol volume mengatur volume pemutarnya saja, bukan volume Windows. Klik sampulnya untuk membuka pemutarnya.
 
 Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server** yang menyala, karena pemutar lain tidak menyediakannya di Windows.
 
@@ -142,22 +142,13 @@ Pilihan di **Lirik**:
 - **Jenis font** dan **Tebal huruf**: semua font yang terpasang, dengan font Mandarin di urutan atas. Pinyin dan artinya selalu memakai font bawaan sistem.
 - **Warna** lirik, pinyin, dan artinya, dan **Garis tepi huruf** dengan warnanya sendiri. Tebal garisnya 0% sampai 15% dari ukuran font, dan 0% berarti tanpa garis. Garis tepi membuat lirik tetap terbaca di latar yang tembus pandang, misalnya di atas game.
 
-### Sumber musik
-
-Dipilih di **Pengaturan > Pemutar**.
-
-- **Spotify**, pilihan bawaan. Butuh aplikasi desktopnya. Spotify hanya bisa mengulang daftar lagu, tidak satu lagu.
-- **Apple Music**, termasuk tombol favorit.
-- **YouTube Music**, lewat [aplikasi desktop th-ch](https://github.com/th-ch/youtube-music) dengan plugin API Server yang menyala di port 26538. Aplikasi itu meminta persetujuan saat pertama kali tersambung.
-- **Aplikasi apa pun** yang tampil di Now Playing macOS, misalnya browser. Memakai fungsi macOS yang tidak resmi, jadi bisa berhenti berfungsi setelah macOS diperbarui.
-
 ### Izin
 
 Setiap izin baru diminta saat fiturnya dipakai. Tanda tangan aplikasinya berubah di setiap versi, jadi macOS bisa menanyakannya lagi setelah pembaruan.
 
 | Izin | Dipakai untuk |
 | --- | --- |
-| Automation | Membaca dan mengendalikan Spotify atau Apple Music |
+| Automation | Membaca dan mengendalikan Spotify atau Apple Music, dan membaca nama tab YouTube di browser |
 | Calendars, Reminders | Kalender di samping pemutar |
 | Camera | Cermin |
 | Accessibility | HUD, yang harus menangkap tombol volume dan kecerahan |
@@ -170,9 +161,32 @@ Lirik diterjemahkan di Mac ini oleh fitur terjemahan bawaan macOS, tanpa mengiri
 
 Lagu yang baru pertama kali diputar diterjemahkan sekitar 2 detik per baris, mulai dari baris yang sedang dinyanyikan. Hasilnya disimpan, jadi langsung tampil saat lagu itu diputar lagi.
 
+## Sumber musik
+
+Dipilih di **Pengaturan > Pemutar > Sumber musik**.
+
+- **Spotify**, pilihan bawaan di macOS. Butuh aplikasi desktopnya. Di macOS, Spotify hanya bisa mengulang daftar lagu, tidak satu lagu.
+- **Apple Music**. Tombol favoritnya hanya berfungsi di macOS.
+- **YouTube di browser**. Hanya video dari tab YouTube yang tampil. Media dari halaman lain diabaikan.
+- **Aplikasi YouTube Music** dari [th-ch](https://github.com/th-ch/youtube-music), dengan plugin API Server yang menyala di port 26538. Aplikasi itu meminta persetujuan saat pertama kali tersambung.
+- **Aplikasi apa pun** yang sedang memutar sesuatu, pilihan bawaan di Windows. Di macOS, ini memakai fungsi yang tidak resmi, jadi bisa berhenti berfungsi setelah macOS diperbarui.
+
+Untuk YouTube di browser, **Tab YouTube** menentukan tab mana yang diikuti:
+
+- **Otomatis, yang berbunyi**: tetap di tab yang sedang berbunyi, walaupun tab lain ikut diputar.
+- **Yang terakhir diputar**: pindah ke tab yang terakhir diputar.
+- **Satu tab tertentu**, dari daftar tab YouTube yang sedang terbuka. Setelah tab itu ditutup, yang dipakai kembali yang otomatis.
+
+Browser hanya melaporkan satu video, yaitu yang terakhir diputar. Bila video di tab lain diputar setelahnya, lagu di tab yang diikuti tetap tampil dan liriknya tetap berjalan. Tombolnya berwarna abu-abu sampai video itu diputar lagi.
+
+Yang dibaca dari browser hanya nama tabnya, tidak pernah isi halamannya:
+
+- Di Windows, semua tab terbaca di Chrome, Edge, Brave, dan Chromium. Di browser lain, misalnya Firefox dan Opera, hanya tab yang sedang tampil di setiap jendela.
+- Di macOS, semua tab terbaca di Safari, Chrome, Edge, Brave, Vivaldi, Opera, dan Arc. Setiap browser meminta izin Automation saat pertama kali memutar sesuatu. Tab Firefox tidak terbaca, jadi semua media dari Firefox ikut tampil.
+
 ## Lagu dari video YouTube
 
-Browser hanya memberi tahu judul video dan nama kanalnya. Notch Tail mencari nama lagu dan artis di dalam judul itu, misalnya dari `Hindia - Secukupnya (Official Music Video)` atau `周杰倫 Jay Chou【晴天 Sunny Day】`. Urutan artis dan lagunya boleh terbalik. Di macOS, pilih dulu pemutar **Aplikasi apa pun**.
+Browser hanya memberi tahu judul video dan nama kanalnya. Notch Tail mencari nama lagu dan artis di dalam judul itu, misalnya dari `Hindia - Secukupnya (Official Music Video)` atau `周杰倫 Jay Chou【晴天 Sunny Day】`. Urutan artis dan lagunya boleh terbalik. Di macOS, pilih dulu sumber musik **YouTube di browser**.
 
 - Judulnya dipecah menjadi nama-nama, dan keterangan seperti `Engsub + Vietsub`, `Pinyin`, atau `Official` dibuang. Dari `[Engsub + Vietsub] Let’s meet earlier in the next life || Kiếp sau hãy gặp nhau sớm (下辈子让我们早点相遇)` tersisa tiga nama. Videonya diterjemahkan, jadi nama aslinya, `下辈子让我们早点相遇`, dicari lebih dulu.
 - Judul lagunya harus sama dengan salah satu nama itu. Judul Mandarin boleh beda sedikit atau ditulis dengan pinyin.
@@ -234,7 +248,7 @@ cargo test -p notch-tail-core -p notch-tail-windows
 cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
 ```
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Enam di antaranya, `save_pictures`, `save_shelf`, `save_mirror`, `save_popups`, `save_window`, dan `save_editor`, menyimpan gambar notch, popup, jendela pengaturan, dan editor lirik Windows tanpa menampilkannya di layar.
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Tujuh di antaranya, `save_pictures`, `save_shelf`, `save_mirror`, `save_popups`, `save_window`, `save_editor`, dan `save_overlay`, menyimpan gambar notch, popup, jendela pengaturan, editor lirik, dan lirik melayang di Windows tanpa menampilkannya di layar.
 
 ## Struktur kode
 
@@ -251,7 +265,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | --- | --- | --- |
 | `app/` | isi menu | pengendali, menu atau tray |
 | `notch/` | hitungan ukuran dan letak | jendela notch, gerakan, dan isinya |
-| `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
+| `features/music/` | sinkronisasi lagu, YouTube Music, pilihan tab YouTube | pembaca lagu dan tab browser, sampul, tampilan pemutar |
 | `features/lyrics/` | pencarian, LRC, pinyin, susunan baris, letak lirik melayang, cara kerja editor di `editor/` | tampilan lirik, jendela lirik melayang dan editornya |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |

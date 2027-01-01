@@ -7,17 +7,19 @@ pub mod view;
 pub mod visualizer;
 
 pub use notch_tail_core::features::music::{
-    Command, Error, Platform, Playback, Player, Repeat, Track, track_id,
+    Command, Error, Platform, Playback, Player, Repeat, Tab, Track, track_id,
 };
 
 use std::{env, process};
 
+use notch_tail_core::features::music::sources::youtube::Youtube;
 use notch_tail_core::features::music::sources::youtube_music::YoutubeMusic;
 use objc2::rc::autoreleasepool;
 
 use crate::features::music::artwork::Artwork;
 use crate::features::music::sources::apple_event::App;
 use crate::features::music::sources::apple_music::{self, AppleMusic};
+use crate::features::music::sources::browser::Browsers;
 use crate::features::music::sources::now_playing;
 use crate::features::music::sources::spotify::{self, Spotify};
 use crate::settings::Source;
@@ -31,6 +33,7 @@ impl Platform for Mac {
         match source {
             Source::Spotify => Box::new(Spotify),
             Source::AppleMusic => Box::new(AppleMusic),
+            Source::Youtube => Box::new(Youtube::new(Browsers::watch())),
             Source::YoutubeMusic => Box::new(YoutubeMusic::new(YOUTUBE_MUSIC, || {
                 App::running(YOUTUBE_MUSIC).is_some()
             })),
@@ -69,6 +72,6 @@ pub fn bundle_id(source: Source) -> Option<&'static str> {
         Source::Spotify => Some(spotify::BUNDLE_ID),
         Source::AppleMusic => Some(apple_music::BUNDLE_ID),
         Source::YoutubeMusic => Some(YOUTUBE_MUSIC),
-        Source::NowPlaying => None,
+        Source::Youtube | Source::NowPlaying => None,
     }
 }

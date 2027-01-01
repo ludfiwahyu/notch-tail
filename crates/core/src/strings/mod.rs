@@ -219,9 +219,18 @@ pub struct Strings {
     pub unlock_hint: &'static str,
     /// Cara melepas lirik dari notch.
     pub overlay_hint: &'static str,
-    /// Pilihan terakhir di `Source::ALL`. Yang lain adalah nama aplikasi.
-    pub any_app: &'static str,
+    /// Urutannya sama dengan `Source::ALL`.
+    pub sources: [&'static str; 5],
+    /// Untuk aplikasi YouTube Music.
     pub youtube_hint: &'static str,
+    /// Pilihan tab di browser.
+    pub youtube_tab: &'static str,
+    /// `YoutubeTab::Playing` dan `YoutubeTab::Latest`.
+    pub youtube_tab_choices: [&'static str; 2],
+    pub open_tabs: &'static str,
+    /// Nama tab yang tidak sedang membuka video.
+    pub youtube_home: &'static str,
+    pub youtube_tab_hint: &'static str,
     pub option_choices: [&'static str; 3],
     /// Urutannya sama dengan `Number::ALL`.
     pub numbers: [&'static str; 14],

@@ -10,7 +10,7 @@ use windows::core::Result;
 use super::form::{TEXT_SIZE, Tools};
 use crate::components::button::icons;
 use crate::components::card::{self, CORNER_RADIUS};
-use crate::settings::page::Item;
+use crate::settings::page::{Control, Item};
 use crate::utils::drawing::Font;
 
 const ROW: f64 = 26.0;
@@ -96,6 +96,11 @@ impl List {
         };
         list.scroll_by(top - wanted);
         list
+    }
+
+    /// Pilihannya masih sama dengan yang ada di `control`.
+    pub fn belongs_to(&self, control: &Control) -> bool {
+        matches!(control, Control::Popup { items, .. } if *items == self.items)
     }
 
     pub fn item_at(&self, point: Point) -> Option<usize> {

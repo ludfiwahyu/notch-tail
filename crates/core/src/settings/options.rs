@@ -3,9 +3,6 @@
 use super::*;
 use crate::strings::Strings;
 
-/// Nama aplikasi di pilihan sumber musik. Yang terakhir di `Source::ALL` adalah `any_app`.
-const SOURCES: [&str; 3] = ["Spotify", "Apple Music", "YouTube Music"];
-
 /// Keadaan notch yang memperlihatkan hasil sebuah pengaturan.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Preview {
@@ -344,7 +341,7 @@ impl Choice {
             Self::SliderColor => text.slider_choices.into(),
             Self::PeekStyle | Self::HudStyle => text.peek_choices.into(),
             Self::ClosedPlace => text.place_choices.into(),
-            Self::Source => SOURCES.into_iter().chain([text.any_app]).collect(),
+            Self::Source => text.sources.into(),
             Self::OptionKey => text.option_choices.into(),
             Self::Roll => text.roll_choices.into(),
             Self::Weight => text.weight_choices.into(),

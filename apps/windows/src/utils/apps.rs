@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowTextLengthW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWNORMAL,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWNORMAL,
     SetForegroundWindow, ShowWindow, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, Owned, PWSTR, Result, w};
@@ -110,24 +110,35 @@ pub fn is_running(name: &str) -> bool {
     false
 }
 
+/// Semua jendela utama yang terbuka, mulai dari yang paling depan.
+pub fn windows() -> Vec<HWND> {
+    unsafe extern "system" fn add(window: HWND, windows: LPARAM) -> BOOL {
+        // SAFETY: `windows` adalah alamat daftar di bawah, yang hidup selama fungsi ini dipanggil.
+        let windows = unsafe { &mut *(windows.0 as *mut Vec<HWND>) };
+        if is_main(window) {
+            windows.push(window);
+        }
+        BOOL::from(true)
+    }
+    let mut windows: Vec<HWND> = Vec::new();
+    // SAFETY: `add` hanya dipanggil selama fungsi ini berjalan.
+    let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut windows as isize)) };
+    windows
+}
+
 /// Jendela utama aplikasi itu, yang paling depan bila ada beberapa.
 fn window_of(app: &str) -> Option<HWND> {
-    struct Search<'a> {
-        app: &'a str,
-        found: Option<HWND>,
-    }
-    unsafe extern "system" fn check(window: HWND, search: LPARAM) -> BOOL {
-        // SAFETY: `search` adalah alamat Search di bawah, yang hidup selama fungsi ini dipanggil.
-        let search = unsafe { &mut *(search.0 as *mut Search) };
-        if is_main(window) && belongs_to(window, search.app) {
-            search.found = Some(window);
-        }
-        BOOL::from(search.found.is_none())
-    }
-    let mut search = Search { app, found: None };
-    // SAFETY: `check` hanya dipanggil selama fungsi ini berjalan. Hasilnya gagal bila dihentikan.
-    let _ = unsafe { EnumWindows(Some(check), LPARAM(&raw mut search as isize)) };
-    search.found
+    let mut windows = windows().into_iter();
+    windows.find(|window| belongs_to(*window, app))
+}
+
+/// Judul jendela itu.
+pub fn title(window: HWND) -> String {
+    let mut title = [0; 512];
+    // SAFETY: panjang `title` ikut dikirim. Judul jendela aplikasi lain disimpan Windows, jadi tidak
+    // perlu menunggu aplikasinya.
+    let length = unsafe { GetWindowTextW(window, &mut title) };
+    String::from_utf16_lossy(&title[..length.max(0) as usize])
 }
 
 /// Jendela yang punya tombol di taskbar.

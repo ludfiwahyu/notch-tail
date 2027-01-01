@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
 
 use crate::components::frame::{Frame, Sizes};
+use crate::features::music::Tab;
 use crate::features::music::artwork::Picture;
 use crate::settings::page::{Facts, Request, Section};
 use crate::settings::shortcuts::Stroke;
@@ -111,6 +112,11 @@ impl Preferences {
         self.frame.hide();
         self.picture.take();
         self.view.borrow_mut().release_all();
+    }
+
+    /// Jendelanya harus disamakan lagi, karena tab YouTube yang terbuka sekarang adalah `tabs`.
+    pub fn has_old_tabs(&self, tabs: &[Tab]) -> bool {
+        self.is_open() && self.view.borrow().has_old_tabs(tabs)
     }
 
     /// Menyamakan isinya dengan pengaturan. Tanpa `facts`, keadaan komputernya dianggap sama.

@@ -80,7 +80,8 @@ impl Reader {
         }
     }
 
-    fn latest(&self) -> Option<Playback> {
+    /// Yang terakhir dilaporkan. Hanya dibaca dari memori.
+    pub fn latest(&self) -> Option<Playback> {
         let latest = self.latest.lock().unwrap();
         let mut playback = latest.info.playback(now())?;
         if let Some(artwork) = &latest.artwork {

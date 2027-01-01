@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::features::music::artwork::Artwork;
-use crate::settings::{Control, Source};
+use crate::settings::{Control, Source, YoutubeTab};
 
 const MAX_DRIFT_MS: i64 = 100;
 
@@ -23,6 +23,24 @@ pub struct Track {
     pub duration_ms: i64,
     /// Kosong bila lagunya tidak punya sampul.
     pub artwork_url: String,
+}
+
+/// Tab browser yang sedang membuka YouTube.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    /// Tetap sama selama tabnya terbuka.
+    pub id: String,
+    /// Judul videonya. Kosong di halaman depan YouTube.
+    pub title: String,
+}
+
+impl Tab {
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -124,6 +142,14 @@ pub trait Player {
     /// sering daripada `read`. Bawaannya untuk pemutar yang murah dibaca seluruhnya.
     fn has_drifted(&self, _playback: &Playback) -> bool {
         true
+    }
+
+    /// Memilih tab YouTube yang diikuti. Hanya ada artinya untuk sumber yang membaca browser.
+    fn follow(&self, _tab: &YoutubeTab) {}
+
+    /// Tab YouTube yang terbuka saat `read` yang terakhir.
+    fn tabs(&self) -> Vec<Tab> {
+        Vec::new()
     }
 }
 

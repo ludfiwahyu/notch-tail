@@ -17,6 +17,7 @@ use super::form::{Page, TEXT, Tools, Touch, slider_value};
 use super::list::{List, Released};
 use crate::components::button::icons;
 use crate::components::{card, key};
+use crate::features::music::Tab;
 use crate::settings::board::{Board, Grip};
 use crate::settings::page::{Control, Facts, Form, Request, Section};
 use crate::settings::shortcuts::{self, Recorded, Stroke};
@@ -214,6 +215,12 @@ impl View {
         list.or_else(|| self.colors.as_ref().map(|colors| colors.area))
     }
 
+    /// Tab YouTube yang ditawarkan sudah tidak sama dengan `tabs`. Selama sebuah daftar terbuka
+    /// isinya dibiarkan, supaya pilihannya tidak berpindah di bawah kursor.
+    pub fn has_old_tabs(&self, tabs: &[Tab]) -> bool {
+        self.list.is_none() && self.facts.tabs != tabs
+    }
+
     /// Menyamakan isinya dengan pengaturan.
     pub fn refresh(
         &mut self,
@@ -239,6 +246,11 @@ impl View {
         let left = SIDEBAR_WIDTH + MARGIN;
         let page = Page::new(&self.writer, form, left, width)?;
         let old = std::mem::replace(&mut self.page, page);
+        // Yang dipilih di daftarnya adalah nomor, yang sekarang bisa berarti pilihan lain.
+        let row = |list: &List| self.page.rows.get(list.row);
+        let list = self.list.take();
+        self.list = list
+            .filter(|list| row(list).is_some_and(|placed| list.belongs_to(&placed.row.control)));
         self.slide_switches(&old, now);
         let scroll = self.scroll.target().min(self.most_scroll());
         if scroll != self.scroll.target() {

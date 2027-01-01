@@ -27,8 +27,7 @@ pub static PLATFORM: Platform = Platform {
         Choice::PlainHeight,
     ],
     no_numbers: &[Number::CustomHeight],
-    // Keduanya terbaca lewat sesi media Windows, seperti pemutar lain.
-    no_sources: &[Source::Spotify, Source::AppleMusic],
+    no_sources: &[],
     no_controls: &[],
     // Windows tidak punya penerjemah yang bekerja tanpa internet.
     translates: false,

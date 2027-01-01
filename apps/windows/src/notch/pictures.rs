@@ -631,7 +631,9 @@ fn an_open_notch_closes_when_a_game_starts() {
     let notch = &mut scenery.notch;
     assert!(notch.hover.open);
     notch.cover = Cover::over(GAME);
-    notch.follow_mouse(Point::new(0.0, 5.0), &settings, false, Instant::now());
+    // Notch menutup setelah jeda sebentar, sama seperti saat kursornya pergi.
+    let later = Instant::now() + Duration::from_secs(1);
+    notch.follow_mouse(Point::new(0.0, 5.0), &settings, false, later);
     assert!(!notch.panel.is_clickable());
     assert!(!notch.hover.open);
 }

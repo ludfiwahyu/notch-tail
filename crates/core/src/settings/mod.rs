@@ -174,6 +174,8 @@ pub struct Settings {
     pub peek: bool,
     pub peek_style: PeekStyle,
     pub source: Source,
+    /// Tab yang diikuti bila sumbernya YouTube di browser.
+    pub youtube_tab: YoutubeTab,
     /// Pengganti HUD volume dan kecerahan milik sistem.
     pub hud: bool,
     pub hud_style: PeekStyle,
@@ -287,9 +289,25 @@ pub enum Source {
     #[default]
     Spotify,
     AppleMusic,
+    /// Video YouTube di browser.
+    Youtube,
+    /// Aplikasi YouTube Music.
     YoutubeMusic,
     /// Aplikasi mana pun yang sedang memutar sesuatu.
     NowPlaying,
+}
+
+/// Tab YouTube yang diikuti di browser.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum YoutubeTab {
+    /// Tab yang sedang berbunyi, sampai berhenti.
+    #[default]
+    Playing,
+    /// Tab yang terakhir diputar.
+    Latest,
+    /// Tab dengan ID ini, selama masih terbuka.
+    One(String),
 }
 
 /// Bahasa menu dan pengaturan.
@@ -505,6 +523,7 @@ impl Default for Settings {
             peek: false,
             peek_style: PeekStyle::Below,
             source: Source::Spotify,
+            youtube_tab: YoutubeTab::default(),
             hud: false,
             hud_style: PeekStyle::Below,
             hud_gradient: false,
@@ -698,9 +717,10 @@ impl Roll {
 }
 
 impl Source {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Spotify,
         Self::AppleMusic,
+        Self::Youtube,
         Self::YoutubeMusic,
         Self::NowPlaying,
     ];
@@ -1017,6 +1037,7 @@ mod tests {
             peek: true,
             peek_style: PeekStyle::Beside,
             source: Source::NowPlaying,
+            youtube_tab: YoutubeTab::One("42.67334.7".into()),
             hud: true,
             hud_style: PeekStyle::Beside,
             hud_gradient: true,

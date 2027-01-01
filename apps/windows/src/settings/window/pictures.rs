@@ -7,7 +7,7 @@ use super::*;
 use crate::components::frame::{EXTRA, STYLE};
 use crate::notch::pictures::{bmp, folder};
 use crate::settings::page::Section;
-use crate::settings::{Color, Language, MAX_NEXT_LINES, PLATFORM, defaults};
+use crate::settings::{Color, Language, MAX_NEXT_LINES, PLATFORM, Source, YoutubeTab, defaults};
 use crate::utils::drawing::Writer;
 use crate::utils::surface::{Extent, Surface};
 use crate::utils::theme::Theme;
@@ -48,6 +48,19 @@ impl Desk {
             settings,
             now,
         }
+    }
+
+    /// Tab YouTube yang sedang terbuka, dengan ID yang sama dengan judulnya.
+    fn open_tabs(&mut self, titles: &[&str]) {
+        let facts = Facts {
+            tabs: titles
+                .iter()
+                .map(|title| Tab::new(*title, *title))
+                .collect(),
+            ..Facts::new(&PLATFORM)
+        };
+        let refreshed = self.view.refresh(&self.settings, Some(facts), self.now);
+        refreshed.unwrap();
     }
 
     fn grant(&mut self, request: Option<Request>) -> bool {
@@ -268,6 +281,39 @@ fn a_popup_can_be_used_with_the_mouse() {
     assert_eq!(desk.settings.closed_next_lines, 2);
 }
 
+/// Tab di browser bisa berganti selama daftarnya terbuka.
+#[test]
+fn a_tab_is_never_mistaken_for_another_one() {
+    let settings = Settings {
+        source: Source::Youtube,
+        ..defaults()
+    };
+    let mut desk = Desk::new(DARK, WINDOW, settings);
+    desk.open_tabs(&["Satu", "Dua"]);
+    desk.show(Section::Player);
+    let two = [Tab::new("Satu", "Satu"), Tab::new("Dua", "Dua")];
+    assert!(!desk.view.has_old_tabs(&two));
+    assert!(desk.view.has_old_tabs(&two[..1]));
+
+    // Dua pilihan otomatis, judul kelompoknya, lalu tab pertama dan kedua.
+    let popup = desk.control(Language::Indonesian.strings().youtube_tab);
+    let second = Point::new(popup.x, popup.y + 3.0 * 26.0 + 24.0);
+    desk.click(popup);
+    assert!(
+        !desk.view.has_old_tabs(&two[..1]),
+        "menunggu sampai daftarnya ditutup"
+    );
+    assert!(desk.click(second));
+    assert_eq!(desk.settings.youtube_tab, YoutubeTab::One("Dua".into()));
+
+    desk.settings.youtube_tab = YoutubeTab::Playing;
+    desk.open_tabs(&["Satu", "Dua"]);
+    desk.click(popup);
+    desk.open_tabs(&["Satu", "Tiga"]);
+    assert!(!desk.click(second), "daftar yang lama sudah ditutup");
+    assert_eq!(desk.settings.youtube_tab, YoutubeTab::Playing);
+}
+
 #[test]
 fn a_color_changes_while_it_is_being_picked() {
     let mut desk = Desk::new(DARK, SMALLEST, defaults());
@@ -369,5 +415,19 @@ fn save_window() {
                 desk.save(&format!("pengaturan-font-{name}"), pixels);
             }
         }
+        let settings = Settings {
+            source: Source::Youtube,
+            ..defaults()
+        };
+        let mut desk = Desk::new(theme, WINDOW, settings);
+        desk.open_tabs(&[
+            "Hindia - Secukupnya (Official Music Video)",
+            "周杰倫 Jay Chou【晴天 Sunny Day】-Official Music Video",
+            "",
+        ]);
+        desk.show(Section::Player);
+        desk.save(&format!("pengaturan-youtube-{name}"), pixels);
+        desk.click(desk.control(Language::Indonesian.strings().youtube_tab));
+        desk.save(&format!("pengaturan-tab-{name}"), pixels);
     }
 }

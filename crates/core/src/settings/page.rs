@@ -4,11 +4,14 @@
 use std::rc::Rc;
 
 use super::*;
+use crate::features::music::Tab;
 use crate::features::update;
 use crate::strings::{AUTHOR_URL, LANGUAGE_NAMES, Strings};
 
 /// Warna pertama setelah pengguna memilih warna aksennya sendiri.
 const FIRST_ACCENT: Color = Color(0, 122, 255);
+/// Judul video yang lebih panjang dari ini dipotong di popup, karena menu macOS selebar pilihannya.
+const LONGEST_TITLE: usize = 48;
 
 /// Yang berbeda di setiap platform. Daftar `no_…` berisi yang tidak ada di sana, jadi tidak tampil di
 /// jendela pengaturannya.
@@ -177,6 +180,8 @@ pub struct Facts {
     /// Aplikasi ini terbuka sendiri saat login.
     pub login: bool,
     pub families: Rc<[Family]>,
+    /// Tab YouTube yang sedang terbuka.
+    pub tabs: Vec<Tab>,
     /// Layanan berbagi untuk `Settings::share_service`.
     pub services: Vec<String>,
     pub calendars: Vec<CalendarList>,
@@ -191,6 +196,7 @@ impl Facts {
             displays: Vec::new(),
             login: false,
             families: Rc::default(),
+            tabs: Vec::new(),
             services: Vec::new(),
             calendars: Vec::new(),
             denied: Vec::new(),
@@ -721,9 +727,31 @@ impl Builder<'_> {
         self.popup(title, items, selected, move |settings, index| {
             settings.source = sources[index];
         });
-        if self.settings.source == Source::YoutubeMusic {
-            self.hint(text.youtube_hint);
+        match self.settings.source {
+            Source::Youtube => self.youtube_tab(),
+            Source::YoutubeMusic => self.hint(text.youtube_hint),
+            Source::Spotify | Source::AppleMusic | Source::NowPlaying => {}
         }
+    }
+
+    /// Tab mana yang diikuti di browser. Tab yang sudah ditutup sama seperti yang otomatis.
+    fn youtube_tab(&mut self) {
+        let (text, tabs) = (self.text, &self.facts.tabs);
+        let automatic = [YoutubeTab::Playing, YoutubeTab::Latest].into_iter();
+        let ids = tabs.iter().map(|tab| YoutubeTab::One(tab.id.clone()));
+        let choices: Vec<_> = automatic.chain(ids).collect();
+        let names = tabs.iter().enumerate().map(|(index, tab)| Item {
+            title: video_title(&tab.title, text),
+            heading: (index == 0).then_some(text.open_tabs),
+            ..Item::default()
+        });
+        let items = text.youtube_tab_choices.into_iter().map(Item::new);
+        let items: Vec<_> = items.chain(names).collect();
+        let selected = index(&choices, self.settings.youtube_tab.clone());
+        self.popup(text.youtube_tab, items, selected, move |settings, index| {
+            settings.youtube_tab = choices[index].clone();
+        });
+        self.hint(text.youtube_tab_hint);
     }
 
     fn lyrics(&mut self) {
@@ -977,6 +1005,17 @@ impl Builder<'_> {
     }
 }
 
+/// Nama tab di popup.
+fn video_title(title: &str, text: &Strings) -> String {
+    if title.is_empty() {
+        return text.youtube_home.into();
+    }
+    if title.chars().count() <= LONGEST_TITLE {
+        return title.into();
+    }
+    title.chars().take(LONGEST_TITLE - 1).chain(['…']).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1000,6 +1039,7 @@ mod tests {
                 family("SimSun", true),
             ]
             .into(),
+            tabs: vec![Tab::new("a", "Lagu"), Tab::new("b", "")],
             services: vec!["AirDrop".into(), "Mail".into(), String::new()],
             calendars: vec![list("kerja", false), list("belanja", true)],
             ..Facts::new(&Platform::COMPLETE)
@@ -1013,6 +1053,7 @@ mod tests {
             slider_color: SliderColor::Accent,
             notch_height: Height::Custom,
             plain_height: Height::Custom,
+            source: Source::Youtube,
             hud: true,
             calendar: true,
             ..Settings::default()
@@ -1195,8 +1236,8 @@ mod tests {
         else {
             panic!("bukan popup");
         };
-        assert_eq!((items.len(), *selected), (2, 1));
-        assert_eq!(items[1].title, text.any_app);
+        assert_eq!((items.len(), *selected), (3, 2));
+        assert_eq!(items[2].title, text.sources[4]);
 
         // Kelompoknya tetap berjudul walaupun bagian pertamanya tidak ada.
         let headings: Vec<_> = PLATFORM
@@ -1207,6 +1248,42 @@ mod tests {
         assert_eq!(headings, ["Notch", groups.music, groups.features, ""]);
         let first = PLATFORM.sections().next().unwrap();
         assert_eq!(first.heading(&PLATFORM, text), None, "tanpa jarak di atas");
+    }
+
+    #[test]
+    fn open_tabs_can_be_chosen() {
+        let (mut settings, mut facts) = (everything(), facts());
+        facts.tabs[0].title = "很".repeat(60);
+        let text = settings.language.strings();
+        let popup = |settings: &Settings, facts: &Facts| {
+            let rows = rows(Section::Player, settings, facts);
+            let row = rows.into_iter().find(|row| row.title == text.youtube_tab)?;
+            let Control::Popup {
+                items, selected, ..
+            } = &row.control
+            else {
+                panic!("bukan popup");
+            };
+            Some((Rc::clone(items), *selected, row))
+        };
+        let (items, selected, row) = popup(&settings, &facts).unwrap();
+        assert_eq!((items.len(), selected), (4, 0));
+        assert_eq!(items[2].title.chars().count(), LONGEST_TITLE);
+        assert!(items[2].title.ends_with('…'));
+        assert_eq!(items[3].title, text.youtube_home);
+        let headings = items.iter().map(|item| item.heading);
+        assert!(headings.eq([None, None, Some(text.open_tabs), None]));
+
+        let Some(Request::Change(change)) = row.chosen(3) else {
+            panic!("tidak mengubah apa-apa");
+        };
+        change(&mut settings);
+        assert_eq!(settings.youtube_tab, YoutubeTab::One("b".into()));
+        assert_eq!(popup(&settings, &facts).unwrap().1, 3);
+        facts.tabs.pop();
+        assert_eq!(popup(&settings, &facts).unwrap().1, 0, "tabnya ditutup");
+        settings.source = Source::Spotify;
+        assert!(popup(&settings, &facts).is_none());
     }
 
     #[test]

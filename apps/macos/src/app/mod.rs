@@ -119,8 +119,11 @@ define_class!(
             let preview = preferences.and_then(Preferences::preview);
             let shows_lyrics = preferences.is_some_and(Preferences::shows_lyrics);
             let mut lists_changed = false;
+            let tabs_changed;
             {
                 let state = ivars.sync.lock().unwrap();
+                tabs_changed =
+                    preferences.is_some_and(|preferences| preferences.has_old_tabs(&state.tabs));
                 let settings = ivars.settings.borrow();
                 let unlocked = shortcuts::is_held(&settings.unlock);
                 for (index, notch) in notches.iter().enumerate() {
@@ -148,7 +151,7 @@ define_class!(
             }
             self.follow_editor();
             self.follow_update(now);
-            if keys_changed || lists_changed {
+            if keys_changed || lists_changed || tabs_changed {
                 self.refill_preferences();
             }
         }
@@ -734,7 +737,7 @@ impl Controller {
         {
             let mut state = ivars.sync.lock().unwrap();
             state.meaning = settings.meaning.code();
-            state.source = settings.source;
+            state.follow(&settings);
         }
         ivars.overlay.configure(&settings);
         ivars.shortcuts.set(self.mtm(), &settings.shortcuts);
@@ -818,6 +821,7 @@ impl Controller {
             displays: displays::list(self.mtm()),
             login: opens_at_login(),
             families: Rc::clone(families),
+            tabs: self.ivars().sync.lock().unwrap().tabs.clone(),
             services: service_names(),
             calendars: calendar.lists(),
             denied,
