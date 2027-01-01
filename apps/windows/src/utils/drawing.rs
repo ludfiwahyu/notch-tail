@@ -66,6 +66,17 @@ impl Writer {
         self.compose(text, self.look(font), Limit::Wrap(width))
     }
 
+    /// Sama seperti `wrapped`, dengan setiap barisnya di tengah `width`.
+    pub fn centered(&self, text: &str, font: Font, width: f64) -> Result<Text> {
+        let mut text = self.wrapped(text, font, width)?;
+        // SAFETY: tanpa syarat.
+        unsafe {
+            text.layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        }
+        text.size.width = width;
+        Ok(text)
+    }
+
     pub fn limited(&self, text: &str, font: Font, limit: Limit) -> Result<Text> {
         self.compose(text, self.look(font), limit)
     }

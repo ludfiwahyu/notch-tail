@@ -32,6 +32,7 @@ use crate::features::battery;
 use crate::features::hud::{Hud, Kind};
 use crate::features::lyrics::layout::NEXT_OPACITY;
 use crate::features::lyrics::view::LyricView;
+use crate::features::mirror::{self, Camera, Mirror};
 use crate::features::music::Playback;
 use crate::features::music::artwork::{self, Artwork, Picture};
 use crate::features::music::peek::Peek;
@@ -77,6 +78,10 @@ pub enum Action {
     /// Menampilkan aplikasi yang memutar lagunya.
     OpenPlayer,
     Refetch,
+    /// Menampilkan atau menutup cermin.
+    Mirror,
+    /// Menyalakan atau mematikan kameranya.
+    TapMirror,
     Settings,
     /// Lirik diseret keluar dari notch, lalu dilepas.
     DragLyrics,
@@ -143,6 +148,9 @@ pub struct Notch {
     hud: Hud,
     notice: Notice,
     battery: battery::Watch,
+    mirror: Mirror,
+    /// Gambar terakhir dari kamera. Tetap ada selama notch-nya menutup.
+    reflection: Option<ID2D1Bitmap1>,
 
     hover: Hover,
     clicked: bool,
@@ -203,6 +211,8 @@ impl Notch {
             hud: Hud::new(now),
             notice: Notice::new(now),
             battery: battery::Watch::new(battery::read()),
+            mirror: Mirror::default(),
+            reflection: None,
             hover: Hover::new(now),
             clicked: false,
             press: Press::default(),
@@ -261,6 +271,7 @@ impl Notch {
         let Some(new) = &place else {
             self.panel.show(false);
             self.place = None;
+            self.mirror.stop();
             self.forget_surface();
             return Ok(());
         };
@@ -287,6 +298,7 @@ impl Notch {
         self.picture = None;
         self.artwork = None;
         self.app_icon = AppIcon::default();
+        self.reflection = None;
         self.surface = None;
     }
 
@@ -339,6 +351,15 @@ impl Notch {
         Some(self.place.as_ref()?.on_screen(middle))
     }
 
+    pub fn toggle_mirror(&mut self) {
+        self.mirror.toggle();
+    }
+
+    /// Mengembalikan `true` bila izin kameranya harus diubah di pengaturan Windows.
+    pub fn tap_mirror(&mut self) -> bool {
+        self.mirror.tap()
+    }
+
     /// Roda mouse diputar di atas notch. `notches` positif ke atas.
     pub fn scroll(&mut self, notches: f64, now: Instant) {
         self.swipe.scroll((0.0, -notches * WHEEL_STEP), now);
@@ -357,6 +378,7 @@ impl Notch {
         if hidden {
             self.hover = Hover::new(now);
             self.dragged = None;
+            self.mirror.stop();
             return Ok(());
         }
         if self.surface.is_none() {
@@ -377,6 +399,9 @@ impl Notch {
                 &mut self.closed_next,
             ] {
                 lyrics.skip_roll();
+            }
+            if !open {
+                self.mirror.stop();
             }
             // Popup yang sedang terbuka tetap di atasnya.
             if open && !self.menu_open {
@@ -722,10 +747,12 @@ impl Notch {
         let player = home.player.as_ref();
         let cover = player.is_some_and(|player| player.cover.contains(mouse));
         let battery = home.battery.is_some_and(|(area, _)| area.contains(mouse));
+        let mirror = home.mirror.is_some_and(|tile| tile.area.contains(mouse));
         button
             .map(|button| button.action)
             .or_else(|| cover.then_some(Action::OpenPlayer))
             .or_else(|| battery.then_some(Action::Battery))
+            .or_else(|| mirror.then_some(Action::TapMirror))
     }
 
     /// Slider pertama yang dipilih `wanted`, letaknya, dan nilai terbesarnya.
@@ -745,7 +772,12 @@ impl Notch {
             return None;
         }
         let (scene, motion) = (self.scene.as_ref()?, self.motion.as_ref()?);
-        if self.dirty || motion.is_moving(now) || self.is_content_moving(now) {
+        let camera = self.mirror.camera();
+        if self.dirty
+            || motion.is_moving(now)
+            || self.is_content_moving(now)
+            || camera.is_some_and(Camera::has_news)
+        {
             return Some(Duration::ZERO);
         }
         let since = self.drawn_at.map_or(Duration::MAX, |drawn| now - drawn);
@@ -769,6 +801,7 @@ impl Notch {
             .chain(bars)
             .chain(face)
             .chain(self.peek.next_frame(now))
+            .chain(camera.map(|_| mirror::POLL))
             .min()
     }
 
@@ -788,12 +821,25 @@ impl Notch {
         self.dirty =
             motion.is_some_and(|motion| motion.is_moving(now)) || self.is_content_moving(now);
         self.drawn_at = Some(now);
+        self.reflect();
         let Some(surface) = &self.surface else {
             return;
         };
         if let Err(error) = surface.draw(|canvas| self.paint(canvas, now)) {
             eprintln!("gambar dibuat ulang: {error}");
             self.forget_surface();
+        }
+    }
+
+    /// Mengambil gambar terbaru dari kamera.
+    fn reflect(&mut self) {
+        let frame = self.mirror.camera().and_then(Camera::take);
+        if let (Some(frame), Some(surface)) = (frame, &self.surface) {
+            let picture = surface.canvas.bitmap(&frame.pixels, frame.side, frame.side);
+            match picture {
+                Ok(picture) => self.reflection = Some(picture),
+                Err(error) => eprintln!("gambar kamera dilewati: {error}"),
+            }
         }
     }
 
@@ -864,7 +910,7 @@ impl Notch {
             canvas.faded(home, |canvas| {
                 canvas.scaled(Point::ZERO, motion.home_scale.at(now), |canvas| {
                     if let Some(home) = &self.home {
-                        home.draw(canvas, &self.writer)?;
+                        home.draw(canvas, &self.writer, self.reflection.as_ref())?;
                         if let Some(player) = &home.player {
                             let [title, artist] = &self.titles;
                             title.draw(canvas, WHITE, now)?;

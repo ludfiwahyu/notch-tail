@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use notch_tail_core::features::lyrics::lrc;
+use notch_tail_core::features::mirror::Failure;
 use notch_tail_core::features::music::sync::{self, Lyrics, State};
 use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
 use notch_tail_core::notch::closed::{TitlePlace, title_place};
@@ -494,6 +495,83 @@ fn the_battery_is_shown_and_can_be_clicked_in_the_open_notch() {
     assert_eq!(below, Point::new(middle.x, area.y + area.height));
 }
 
+/// Menjalankan cermin dengan kamera palsu, sampai kameranya menjawab.
+fn open_mirror(
+    scenery: &mut Scenery,
+    settings: &Settings,
+    answer: std::result::Result<[u8; 4], Failure>,
+) {
+    let side = 480;
+    // Kiri gelap, supaya arahnya terlihat.
+    let shade = |index: u32, value: u8| (u32::from(value) * (index % side) / side) as u8;
+    let pixels = |[blue, green, red, alpha]: [u8; 4]| {
+        (0..side * side)
+            .flat_map(|i| [shade(i, blue), shade(i, green), shade(i, red), alpha])
+            .collect()
+    };
+    let answer = answer.map(|color| mirror::Frame {
+        pixels: pixels(color),
+        side,
+    });
+    *mirror::pretend::PRETEND.lock().unwrap() = Some(answer);
+    scenery.notch.toggle_mirror();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while scenery.notch.mirror.camera().is_none() && !scenery.notch.mirror.is_denied() {
+        assert!(Instant::now() < deadline, "kameranya tidak menjawab");
+        thread::sleep(Duration::from_millis(1));
+        scenery.picture(settings, true, AWAY);
+    }
+    scenery.notch.reflect();
+}
+
+#[test]
+fn the_mirror_opens_beside_the_player() {
+    let settings = Settings {
+        mirror: true,
+        ..Settings::default()
+    };
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    scenery.picture(&settings, true, AWAY);
+    let home = scenery.notch.home.as_ref().unwrap();
+    assert_eq!(home.mirror, None, "baru ada tombolnya");
+    let button = home.header.iter().find(|b| b.action == Action::Mirror);
+    let rect = button.expect("tombol cermin").rect;
+    let middle = |rect: Rect| Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    assert_eq!(scenery.notch.button_at(middle(rect)), Some(Action::Mirror));
+
+    open_mirror(&mut scenery, &settings, Ok([40, 200, 40, 255]));
+    let picture = scenery.picture(&settings, true, AWAY);
+    let home = scenery.notch.home.as_ref().unwrap();
+    let area = home.mirror.expect("cerminnya tampil").area;
+    let center = middle(area);
+    let [blue, green, _, _] = picture.at(center.x, center.y);
+    assert!(green > 80 && green > 2 * blue, "gambar dari kamera");
+    assert_eq!(scenery.notch.button_at(center), Some(Action::TapMirror));
+    let crossing = home.buttons().find(|button| {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = button.rect;
+        x + width > area.x && y + height > area.y
+    });
+    assert_eq!(crossing.map(|button| button.action), None);
+
+    // Diklik: kameranya mati, dan kotaknya berisi keterangan.
+    assert!(!scenery.notch.tap_mirror());
+    let picture = scenery.picture(&settings, true, AWAY);
+    assert!(scenery.notch.reflection.is_none());
+    assert!(picture.has_ink(area));
+    scenery.notch.toggle_mirror();
+    scenery.picture(&settings, true, AWAY);
+    assert_eq!(scenery.notch.home.as_ref().unwrap().mirror, None);
+
+    open_mirror(&mut scenery, &settings, Err(Failure::Denied));
+    assert!(scenery.notch.tap_mirror(), "izinnya harus diubah dulu");
+    *mirror::pretend::PRETEND.lock().unwrap() = None;
+}
+
 #[test]
 fn power_news_replaces_the_sides_of_the_closed_notch() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
@@ -736,6 +814,36 @@ fn save_pictures() {
     let mut silent = Scenery::new(None, 96);
     save(&mut silent, "kosong-tertutup", &below, false, AWAY);
     save(&mut silent, "kosong-terbuka", &below, true, AWAY);
+}
+
+/// Cek manual: cermin dengan kamera palsu.
+/// `cargo test -p notch-tail-windows save_mirror -- --ignored --nocapture`
+#[test]
+#[ignore = "hanya menyimpan gambar untuk dilihat"]
+fn save_mirror() {
+    let folder = folder();
+    let color = [210, 170, 90, 255];
+    for (name, song, round_mirror, answer) in [
+        ("kamera", Some(song(true)), false, Ok(color)),
+        ("bundar", Some(song(true)), true, Ok(color)),
+        ("tanpa-lagu", None, false, Ok(color)),
+        ("ditolak", Some(song(true)), false, Err(Failure::Denied)),
+        ("mati", Some(song(true)), true, Ok(color)),
+    ] {
+        let settings = Settings {
+            mirror: true,
+            round_mirror,
+            ..Settings::default()
+        };
+        let mut scenery = Scenery::new(song, 144);
+        open_mirror(&mut scenery, &settings, answer);
+        if name == "mati" {
+            scenery.notch.tap_mirror();
+        }
+        let picture = scenery.picture(&settings, true, AWAY);
+        picture.save(&folder.join(format!("cermin-{name}.bmp")));
+    }
+    *mirror::pretend::PRETEND.lock().unwrap() = None;
 }
 
 /// Cek manual: lagu yang sedang diputar, dari pemutar sampai gambarnya.

@@ -787,6 +787,12 @@ impl App {
                 }
             }
             Action::Refetch => self.refetch(),
+            Action::Mirror => self.with_notch(Notch::toggle_mirror),
+            Action::TapMirror => {
+                if self.with_notch(Notch::tap_mirror) {
+                    visit("ms-settings:privacy-webcam");
+                }
+            }
             Action::Settings => self.open_settings(),
             Action::DragLyrics => self.drag_lyrics(),
             Action::DropLyrics => self.drop_lyrics(),

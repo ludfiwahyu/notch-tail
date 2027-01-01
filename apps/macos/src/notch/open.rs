@@ -100,7 +100,7 @@ impl Notch {
         text: &'static Strings,
     ) -> Columns {
         let window = place.window.size;
-        let mirror = settings.mirror && self.mirror.is_expanded();
+        let mirror = self.mirror.follow(settings.mirror);
         let columns = Columns::new(place.notch, settings.calendar, mirror);
         if self.columns.replace(Some(columns)) != Some(columns) {
             self.player.place(columns, window);

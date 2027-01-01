@@ -14,7 +14,7 @@ Yang diminta pengguna:
 ## Bukan tujuan sekarang
 
 - Aplikasi Android. Yang disiapkan hanya batas `core`-nya.
-- Di Windows, pada versi pertama: arti lirik, rak file, kalender, cermin, HUD, baterai, editor lirik, dan lirik melayang. HUD, baterai, lirik melayang, dan editor lirik sudah ditambahkan setelah itu.
+- Di Windows, pada versi pertama: arti lirik, rak file, kalender, cermin, HUD, baterai, editor lirik, dan lirik melayang. HUD, baterai, lirik melayang, editor lirik, dan cermin sudah ditambahkan setelah itu.
 - Mengubah tampilan atau perilaku versi macOS, selain menambahkan auto-update.
 
 ## Batasan
@@ -49,6 +49,7 @@ Isi `crates/core` dan setiap folder di `apps/` memakai susunan dan nama yang sam
 | `features/lyrics/` | LRC, pencarian, pinyin, letak lirik melayang, cara kerja editor di `editor/` | tampilan lirik, jendela lirik melayang dan editornya |
 | `features/update/` | mengecek, mengunduh, memverifikasi | memasang dan memulai ulang |
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
+| `features/mirror` | kapan kameranya menyala dan mati | membaca gambar kamera, tampilan cermin |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | tidak ada |
 | `components/` | lembar menu, pemilih warna, sakelar, tombol, batang gulir, title bar | jendela, popup, dan komponen UI lain, serta alat gambar untuk komponen `core` |

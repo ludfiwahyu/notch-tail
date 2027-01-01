@@ -43,6 +43,7 @@ pub mod icons {
     pub const SHELF: char = '\u{e8b7}';
     pub const CALENDAR: char = '\u{e787}';
     pub const CAMERA: char = '\u{e722}';
+    pub const WARNING: char = '\u{e7ba}';
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

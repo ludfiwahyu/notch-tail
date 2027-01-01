@@ -9,8 +9,8 @@ Aplikasi yang menjadikan notch sebagai pemutar musik dan tempat lirik, untuk mac
 | Lirik untuk video YouTube di browser | ✓ | ✓ |
 | Auto-update | ✓ | ✓ |
 | Editor lirik, lirik melayang | ✓ | ✓ |
-| HUD, baterai | ✓ | ✓ |
-| Arti lirik, rak file, kalender, cermin | ✓ | belum |
+| HUD, baterai, cermin | ✓ | ✓ |
+| Arti lirik, rak file, kalender | ✓ | belum |
 
 Ditulis dalam Rust. Versi macOS memakai AppKit dan Core Animation, versi Windows memakai Win32, Direct2D, dan DirectComposition. Android menyusul.
 
@@ -61,9 +61,11 @@ Yang juga mati sampai dinyalakan di Pengaturan: judul lagu saat lagu berganti, w
 
 Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, lirik di `%LOCALAPPDATA%\notch-tail\cache`.
 
+**Cermin** dari kamera pertama yang ditemukan Windows, setelah dinyalakan di Pengaturan. Tombolnya ada di kanan atas notch yang terbuka. Klik cerminnya untuk mematikan dan menyalakan kamera. Kameranya selalu mati selama notch tertutup. Bila Windows belum mengizinkannya, klik cerminnya untuk membuka **Settings > Privacy & security > Camera**, lalu nyalakan **Let desktop apps access your camera**.
+
 ### Pengaturan di Windows
 
-Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
+Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
 Pilihan di **Lirik**:
 
@@ -210,7 +212,7 @@ cargo test -p notch-tail-core -p notch-tail-windows
 cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
 ```
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Empat di antaranya, `save_pictures`, `save_popups`, `save_window`, dan `save_editor`, menyimpan gambar notch, popup, jendela pengaturan, dan editor lirik Windows tanpa menampilkannya di layar.
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Lima di antaranya, `save_pictures`, `save_mirror`, `save_popups`, `save_window`, dan `save_editor`, menyimpan gambar notch, popup, jendela pengaturan, dan editor lirik Windows tanpa menampilkannya di layar.
 
 ## Struktur kode
 
@@ -231,6 +233,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/lyrics/` | pencarian, LRC, pinyin, susunan baris, letak lirik melayang, cara kerja editor di `editor/` | tampilan lirik, jendela lirik melayang dan editornya |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
+| `features/mirror` | kapan kameranya menyala dan mati | membaca gambar kamera, tampilan cermin |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | lembar menu, pemilih warna, sakelar, tombol, batang gulir, title bar | jendela dan popup, tombol notch, slider, kotak teks, dan alat gambar untuk komponen `core` |

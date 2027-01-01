@@ -1,4 +1,4 @@
-//! Memasang ikon, manifest, dan versi ke dalam file exe.
+//! Memasang ikon, manifest, dan versi ke dalam file exe, dan menunda DLL yang tidak selalu ada.
 
 use std::env;
 
@@ -9,6 +9,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=NOTCH_TAIL_VERSION");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
+    }
+    // Windows edisi N tidak punya Media Foundation, yang hanya dipakai cermin.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        for library in ["mf", "mfplat", "mfreadwrite"] {
+            println!("cargo:rustc-link-arg=/DELAYLOAD:{library}.dll");
+        }
+        println!("cargo:rustc-link-arg=delayimp.lib");
     }
     let mut resource = winresource::WindowsResource::new();
     resource

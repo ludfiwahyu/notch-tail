@@ -24,6 +24,7 @@ pub struct Home {
     pub header: Vec<Button<Action>>,
     /// Baterai di tepi kanannya.
     pub battery: Option<(Rect, battery::Picture)>,
+    pub mirror: Option<mirror::Tile>,
     message: (Rect, &'static str),
     /// Keterangan di tempat lirik.
     note: (Rect, &'static str),
@@ -40,7 +41,13 @@ impl Home {
         self.player.as_ref().map_or(&[], |player| &player.titles)
     }
 
-    pub fn draw(&self, canvas: &Canvas, writer: &Writer) -> Result<()> {
+    /// `reflection` adalah gambar terakhir dari kamera.
+    pub fn draw(
+        &self,
+        canvas: &Canvas,
+        writer: &Writer,
+        reflection: Option<&ID2D1Bitmap1>,
+    ) -> Result<()> {
         if let Some(player) = &self.player {
             player.draw(canvas, writer)?;
         }
@@ -49,6 +56,9 @@ impl Home {
         }
         if let Some((area, picture)) = self.battery {
             picture.draw(canvas, writer, area, 1.0)?;
+        }
+        if let Some(mirror) = &self.mirror {
+            mirror.draw(canvas, writer, reflection)?;
         }
         for ((rect, text), paint) in [(self.message, WHITE), (self.note, GRAY)] {
             if !text.is_empty() {
@@ -94,7 +104,17 @@ impl Notch {
         self.dirty |= self
             .open_lyrics
             .show(&self.writer, &style, &content, progress, now)?;
-        let body = song.map_or(Body::Message, |song| Body::Player {
+        let mirror = self.mirror.follow(settings.mirror);
+        if self.mirror.camera().is_none() {
+            self.reflection = None;
+        }
+        let columns = Columns::new(place.notch, false, mirror);
+        let message = if columns.mirror.is_some() {
+            Body::Columns
+        } else {
+            Body::Message
+        };
+        let body = song.map_or(message, |song| Body::Player {
             playing: song.playing,
         });
         let layout = Layout {
@@ -106,7 +126,6 @@ impl Notch {
             dragged: self.dragged,
             volume_open: self.volume_open,
         };
-        let columns = Columns::new(place.notch, false, false);
         let message = if song.is_some() {
             ""
         } else {
@@ -115,7 +134,8 @@ impl Notch {
         // HUD menggantikan semua yang ada di kanan atas.
         let hud = settings.hud_open && self.is_showing_level(now);
         let battery = self.battery.battery().filter(|_| settings.battery);
-        let parts = Header::new(place.notch).with(battery.is_some(), settings.gear, false);
+        let parts =
+            Header::new(place.notch).with(battery.is_some(), settings.gear, settings.mirror);
         let battery = battery.filter(|_| !hud).map(|battery| {
             let picture = battery::Picture {
                 battery,
@@ -127,7 +147,7 @@ impl Notch {
         let header = if hud {
             Vec::new()
         } else {
-            header(parts, settings.gear, song.map(|_| state.lyrics), touch)
+            header(parts, settings, song.map(|_| state.lyrics), touch)
         };
         let (tint, accent) = (self.tint, self.accent);
         let home = Home {
@@ -135,6 +155,10 @@ impl Notch {
                 .map(|song| PlayerView::new(columns.player, settings, song, tint, accent, touch)),
             header,
             battery,
+            mirror: columns.mirror.map(|area| {
+                let denied = self.mirror.is_denied();
+                mirror::Tile::new(area, settings.round_mirror, denied, text)
+            }),
             message: (columns.message(), message),
             note: (layout.note(), note),
         };
@@ -145,8 +169,13 @@ impl Notch {
     }
 }
 
-/// Tombol pengaturan bila `gear`, dan tombol yang mengambil ulang lirik bila ada lagu.
-fn header(parts: Header, gear: bool, lyrics: Option<Lyrics>, touch: Touch) -> Vec<Button<Action>> {
+/// Tombol cermin dan pengaturan bila dipilih, dan tombol yang mengambil ulang lirik bila ada lagu.
+fn header(
+    parts: Header,
+    settings: &Settings,
+    lyrics: Option<Lyrics>,
+    touch: Touch,
+) -> Vec<Button<Action>> {
     let button = |rect: Rect, icon, ink, action| Button {
         rect,
         icon,
@@ -164,8 +193,13 @@ fn header(parts: Header, gear: bool, lyrics: Option<Lyrics>, touch: Touch) -> Ve
         };
         button(parts.refetch, icons::REFRESH, ink, Action::Refetch)
     });
-    let gear = gear.then(|| button(parts.gear, icons::SETTINGS, Ink::White, Action::Settings));
-    refetch.into_iter().chain(gear).collect()
+    let mirror = || button(parts.mirror, icons::CAMERA, Ink::White, Action::Mirror);
+    let gear = || button(parts.gear, icons::SETTINGS, Ink::White, Action::Settings);
+    let chosen = [settings.mirror.then(mirror), settings.gear.then(gear)];
+    refetch
+        .into_iter()
+        .chain(chosen.into_iter().flatten())
+        .collect()
 }
 
 fn open_style(settings: &Settings, still: bool, pixels: f64) -> Style {

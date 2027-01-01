@@ -1,7 +1,7 @@
 //! Cermin: gambar kamera di samping pemutar.
 
 use std::cell::{Cell, RefCell};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc;
 use std::thread;
 
 use block2::RcBlock;
@@ -20,6 +20,7 @@ use crate::components::button::IconButton;
 use crate::utils::animation::change;
 use crate::utils::drawing::medium;
 use crate::utils::drawing::{Paragraph, image, symbol};
+use notch_tail_core::features::mirror::{self, Failure};
 use notch_tail_core::strings::Strings;
 
 const RADIUS: f64 = 13.0;
@@ -31,16 +32,46 @@ struct Camera(Retained<AVCaptureSession>);
 // thread asalnya tidak memakainya lagi.
 unsafe impl Send for Camera {}
 
+impl mirror::Camera for Camera {
+    fn ask() {
+        if authorization() == AVAuthorizationStatus::NotDetermined {
+            ask();
+        }
+    }
+
+    fn open() -> Result<Self, Failure> {
+        if authorization() != AVAuthorizationStatus::Authorized {
+            return Err(Failure::Denied);
+        }
+        open_camera().ok_or(Failure::Missing)
+    }
+}
+
+impl Drop for Camera {
+    fn drop(&mut self) {
+        /// Dimatikan di thread lain, karena bisa makan waktu.
+        struct Running(Retained<AVCaptureSession>);
+        // SAFETY: sama seperti `Camera`.
+        unsafe impl Send for Running {}
+        impl Running {
+            fn stop(self) {
+                // SAFETY: tanpa syarat.
+                unsafe { self.0.stopRunning() };
+            }
+        }
+        let running = Running(self.0.clone());
+        thread::spawn(move || running.stop());
+    }
+}
+
 pub struct Mirror {
     /// Berisi latar dan gambar kamera.
     root: Retained<NSView>,
     tile: Retained<CALayer>,
     button: Retained<IconButton>,
-    expanded: Cell<bool>,
-    /// Jawaban atas permintaan izin kamera.
-    answer: RefCell<Option<Receiver<bool>>>,
-    starting: RefCell<Option<Receiver<Camera>>>,
-    running: RefCell<Option<(Camera, Retained<AVCaptureVideoPreviewLayer>)>>,
+    state: RefCell<mirror::Mirror<Camera>>,
+    /// Gambar dari kamera yang sedang menyala.
+    preview: RefCell<Option<Retained<AVCaptureVideoPreviewLayer>>>,
     /// Ukuran, bentuk, izin, dan bahasa yang sedang digambar.
     drawn: Cell<Option<(NSRect, bool, bool, &'static str)>>,
 }
@@ -63,80 +94,55 @@ impl Mirror {
             root,
             tile,
             button,
-            expanded: Cell::default(),
-            answer: RefCell::default(),
-            starting: RefCell::default(),
-            running: RefCell::default(),
+            state: RefCell::default(),
+            preview: RefCell::default(),
             drawn: Cell::default(),
         }
     }
 
-    pub fn is_expanded(&self) -> bool {
-        self.expanded.get()
+    /// Dipanggil tiap tick selama pemutar terbuka. Mengembalikan apakah cerminnya tampil.
+    pub fn follow(&self, enabled: bool) -> bool {
+        let shown = self.state.borrow_mut().follow(enabled);
+        self.follow_camera();
+        shown
     }
 
     /// Tombol di atas notch.
     pub fn toggle(&self) {
-        let expanded = !self.expanded.get();
-        self.expanded.set(expanded);
-        if expanded {
-            self.start();
-        } else {
-            self.stop();
-        }
+        self.state.borrow_mut().toggle();
+        self.follow_camera();
     }
 
     /// Klik di cerminnya. Mengembalikan `true` bila izinnya harus diubah di System Settings.
     pub fn tap(&self) -> bool {
-        if self.running.borrow().is_some() {
-            self.stop();
-        } else if is_denied() {
-            return true;
-        } else {
-            self.start();
-        }
-        false
-    }
-
-    fn start(&self) {
-        match authorization() {
-            AVAuthorizationStatus::Authorized => {}
-            AVAuthorizationStatus::NotDetermined => {
-                self.answer.replace(Some(ask()));
-                return;
-            }
-            _ => return,
-        }
-        if self.starting.borrow().is_some() || self.running.borrow().is_some() {
-            return;
-        }
-        let (sender, started) = mpsc::channel();
-        self.starting.replace(Some(started));
-        // Menyalakan kamera bisa makan waktu sedetik.
-        thread::spawn(move || {
-            if let Some(camera) = open_camera()
-                && let Err(unwanted) = sender.send(camera)
-            {
-                // Cerminnya sudah ditutup lagi.
-                // SAFETY: tanpa syarat.
-                unsafe { unwanted.0.0.stopRunning() };
-            }
-        });
+        let denied = self.state.borrow_mut().tap();
+        self.follow_camera();
+        denied
     }
 
     /// Kamera tidak pernah menyala selama notch tertutup.
     pub fn stop(&self) {
-        self.starting.take();
-        self.answer.take();
-        if let Some((camera, preview)) = self.running.take() {
-            preview.removeFromSuperlayer();
-            thread::spawn(move || {
-                let camera = camera;
-                // SAFETY: tanpa syarat.
-                unsafe { camera.0.stopRunning() };
-            });
-            self.drawn.take();
+        self.state.borrow_mut().stop();
+        self.follow_camera();
+    }
+
+    /// Memasang atau melepas gambar kameranya.
+    fn follow_camera(&self) {
+        let state = self.state.borrow();
+        let mut preview = self.preview.borrow_mut();
+        match (state.camera(), &*preview) {
+            (Some(camera), None) => {
+                let layer = layer(camera);
+                self.tile.addSublayer(&layer);
+                *preview = Some(layer);
+            }
+            (None, Some(layer)) => {
+                layer.removeFromSuperlayer();
+                *preview = None;
+            }
+            _ => return,
         }
+        self.drawn.take();
     }
 
     pub fn hide(&self) {
@@ -150,26 +156,8 @@ impl Mirror {
     pub fn show(&self, frame: NSRect, round: bool, text: &'static Strings) {
         self.root.setHidden(false);
         self.button.setHidden(false);
-        let answer = self.answer.borrow().as_ref().map(Receiver::try_recv);
-        if let Some(Ok(granted)) = answer {
-            self.answer.take();
-            if granted {
-                self.start();
-            }
-        }
-        let started = self.starting.borrow().as_ref().map(Receiver::try_recv);
-        match started {
-            Some(Ok(camera)) => {
-                self.starting.take();
-                self.attach(camera);
-            }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.starting.take();
-            }
-            _ => {}
-        }
-
-        let drawn = Some((frame, round, is_denied(), text.locale));
+        let denied = self.state.borrow().is_denied();
+        let drawn = Some((frame, round, denied, text.locale));
         if self.drawn.replace(drawn) == drawn {
             return;
         }
@@ -177,7 +165,7 @@ impl Mirror {
         self.button.setFrame(frame);
         self.button.set_label(text.mirror);
         let bounds = NSRect::new(NSPoint::ZERO, frame.size);
-        let running = self.running.borrow();
+        let preview = self.preview.borrow();
         change(None, || {
             self.tile.setFrame(bounds);
             let radius = if round {
@@ -186,32 +174,30 @@ impl Mirror {
                 RADIUS
             };
             self.tile.setCornerRadius(radius);
-            if let Some((_, preview)) = &*running {
+            if let Some(preview) = &*preview {
                 preview.setFrame(bounds);
             }
         });
-        let picture = running
+        let picture = preview
             .is_none()
-            .then(|| placeholder(frame.size, is_denied(), text));
+            .then(|| placeholder(frame.size, denied, text));
         self.button.setImage(picture.as_deref());
     }
+}
 
-    fn attach(&self, camera: Camera) {
-        // SAFETY: sesi ini tetap hidup selama layer-nya, dan konstantanya milik AVFoundation.
-        let preview = unsafe {
-            let preview = AVCaptureVideoPreviewLayer::layerWithSession(&camera.0);
-            if let Some(fill) = AVLayerVideoGravityResizeAspectFill {
-                preview.setVideoGravity(fill);
-            }
-            preview.setTransform(CATransform3D {
-                m11: -1.0,
-                ..CATransform3DIdentity
-            });
-            preview
-        };
-        self.tile.addSublayer(&preview);
-        self.running.replace(Some((camera, preview)));
-        self.drawn.take();
+/// Gambar kamera itu, memenuhi kotaknya dan dibalik seperti di cermin.
+fn layer(camera: &Camera) -> Retained<AVCaptureVideoPreviewLayer> {
+    // SAFETY: sesi ini tetap hidup selama layer-nya, dan konstantanya milik AVFoundation.
+    unsafe {
+        let layer = AVCaptureVideoPreviewLayer::layerWithSession(&camera.0);
+        if let Some(fill) = AVLayerVideoGravityResizeAspectFill {
+            layer.setVideoGravity(fill);
+        }
+        layer.setTransform(CATransform3D {
+            m11: -1.0,
+            ..CATransform3DIdentity
+        });
+        layer
     }
 }
 
@@ -224,23 +210,22 @@ fn authorization() -> AVAuthorizationStatus {
     }
 }
 
-fn is_denied() -> bool {
-    let status = authorization();
-    status == AVAuthorizationStatus::Denied || status == AVAuthorizationStatus::Restricted
-}
-
-fn ask() -> Receiver<bool> {
+/// Menanyakan izinnya, dan menunggu sampai dijawab.
+fn ask() {
     let (sender, answer) = mpsc::channel();
-    let answered = RcBlock::new(move |granted: Bool| {
-        let _ = sender.send(granted.as_bool());
+    let answered = RcBlock::new(move |_granted: Bool| {
+        let _ = sender.send(());
     });
     // SAFETY: bloknya hanya memakai channel, dan disalin oleh AVFoundation.
     unsafe {
-        if let Some(video) = AVMediaTypeVideo {
-            AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &answered);
-        }
+        let Some(video) = AVMediaTypeVideo else {
+            return;
+        };
+        AVCaptureDevice::requestAccessForMediaType_completionHandler(video, &answered);
     }
-    answer
+    drop(answered);
+    // Gagal bila AVFoundation melepas bloknya tanpa menjawab.
+    let _ = answer.recv();
 }
 
 /// `None` bila tidak ada kamera, atau kameranya tidak bisa dipakai.
