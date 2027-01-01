@@ -8,8 +8,9 @@ Aplikasi yang menjadikan notch sebagai pemutar musik dan tempat lirik, untuk mac
 | Lirik dan pinyin di notch | ✓ | ✓ |
 | Lirik untuk video YouTube di browser | ✓ | ✓ |
 | Auto-update | ✓ | ✓ |
-| Arti lirik, editor lirik, lirik melayang | ✓ | belum |
-| Rak file, kalender, cermin, HUD, baterai | ✓ | belum |
+| Editor lirik, lirik melayang | ✓ | ✓ |
+| HUD, baterai | ✓ | ✓ |
+| Arti lirik, rak file, kalender, cermin | ✓ | belum |
 
 Ditulis dalam Rust. Versi macOS memakai AppKit dan Core Animation, versi Windows memakai Win32, Direct2D, dan DirectComposition. Android menyusul.
 
@@ -40,7 +41,7 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 - **Notch tertutup** menampilkan sampul, visualizer, dan lirik selama lagu diputar. Semuanya hilang setelah lagu dijeda 3 detik.
 - **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, diklik, digulir ke bawah, atau setelah Ctrl+Alt+Shift+I. Menggulir ke atas menutupnya.
 - **Judul lagu** tampil sebentar di notch yang tertutup dengan Ctrl+Alt+Shift+H. Kedua pintasan bisa diganti di Pengaturan.
-- **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan. Bisa juga dipakai dengan tombol panah, Enter, dan Esc.
+- **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, lirik melayang, pinyin, offset, edit dan ambil ulang lirik, bahasa, buka saat login, dan pembaruan. Bisa juga dipakai dengan tombol panah, Enter, dan Esc.
 - **Tutup Notch Tail** di baris terakhir menu itu menutup aplikasinya.
 - **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil. Ikonnya bisa dimatikan di Pengaturan.
 - **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
@@ -49,6 +50,8 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Tombol yang tidak didukung pemutarnya berwarna abu-abu. Tombol volume mengatur volume pemutarnya saja, bukan volume Windows. Klik sampulnya untuk membuka pemutarnya.
 
 Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server** yang menyala, karena pemutar lain tidak menyediakannya di Windows.
+
+**Lirik melayang.** Seret lirik keluar dari notch untuk melepasnya, lalu geser ke mana saja. Seret kembali ke notch untuk mengembalikannya. Bisa juga lewat menu atau Pengaturan. Letaknya diingat.
 
 **Baterai** laptop ada di kanan atas notch yang terbuka. Klik untuk melihat rinciannya. Keterangan singkat tampil saat pengisi daya dipasang atau dilepas.
 
@@ -154,15 +157,15 @@ Browser hanya memberi tahu judul video dan nama kanalnya. Notch Tail mencari nam
 
 ## Lirik yang tidak cocok
 
-Lirik dicari di LRCLIB, NetEase, QQ Music, dan Kugou. Yang dipakai hanya lirik sinkron dengan judul yang sama dan durasi yang selisihnya paling banyak 3 detik. Lagu yang liriknya telanjur salah bisa diperbaiki dengan dua cara. Yang kedua hanya ada di macOS:
+Lirik dicari di LRCLIB, NetEase, QQ Music, dan Kugou. Yang dipakai hanya lirik sinkron dengan judul yang sama dan durasi yang selisihnya paling banyak 3 detik. Lagu yang liriknya telanjur salah bisa diperbaiki dengan dua cara:
 
 - **Ambil Ulang Lirik** menghapus lirik yang tersimpan, lalu mencarinya lagi.
 - **Edit Lirik…** membuka jendela untuk memilih atau mengedit sendiri:
   - Cari dengan judul dan artis lain, lalu klik salah satu hasil untuk memakai liriknya. Hasil bertanda **Tanpa waktu** hanya berisi teks.
-  - **Tandai Waktu** (⌘↩) memberi baris di kursor waktu lagu saat ini, lalu pindah ke baris berikutnya.
+  - **Tandai Waktu** (⌘↩, atau Ctrl+Enter di Windows) memberi baris di kursor waktu lagu saat ini, lalu pindah ke baris berikutnya.
   - **Putar dari Baris Ini** memutar lagu dari waktu baris itu, untuk mengecek ketepatannya.
   - **Lebih cepat** dan **Lebih lambat** menggeser semua baris sekaligus.
-  - **Simpan** (⌘S) langsung memakainya di notch. Teks kosong yang disimpan berarti lagunya tanpa lirik.
+  - **Simpan** (⌘S, atau Ctrl+S) langsung memakainya di notch. Teks kosong yang disimpan berarti lagunya tanpa lirik.
 
 Setiap baris ditulis sebagai `[menit:detik.perseratus]teks`. Baris yang belum punya waktu tetap tersimpan, tetapi tidak tampil di notch.
 
@@ -207,7 +210,7 @@ cargo test -p notch-tail-core -p notch-tail-windows
 cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
 ```
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Tiga di antaranya, `save_pictures`, `save_popups`, dan `save_window`, menyimpan gambar notch, popup, dan jendela pengaturan Windows tanpa menampilkannya di layar.
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Empat di antaranya, `save_pictures`, `save_popups`, `save_window`, dan `save_editor`, menyimpan gambar notch, popup, jendela pengaturan, dan editor lirik Windows tanpa menampilkannya di layar.
 
 ## Struktur kode
 
@@ -225,12 +228,12 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `app/` | isi menu | pengendali, menu atau tray |
 | `notch/` | hitungan ukuran dan letak | jendela notch, gerakan, dan isinya |
 | `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
-| `features/lyrics/` | pencarian, LRC, pinyin, susunan baris | tampilan lirik |
+| `features/lyrics/` | pencarian, LRC, pinyin, susunan baris, letak lirik melayang, cara kerja editor di `editor/` | tampilan lirik, jendela lirik melayang dan editornya |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
-| `components/` | lembar menu, pemilih warna, sakelar | tombol, slider, dan alat gambar untuk komponen `core` |
+| `components/` | lembar menu, pemilih warna, sakelar, tombol, batang gulir, title bar | jendela dan popup, tombol notch, slider, kotak teks, dan alat gambar untuk komponen `core` |
 | `utils/` | palet warna, animasi, tipe gambar | alat bantu dengan API platform |
 
 Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris pertama setiap file menjelaskan isinya.
@@ -250,6 +253,7 @@ Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris
 | Menambah layanan lirik | Satu file di `crates/core/src/features/lyrics/search/`, lalu daftarkan di `mod.rs`-nya |
 | Mengubah ukuran atau letak isi notch | `crates/core/src/notch/geometry/`, beserta tesnya di `tests.rs` |
 | Mengubah tampilan baris lirik | `features/lyrics/layout.rs` di `core` untuk susunannya, `features/lyrics/view.rs` di setiap aplikasi untuk gambarnya |
+| Mengubah editor lirik | `features/lyrics/editor/` di `core`: `mod.rs` untuk pencarian dan penyimpanannya, `page.rs` untuk tampilannya di Windows. Tampilannya di macOS ada di `apps/macos/src/features/lyrics/editor.rs` |
 | Menambah platform | Folder baru di `apps/` dengan nama folder yang sama seperti di atas |
 
 **Menaruh kode baru.** Yang hanya dipakai satu fitur tinggal di folder fitur itu. Pindahkan ke `components/` atau `utils/` setelah dipakai lebih dari satu tempat. Keduanya tidak boleh memakai kode dari `features/`, `notch/`, atau `app/`.

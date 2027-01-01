@@ -424,8 +424,6 @@ mod tests {
                 format!("{} LRCLIB", text.lyrics_from),
             ],
             has_song: true,
-            overlay: Some(true),
-            editable: true,
             opens_at_login: false,
             update,
             updatable: true,
@@ -455,6 +453,7 @@ mod tests {
         let writer = Writer::new().unwrap();
         let language = Language::Indonesian;
         let question = menu::discard_question(language.strings());
+        let unsaved = menu::unsaved_question(language.strings());
         for (name, dark, pixels) in [("gelap", true, 1.0), ("terang", false, 1.5)] {
             let palette = Palette::new(Theme {
                 dark,
@@ -468,6 +467,7 @@ mod tests {
                     7,
                 ),
                 ("pertanyaan", question.clone(), 0),
+                ("belum-disimpan", unsaved.clone(), 0),
             ] {
                 let mut sheet = Sheet::new(&writer, items, 1_000.0);
                 for _ in 0..keys {

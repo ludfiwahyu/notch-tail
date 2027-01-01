@@ -24,6 +24,8 @@ pub struct Palette {
     /// Tombol popup, dan saklar yang mati.
     pub control: Paint,
     pub hovered: Paint,
+    /// Kotak teks yang bisa diedit. Tidak tembus pandang.
+    pub field: Paint,
     /// Daftar pilihan yang sedang terbuka.
     pub list: Paint,
     pub accent: Paint,
@@ -32,12 +34,17 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Tulisannya lebih terang daripada latarnya.
+    pub fn is_dark(&self) -> bool {
+        self.page.color[0] < self.label.color[0]
+    }
+
     pub fn new(theme: Theme) -> Self {
         // Semua garis dan isian memakai satu warna dasar yang tembus pandang.
-        let (ink, [sidebar, page, list]) = if theme.dark {
-            (1.0, [0.155, 0.118, 0.18])
+        let (ink, [sidebar, page, list, field]) = if theme.dark {
+            (1.0, [0.155, 0.118, 0.18, 0.09])
         } else {
-            (0.0, [0.91, 0.965, 0.985])
+            (0.0, [0.91, 0.965, 0.985, 1.0])
         };
         let shade = |alpha| Paint::gray(ink, alpha);
         let accent = Paint::from(theme.accent).visible_on(Paint::gray(page, 1.0));
@@ -54,6 +61,7 @@ impl Palette {
             disabled: shade(0.3),
             control: shade(0.12),
             hovered: shade(0.07),
+            field: Paint::gray(field, 1.0),
             list: Paint::gray(list, 1.0),
             accent,
             on_accent,

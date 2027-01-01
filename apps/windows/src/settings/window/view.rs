@@ -4,6 +4,8 @@
 use std::time::{Duration, Instant};
 
 use notch_tail_core::components::picker::{self, Outcome, Picker};
+use notch_tail_core::components::scroller;
+use notch_tail_core::components::title_bar::{self, HEIGHT as TITLE_BAR};
 use notch_tail_core::notch::geometry::{Point, Rect, Size};
 use notch_tail_core::strings::Strings;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -18,7 +20,7 @@ use crate::settings::page::{Control, Facts, Form, Request, Section};
 use crate::settings::shortcuts::Recorded;
 use crate::settings::{PLATFORM, Preview, Settings};
 use crate::utils::animation::{Animated, Curve};
-use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
+use crate::utils::drawing::{Canvas, Font, Writer};
 use crate::utils::palette::{Palette, Theme};
 
 const MARGIN: f64 = 24.0;
@@ -26,15 +28,8 @@ const SIDEBAR_WIDTH: f64 = 180.0;
 const SIDEBAR_MARGIN: f64 = 10.0;
 const SIDEBAR_ROW: f64 = 30.0;
 const SIDEBAR_TITLE: f64 = 26.0;
-/// Tinggi title bar, yang isinya menyatu dengan jendela.
-const TITLE_BAR: f64 = 38.0;
 /// Jarak isi bagian dari title bar.
 const PAGE_TOP: f64 = 8.0;
-const CLOSE_WIDTH: f64 = 46.0;
-const CLOSE_RED: Paint = Paint::new([0.77, 0.17, 0.11], 1.0);
-/// Tempat batang gulir di tepi kanan, dan tebal batangnya.
-const SCROLLER: f64 = 12.0;
-const SCROLLER_THICKNESS: f64 = 5.0;
 /// Jarak pemilih warna dari kontrolnya, dan dari tepi jendela.
 const POPUP_GAP: f64 = 6.0;
 const POPUP_MARGIN: f64 = 8.0;
@@ -287,8 +282,7 @@ impl View {
     }
 
     fn close_button(&self) -> Rect {
-        let x = self.size.width - CLOSE_WIDTH;
-        Rect::new(x, 0.0, CLOSE_WIDTH, TITLE_BAR - 6.0)
+        title_bar::close_button(self.size.width)
     }
 
     /// Tempat isi bagian yang terlihat.
@@ -301,9 +295,13 @@ impl View {
         )
     }
 
+    /// Tinggi seluruh isi bagiannya.
+    fn whole(&self) -> f64 {
+        PAGE_TOP + self.page.height + MARGIN
+    }
+
     fn most_scroll(&self) -> f64 {
-        let whole = PAGE_TOP + self.page.height + MARGIN;
-        (whole - self.viewport().height).max(0.0)
+        scroller::most(self.viewport(), self.whole())
     }
 
     /// Letak titik asal halaman di jendela, dibulatkan ke piksel supaya semuanya bergeser bersama.
@@ -314,18 +312,7 @@ impl View {
 
     /// Batang gulir, bila isinya tidak muat.
     fn scroller(&self, now: Instant) -> Option<Rect> {
-        let most = self.most_scroll();
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = self.viewport();
-        let length = (height * height / (height + most)).max(30.0);
-        (most > 0.0).then(|| {
-            let y = y + (height - length) * self.scroll.at(now) / most;
-            Rect::new(x + width - SCROLLER, y, SCROLLER, length)
-        })
+        scroller::bar(self.viewport(), self.whole(), self.scroll.at(now))
     }
 
     fn target_at(&self, point: Point, now: Instant) -> Option<Target> {
@@ -338,7 +325,7 @@ impl View {
         if !self.viewport().contains(point) {
             return None;
         }
-        if point.x >= self.size.width - SCROLLER && self.most_scroll() > 0.0 {
+        if point.x >= self.size.width - scroller::WIDTH && self.most_scroll() > 0.0 {
             return Some(Target::Scroller);
         }
         let point = Point::new(point.x, point.y - self.page_top(now));
@@ -451,10 +438,7 @@ impl View {
     fn drag(&mut self, point: Point, now: Instant) -> Option<Request> {
         match self.held? {
             Target::Scroller => {
-                let Rect { y, height, .. } = self.viewport();
-                let length = self.scroller(now)?.height;
-                let fraction = (point.y - y - length / 2.0) / (height - length);
-                let scroll = fraction.clamp(0.0, 1.0) * self.most_scroll();
+                let scroll = scroller::dragged(self.viewport(), self.whole(), point.y);
                 self.scroll.go(scroll, Curve::Jump, now);
                 None
             }
@@ -795,28 +779,11 @@ impl View {
         }
         if let Some(bar) = self.scroller(now) {
             let held = self.held == Some(Target::Scroller) || target == Some(Target::Scroller);
-            let paint = if held {
-                palette.secondary
-            } else {
-                palette.disabled
-            };
-            let bar = Rect::new(
-                bar.x + (SCROLLER - SCROLLER_THICKNESS) / 2.0,
-                bar.y + 2.0,
-                SCROLLER_THICKNESS,
-                bar.height - 4.0,
-            );
-            canvas.rounded(bar, SCROLLER_THICKNESS / 2.0, paint);
+            scroller::draw(&tools.brush(), palette, bar, held);
         }
 
-        let close = self.close_button();
-        let ink = if target == Some(Target::Close) {
-            canvas.rounded(close, 0.0, CLOSE_RED);
-            WHITE
-        } else {
-            palette.label
-        };
-        tools.icon(icons::CLOSE, 10.0, close, ink)?;
+        let (close, is_closing) = (self.close_button(), target == Some(Target::Close));
+        title_bar::draw_close(&tools.brush(), palette, close, is_closing);
         if let Some(list) = &self.list {
             list.draw(tools)?;
         }

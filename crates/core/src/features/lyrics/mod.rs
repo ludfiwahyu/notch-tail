@@ -1,5 +1,6 @@
 //! Lirik: mencari, menyimpan, menerjemahkan, dan memilih baris yang tampil.
 
+pub mod editor;
 pub mod layout;
 pub mod lrc;
 pub mod overlay;

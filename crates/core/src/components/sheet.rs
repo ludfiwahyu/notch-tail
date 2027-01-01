@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::Key;
+use super::button::{self, Face, Look, RADIUS};
 use super::painter::{Icon, Painter, Ruler};
 use super::switch;
 use crate::notch::geometry::{Point, Rect, Size};
@@ -17,7 +18,6 @@ const PADDING: f64 = 6.0;
 /// Jarak isi baris dari tepi barisnya.
 const INSET: f64 = 10.0;
 const ROW: f64 = 32.0;
-const RADIUS: f64 = 5.0;
 /// Tempat ikon, di kiri nama barisnya.
 const ICON_COLUMN: f64 = 28.0;
 /// Jarak paling dekat antara nama baris dan kontrolnya.
@@ -586,9 +586,8 @@ impl<C: Clone + PartialEq> Sheet<C> {
                 let left = right - 2.0 * STEP - VALUE;
                 pen.named(area, *icon, title, left - GAP, palette.label);
                 for (index, (part, icon)) in parts.zip([Icon::Less, Icon::More]).enumerate() {
-                    painter.rounded(part, RADIUS, palette.control);
-                    pen.touch(part, highlighted == Some(index));
-                    painter.icon(icon, STEP_ICON, part, palette.label);
+                    let look = pen.look(highlighted == Some(index));
+                    button::draw(painter, palette, part, Face::Icon(icon, STEP_ICON), look);
                 }
                 let middle = Rect::new(left + STEP, area.y, VALUE, ROW);
                 painter.write_centered(value, TEXT, middle, palette.label);
@@ -617,14 +616,11 @@ impl<C: Clone + PartialEq> Sheet<C> {
             }
             Item::Buttons(buttons) => {
                 for (index, (part, (title, _))) in parts.zip(buttons).enumerate() {
-                    let (fill, paint) = if index == 0 {
-                        (palette.accent, palette.on_accent)
-                    } else {
-                        (palette.control, palette.label)
+                    let look = Look {
+                        main: index == 0,
+                        ..pen.look(highlighted == Some(index))
                     };
-                    painter.rounded(part, RADIUS, fill);
-                    pen.touch(part, highlighted == Some(index));
-                    painter.write_centered(title, TEXT, part, paint);
+                    button::draw(painter, palette, part, Face::Title(title, ""), look);
                 }
             }
         }
@@ -661,6 +657,14 @@ impl<P: Painter> Pen<'_, P> {
         painter.write(title, TEXT, limit, at, paint);
     }
 
+    fn look(&self, highlighted: bool) -> Look {
+        Look {
+            highlighted,
+            focused: highlighted && self.shows_focus,
+            ..Look::default()
+        }
+    }
+
     /// Bagian di bawah kursor menjadi lebih terang. Yang dipilih dengan keyboard juga diberi garis tepi.
     fn touch(&self, part: Rect, highlighted: bool) {
         if !highlighted {
@@ -668,14 +672,7 @@ impl<P: Painter> Pen<'_, P> {
         }
         self.painter.rounded(part, RADIUS, self.palette.hovered);
         if self.shows_focus {
-            let ring = Rect::new(
-                part.x - 2.0,
-                part.y - 2.0,
-                part.width + 4.0,
-                part.height + 4.0,
-            );
-            let paint = self.palette.label;
-            self.painter.bordered(ring, RADIUS + 2.0, 1.5, paint);
+            button::ring(self.painter, self.palette, part, RADIUS);
         }
     }
 }

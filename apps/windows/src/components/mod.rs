@@ -3,10 +3,12 @@
 pub mod brush;
 pub mod button;
 pub mod card;
+pub mod frame;
 pub mod marquee;
 pub mod panel;
 pub mod popup;
 pub mod scrubber;
+pub mod text_box;
 
 use notch_tail_core::components::Key;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;

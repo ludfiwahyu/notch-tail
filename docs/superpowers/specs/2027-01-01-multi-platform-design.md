@@ -14,7 +14,7 @@ Yang diminta pengguna:
 ## Bukan tujuan sekarang
 
 - Aplikasi Android. Yang disiapkan hanya batas `core`-nya.
-- Di Windows, pada versi pertama: arti lirik, rak file, kalender, cermin, HUD, baterai, editor lirik, dan lirik melayang. HUD dan baterai sudah ditambahkan setelah itu.
+- Di Windows, pada versi pertama: arti lirik, rak file, kalender, cermin, HUD, baterai, editor lirik, dan lirik melayang. HUD, baterai, lirik melayang, dan editor lirik sudah ditambahkan setelah itu.
 - Mengubah tampilan atau perilaku versi macOS, selain menambahkan auto-update.
 
 ## Batasan
@@ -46,12 +46,12 @@ Isi `crates/core` dan setiap folder di `apps/` memakai susunan dan nama yang sam
 | `app/` | isi menu | pengendali, menu atau tray, mulai saat login |
 | `notch/` | `geometry/`, gestur | jendela notch dan gambarnya |
 | `features/music/` | tipe lagu, sinkronisasi, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
-| `features/lyrics/` | LRC, pencarian, pinyin | tampilan lirik |
+| `features/lyrics/` | LRC, pencarian, pinyin, letak lirik melayang, cara kerja editor di `editor/` | tampilan lirik, jendela lirik melayang dan editornya |
 | `features/update/` | mengecek, mengunduh, memverifikasi | memasang dan memulai ulang |
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | tidak ada |
-| `components/` | lembar menu, pemilih warna, sakelar | komponen UI, dan alat gambar untuk komponen `core` |
+| `components/` | lembar menu, pemilih warna, sakelar, tombol, batang gulir, title bar | jendela, popup, dan komponen UI lain, serta alat gambar untuk komponen `core` |
 | `utils/` | palet warna, animasi, dan alat bantu lain tanpa API platform | alat bantu dengan API platform |
 
 Di luar `src/`, setiap aplikasi punya folder `package/` untuk ikon, manifest, dan skrip pembuat paketnya. Untuk macOS isinya `bundle.sh`, `Info.plist`, `icon.icns`, dan `helper/`.
@@ -101,6 +101,9 @@ Yang diminta pengguna: popup yang tidak memakai tampilan bawaan Windows, fitur y
 - Isi jendela pengaturan disusun sekali di `core/src/settings/page.rs`: bagian, kelompok, baris, serta akibat setiap kontrolnya. Di Windows barisnya digambar sendiri, di macOS dijadikan kontrol AppKit.
 - Fitur yang baru ada di satu platform dipindahkan bertahap. Logika dan pengaturannya masuk ke `core`, dan yang tersisa di aplikasinya hanya API platform.
 - Isi notch tertutup dipilih sekali di `core/src/notch/closed.rs`. Wajah, teks berjalan, gerakan menggulir, dan susunan tombol pemutar juga dihitung di `core`.
+- Editor lirik punya satu cara kerja di `core/src/features/lyrics/editor/`: mengikuti lagu, mencari, menandai waktu, dan menyimpan. Setiap aplikasi hanya memasang kotak teksnya. Di macOS isinya kontrol AppKit, di Windows digambar dari `page.rs`.
+- Kotak teks di Windows memakai RichEdit, karena masukan huruf Mandarin, undo, dan pilihan teks terlalu berisiko ditulis ulang. Kotaknya punya permukaan sendiri (`WS_EX_LAYERED`), supaya tidak tertutup gambar Direct2D di jendelanya.
+- Di Windows, menutup editor atau aplikasinya selagi ada perubahan yang belum disimpan memunculkan pertanyaan di popup yang sama dengan menunya.
 - HUD di Windows mengambil tombol volume dengan pintasan Windows (`RegisterHotKey`), bukan dengan penyadap keyboard. Aplikasi jadi tidak pernah melihat tombol lain. Tombol kecerahan tidak sampai ke aplikasi, sehingga perubahannya dibaca berkala dari layar bawaan laptop.
 - Yang tidak bisa disamakan di Windows: getaran trackpad dan layar kunci tidak punya API untuk aplikasi biasa, dan AirDrop hanya ada di perangkat Apple.
 
@@ -116,7 +119,7 @@ Yang diminta pengguna: popup yang tidak memakai tampilan bawaan Windows, fitur y
 - Pengaturan **Perbarui otomatis** ada di kedua platform dan menyala sejak awal. Jika dimatikan, menu **Cek pembaruan** tetap bisa dipakai.
 - Aplikasi mengecek release terbaru saat dibuka dan setiap 6 jam, hanya dari repo `ludfiwahyu/notch-tail`, lewat HTTPS.
 - File yang diunduh harus cocok dengan SHA-256 dari GitHub. Jika tidak cocok, file dibuang dan versi yang terpasang tidak disentuh.
-- Aplikasi dimulai ulang setelah satu menit tanpa lagu dan tanpa notch yang terbuka. Jendela pengaturan, dan editor lirik di macOS, juga harus tertutup. Jika lagu terus diputar, versi baru dipakai saat aplikasi dibuka lagi.
+- Aplikasi dimulai ulang setelah satu menit tanpa lagu dan tanpa notch yang terbuka. Jendela pengaturan dan editor lirik juga harus tertutup. Jika lagu terus diputar, versi baru dipakai saat aplikasi dibuka lagi.
 - Versi lama di komputer disimpan sampai versi baru berhasil berjalan, lalu dihapus. Jika pemasangan gagal, versi lama dikembalikan.
 - Build lokal tidak punya nomor release, jadi tidak pernah memperbarui dirinya.
 

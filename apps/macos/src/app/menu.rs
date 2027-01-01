@@ -22,8 +22,6 @@ impl Controller {
                 settings: &settings,
                 status: state.status(text),
                 has_song: state.playback().is_some(),
-                overlay: Some(settings.overlay),
-                editable: true,
                 opens_at_login: opens_at_login(),
                 update: &ivars.updater.status(),
                 updatable: Version::current().is_some(),
@@ -130,6 +128,8 @@ fn action(choice: Choice) -> (Sel, isize) {
         Choice::Edit => (sel!(editLyrics:), 0),
         // Pertanyaannya diurus `refetchLyrics:`.
         Choice::Refetch | Choice::Discard => (sel!(refetchLyrics:), 0),
+        // Pertanyaannya memakai NSAlert, yang jawabannya dibaca editornya sendiri.
+        Choice::Save | Choice::DoNotSave => (sel!(editLyrics:), 0),
         Choice::Settings => (sel!(openSettings:), 0),
         Choice::BatterySettings => (sel!(openBatterySettings:), 0),
         Choice::Language(language) => {

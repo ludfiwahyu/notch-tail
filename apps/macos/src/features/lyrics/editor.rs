@@ -2,10 +2,10 @@
 //! hasilnya atau mengeditnya sendiri.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -23,13 +23,12 @@ use objc2_foundation::{
     NSSize, NSString, ns_string,
 };
 
-use crate::features::music::{Command, Playback, Track};
+use crate::features::music::{Command, Playback};
 use crate::utils::drawing::symbol;
+use notch_tail_core::features::lyrics::editor::{Draft, Row, SHIFTS_MS, Shown, next_line};
 use notch_tail_core::features::lyrics::lrc;
-use notch_tail_core::features::lyrics::search::{self, Candidate, Service};
 use notch_tail_core::features::music::sync::{self, Lyrics};
 use notch_tail_core::strings::Strings;
-use notch_tail_core::utils::time;
 
 const WINDOW: NSSize = NSSize::new(900.0, 560.0);
 const MIN_WINDOW: NSSize = NSSize::new(860.0, 400.0);
@@ -41,11 +40,6 @@ const ROW: f64 = 24.0;
 const LINE: f64 = 17.0;
 const RESULT_ROW: f64 = 42.0;
 const POSITION_WIDTH: f64 = 56.0;
-/// Geseran semua waktu, dari yang membuat lirik muncul lebih cepat.
-const SHIFTS_MS: [isize; 4] = [-500, -100, 100, 500];
-
-type Found = (Service, Result<Vec<Candidate>, ureq::Error>);
-type Downloaded = Result<Option<String>, ureq::Error>;
 
 pub struct Controls {
     window: Retained<NSWindow>,
@@ -63,35 +57,9 @@ pub struct Controls {
     status: Retained<NSTextField>,
 
     text: &'static Strings,
-    sync: Arc<Mutex<sync::State>>,
-    commands: Sender<Command>,
-    cache_dir: PathBuf,
-
-    /// Lagu yang liriknya sedang diedit.
-    track: RefCell<Option<Track>>,
-    is_playing_track: Cell<bool>,
-    /// Lirik lagu itu masih dicari di background.
-    is_loading: Cell<bool>,
-    /// Keadaan tombol putar yang sedang tampil.
-    shows_pause: Cell<Option<bool>>,
-    offset_ms: Cell<i64>,
-    /// Isi editor saat terakhir dimuat atau disimpan.
-    saved: RefCell<String>,
-    /// Isi editor saat keterangannya terakhir diperbarui.
-    described: RefCell<String>,
-    /// Kabar terakhir untuk pengguna, sampai teksnya berubah.
-    message: Cell<&'static str>,
-
-    /// Hasil dari setiap layanan selama pencarian berjalan.
-    found: RefCell<Option<Receiver<Found>>>,
-    /// Judul dan artis yang dicari.
-    wanted: RefCell<Option<Track>>,
-    candidates: RefCell<Vec<Candidate>>,
-    failed: RefCell<Vec<Service>>,
-    chosen: RefCell<Option<Candidate>>,
-    download: RefCell<Option<Receiver<Downloaded>>>,
-    /// Teks dari hasil yang dipilih, untuk mengetahui apakah pengguna mengubahnya.
-    picked: RefCell<Option<(Service, String)>>,
+    draft: RefCell<Draft>,
+    /// Tulisan yang sedang tampil.
+    shown: RefCell<Option<Shown>>,
     /// Pilihan di tabel berubah karena isinya diurutkan lagi, bukan oleh pengguna.
     is_refilling: Cell<bool>,
 }
@@ -113,34 +81,22 @@ define_class!(
 
         #[unsafe(method(playLine:))]
         fn play_line(&self, _sender: &AnyObject) {
-            let (_, line) = self.current_line();
-            let Some(time) = lrc::time_of(&line) else {
-                self.say(self.ivars().text.line_without_time);
-                return;
-            };
-            let playing = {
-                let mut state = self.ivars().sync.lock().unwrap();
-                state.seek(time);
-                state.playback().is_some_and(|playback| playback.playing)
-            };
-            self.send(Command::Seek(time));
-            if !playing {
-                self.send(Command::PlayPause);
-            }
+            let mut draft = self.ivars().draft.borrow_mut();
+            draft.play_from(&self.current_text(), self.cursor());
         }
 
         #[unsafe(method(stampLine:))]
         fn stamp_line(&self, _sender: &AnyObject) {
-            let ivars = self.ivars();
-            let position = ivars.sync.lock().unwrap().playback().map(Playback::position_ms);
-            let Some(position) = position else {
+            let stamped = {
+                let draft = self.ivars().draft.borrow();
+                draft.stamped(&self.current_text(), self.cursor())
+            };
+            let Some((Range { start, end }, line)) = stamped else {
                 return;
             };
-            let (range, line) = self.current_line();
-            // Barisnya muncul di notch tepat saat tombol ini ditekan.
-            self.replace(range, &lrc::stamp(&line, position + ivars.offset_ms.get()));
-            let text = ivars.text_view.string().to_string();
-            self.select(NSRange::new(next_line(&text, range.location), 0));
+            self.replace(NSRange::new(start, end - start), &line);
+            let next = next_line(&self.current_text(), start);
+            self.select(NSRange::new(next, 0));
         }
 
         // `tag` adalah geserannya dalam milidetik.
@@ -162,7 +118,7 @@ define_class!(
     unsafe impl NSTableViewDataSource for Editor {
         #[unsafe(method(numberOfRowsInTableView:))]
         fn number_of_rows(&self, _table: &NSTableView) -> NSInteger {
-            self.ivars().candidates.borrow().len() as NSInteger
+            self.ivars().draft.borrow().rows().len() as NSInteger
         }
     }
 
@@ -174,9 +130,9 @@ define_class!(
             _column: Option<&NSTableColumn>,
             row: NSInteger,
         ) -> Option<Retained<NSView>> {
-            let candidates = self.ivars().candidates.borrow();
-            let candidate = candidates.get(row as usize);
-            candidate.map(|candidate| result_view(self.mtm(), candidate, self.ivars().text))
+            let draft = self.ivars().draft.borrow();
+            let row = draft.rows().get(row as usize);
+            row.map(|row| result_view(self.mtm(), row))
         }
 
         #[unsafe(method(tableViewSelectionDidChange:))]
@@ -187,10 +143,7 @@ define_class!(
             }
             // -1 bila tidak ada yang dipilih.
             let row = ivars.table.selectedRow() as usize;
-            let candidate = ivars.candidates.borrow().get(row).cloned();
-            if candidate.is_some() && candidate != *ivars.chosen.borrow() {
-                self.choose(candidate.expect("sudah dicek"));
-            }
+            ivars.draft.borrow_mut().choose(row);
         }
     }
 );
@@ -286,7 +239,7 @@ impl Editor {
             }
             let title = text.seconds[usize::from(shift.abs() < 500)];
             let button = form.button(title, sel!(shiftLyrics:));
-            button.setTag(shift);
+            button.setTag(shift as isize);
             let width = button.frame().size.width;
             form.put(&button, x, y, width, ROW, fixed);
             x += width + if index == 1 { MARGIN } else { SPACING };
@@ -352,24 +305,8 @@ impl Editor {
             save,
             status,
             text,
-            sync,
-            commands,
-            cache_dir,
-            track: RefCell::default(),
-            is_playing_track: Cell::default(),
-            is_loading: Cell::default(),
-            shows_pause: Cell::default(),
-            offset_ms: Cell::default(),
-            saved: RefCell::default(),
-            described: RefCell::default(),
-            message: Cell::default(),
-            found: RefCell::default(),
-            wanted: RefCell::default(),
-            candidates: RefCell::default(),
-            failed: RefCell::default(),
-            chosen: RefCell::default(),
-            download: RefCell::default(),
-            picked: RefCell::default(),
+            draft: RefCell::new(Draft::new(text, sync, commands, cache_dir)),
+            shown: RefCell::default(),
             is_refilling: Cell::default(),
         });
         // SAFETY: signature init milik NSObject.
@@ -396,7 +333,7 @@ impl Editor {
                 .table
                 .setDelegate(Some(ProtocolObject::from_ref(&*this)));
         }
-        this.refresh();
+        this.refresh(None);
         this
     }
 
@@ -409,8 +346,7 @@ impl Editor {
     }
 
     pub fn is_editing(&self, track_id: &str) -> bool {
-        let track = self.ivars().track.borrow();
-        track.as_ref().is_some_and(|track| track.id == track_id)
+        self.ivars().draft.borrow().is_editing(track_id)
     }
 
     /// `top` adalah batas atas jendela, supaya tidak tertutup notch.
@@ -431,54 +367,31 @@ impl Editor {
     /// Mengikuti lagu yang sedang diputar, kecuali masih ada perubahan yang belum disimpan.
     pub fn follow(&self, playback: Option<&Playback>, lyrics: Lyrics, offset_ms: i64) {
         let ivars = self.ivars();
-        ivars.offset_ms.set(offset_ms);
-        self.receive_candidates();
-        self.receive_lyrics();
-        // AppKit tidak memberi tahu delegate saat perubahan di-undo.
-        if self.current_text() != *ivars.described.borrow() {
-            self.say("");
-        }
-
-        let is_loading = matches!(lyrics, Lyrics::Searching | Lyrics::Offline);
-        let is_same = |track: &Track| {
-            let edited = ivars.track.borrow();
-            edited.as_ref().is_some_and(|edited| edited.id == track.id)
+        let current = self.current_text();
+        let changes = {
+            let mut draft = ivars.draft.borrow_mut();
+            draft.follow(&current, playback, lyrics, offset_ms)
         };
-        let mut is_current = playback.is_some_and(|playback| is_same(&playback.track));
-        if let Some(playback) = playback
-            && !self.is_edited()
-            && (!is_current || ivars.is_loading.get() != is_loading)
-        {
-            ivars.is_loading.set(is_loading);
-            self.load(&playback.track, !is_current);
-            is_current = true;
+        if let Some(track) = changes.track {
+            ivars.title.setStringValue(&NSString::from_str(&track.name));
+            let artist = NSString::from_str(&track.artist);
+            ivars.artist.setStringValue(&artist);
         }
-        if ivars.is_playing_track.replace(is_current) != is_current {
-            self.refresh();
+        if let Some(text) = changes.loaded {
+            ivars.text_view.setString(&NSString::from_str(&text));
+            if let Some(undo) = ivars.text_view.undoManager() {
+                undo.removeAllActions();
+            }
+            self.select(NSRange::new(0, 0));
         }
-
-        let playback = playback.filter(|_| is_current);
-        let position = playback.map_or(String::new(), |playback| {
-            let position = playback.position_ms().max(0);
-            format!("{}.{}", time::clock(position), position % 1000 / 100)
-        });
-        ivars
-            .position
-            .setStringValue(&NSString::from_str(&position));
-        let playing = playback.is_some_and(|playback| playback.playing);
-        if ivars.shows_pause.replace(Some(playing)) != Some(playing) {
-            let (icon, name) = if playing {
-                ("pause.fill", ivars.text.pause)
-            } else {
-                ("play.fill", ivars.text.play)
-            };
-            // SAFETY: konstanta AppKit.
-            let regular = unsafe { NSFontWeightRegular };
-            let icon = symbol(icon, 12.0, regular, &NSColor::labelColor());
-            ivars.play.setImage(Some(&icon));
-            let name = NSString::from_str(name);
-            ivars.play.setAccessibilityLabel(Some(&name));
+        if let Some(text) = changes.picked {
+            self.replace_all(&text);
+            self.select(NSRange::new(0, 0));
         }
+        if changes.results {
+            self.refill_table();
+        }
+        self.refresh(playback);
     }
 
     pub fn has_changes(&self) -> bool {
@@ -486,13 +399,13 @@ impl Editor {
     }
 
     fn is_edited(&self) -> bool {
-        self.current_text() != *self.ivars().saved.borrow()
+        self.ivars().draft.borrow().is_edited(&self.current_text())
     }
 
     /// Isi editor tidak dibutuhkan lagi, jadi boleh diganti dengan yang tersimpan.
     pub fn discard(&self) {
-        self.ivars().saved.replace(self.current_text());
-        self.refresh();
+        let current = self.current_text();
+        self.ivars().draft.borrow_mut().discard(&current);
     }
 
     /// Menawarkan untuk menyimpan perubahan. `false` bila jendelanya harus tetap terbuka.
@@ -515,124 +428,17 @@ impl Editor {
         }
     }
 
-    fn load(&self, track: &Track, is_new: bool) {
-        let ivars = self.ivars();
-        let lrc = lrc::saved(&ivars.cache_dir, &track.id).unwrap_or_default();
-        let text = lrc::editable(&lrc);
-        if is_new || text != self.current_text() {
-            ivars.text_view.setString(&NSString::from_str(&text));
-            if let Some(undo) = ivars.text_view.undoManager() {
-                undo.removeAllActions();
-            }
-            self.select(NSRange::new(0, 0));
-        }
-        ivars.saved.replace(text);
-        ivars.message.set("");
-        if is_new {
-            ivars.title.setStringValue(&NSString::from_str(&track.name));
-            let artist = NSString::from_str(&track.artist);
-            ivars.artist.setStringValue(&artist);
-            ivars.found.take();
-            ivars.download.take();
-            ivars.candidates.take();
-            ivars.failed.take();
-            ivars.wanted.take();
-            ivars.chosen.take();
-            ivars.picked.take();
-            self.refill_table();
-            ivars.track.replace(Some(track.clone()));
-        }
-        self.refresh();
-    }
-
     fn save(&self) {
-        let ivars = self.ivars();
-        let Some(id) = ivars.track.borrow().as_ref().map(|track| track.id.clone()) else {
-            return;
-        };
-        let text = self.current_text();
-        let picked = ivars.picked.borrow();
-        let service = picked.as_ref().filter(|(_, picked)| *picked == text);
-        let lrc = lrc::tagged(service.map(|(service, _)| *service), &text);
-        let message = match sync::save_lyrics(id, lrc, &ivars.sync, &ivars.cache_dir) {
-            Ok(()) => {
-                let (lines, untimed) = lrc::count(&text);
-                ivars.saved.replace(text);
-                match lines {
-                    0 => ivars.text.saved_empty,
-                    _ if lines == untimed => ivars.text.saved_untimed,
-                    _ => ivars.text.saved,
-                }
-            }
-            Err(error) => {
-                eprintln!("gagal menyimpan lirik: {error}");
-                ivars.text.save_failed
-            }
-        };
-        self.say(message);
+        let current = self.current_text();
+        self.ivars().draft.borrow_mut().save(&current);
     }
 
     fn start_search(&self) {
         let ivars = self.ivars();
-        let typed = |field: &NSTextField| field.stringValue().to_string().trim().to_string();
-        let (name, artist) = (typed(&ivars.title), typed(&ivars.artist));
-        let Some(mut wanted) = ivars.track.borrow().clone() else {
-            return;
-        };
-        if name.is_empty() {
-            return;
-        }
-        (wanted.name, wanted.artist) = (name, artist);
-        let query = search::query(&wanted);
-        let (sender, receiver) = mpsc::channel();
-        for service in Service::ALL {
-            let (sender, query) = (sender.clone(), query.clone());
-            // Penerimanya hilang bila pencarian baru dimulai.
-            thread::spawn(move || sender.send((service, service.search(&query))));
-        }
-        ivars.found.replace(Some(receiver));
-        ivars.wanted.replace(Some(wanted));
-        ivars.candidates.take();
-        ivars.failed.take();
-        ivars.chosen.take();
-        ivars.download.take();
+        let [name, artist] =
+            [&ivars.title, &ivars.artist].map(|field| field.stringValue().to_string());
+        ivars.draft.borrow_mut().search(&name, &artist);
         self.refill_table();
-        self.show_search_status(ivars.text.searching);
-    }
-
-    fn receive_candidates(&self) {
-        let ivars = self.ivars();
-        let mut found = ivars.found.borrow_mut();
-        let (Some(receiver), Some(wanted)) = (&*found, &*ivars.wanted.borrow()) else {
-            return;
-        };
-        let mut has_changed = false;
-        let is_done = loop {
-            match receiver.try_recv() {
-                Ok((_, Ok(candidates))) => ivars.candidates.borrow_mut().extend(candidates),
-                Ok((service, Err(error))) => {
-                    eprintln!("{service} gagal: {error}");
-                    ivars.failed.borrow_mut().push(service);
-                }
-                Err(error) => break error == mpsc::TryRecvError::Disconnected,
-            }
-            has_changed = true;
-        };
-        if has_changed {
-            search::rank(&mut ivars.candidates.borrow_mut(), wanted);
-            self.refill_table();
-        }
-        if is_done {
-            found.take();
-            let mut status = match ivars.candidates.borrow().len() {
-                0 => ivars.text.no_results.to_string(),
-                count => format!("{count} {}", ivars.text.results),
-            };
-            for service in &*ivars.failed.borrow() {
-                status += &format!(", {service} {}", ivars.text.unreachable);
-            }
-            self.show_search_status(&status);
-        }
     }
 
     /// Mengisi ulang tabel tanpa mengubah hasil yang dipilih.
@@ -640,10 +446,7 @@ impl Editor {
         let ivars = self.ivars();
         ivars.is_refilling.set(true);
         ivars.table.reloadData();
-        let row = ivars.chosen.borrow().as_ref().and_then(|chosen| {
-            let candidates = ivars.candidates.borrow();
-            candidates.iter().position(|candidate| candidate == chosen)
-        });
+        let row = ivars.draft.borrow().chosen();
         let rows = row.map_or_else(NSIndexSet::new, NSIndexSet::indexSetWithIndex);
         ivars
             .table
@@ -651,54 +454,13 @@ impl Editor {
         ivars.is_refilling.set(false);
     }
 
-    fn choose(&self, candidate: Candidate) {
-        let ivars = self.ivars();
-        let (sender, receiver) = mpsc::channel();
-        ivars.download.replace(Some(receiver));
-        ivars.chosen.replace(Some(candidate.clone()));
-        thread::spawn(move || sender.send(candidate.download()));
-    }
-
-    fn receive_lyrics(&self) {
-        let ivars = self.ivars();
-        let received = ivars
-            .download
-            .borrow()
-            .as_ref()
-            .and_then(|download| download.try_recv().ok());
-        let Some(received) = received else {
-            return;
-        };
-        ivars.download.take();
-        let service = ivars.chosen.borrow().as_ref().map(|chosen| chosen.service);
-        match received {
-            Ok(Some(lrc)) => {
-                let text = lrc::editable(&lrc);
-                self.replace_all(&text);
-                self.select(NSRange::new(0, 0));
-                ivars.picked.replace(service.map(|service| (service, text)));
-            }
-            Ok(None) => self.say(ivars.text.no_lyrics_here),
-            Err(error) => {
-                eprintln!("gagal mengambil lirik pilihan: {error}");
-                self.say(ivars.text.no_lyrics_here);
-            }
-        }
-    }
-
     fn current_text(&self) -> String {
         self.ivars().text_view.string().to_string()
     }
 
-    /// Baris tempat kursor berada, tanpa ganti barisnya.
-    fn current_line(&self) -> (NSRange, String) {
-        let view = &self.ivars().text_view;
-        let text = view.string();
-        let range = text.lineRangeForRange(NSRange::new(view.selectedRange().location, 0));
-        let line = text.substringWithRange(range).to_string();
-        let line = line.trim_end_matches(['\n', '\r']);
-        let range = NSRange::new(range.location, line.encode_utf16().count());
-        (range, line.to_string())
+    /// Letak kursor teksnya. Satuan NSRange sama dengan satuan `Draft`.
+    fn cursor(&self) -> usize {
+        self.ivars().text_view.selectedRange().location
     }
 
     fn select(&self, range: NSRange) {
@@ -723,92 +485,62 @@ impl Editor {
         }
     }
 
-    fn send(&self, command: Command) {
-        // Penerimanya hanya berhenti bersama aplikasi ini.
-        let _ = self.ivars().commands.send(command);
-    }
-
-    fn say(&self, message: &'static str) {
-        self.ivars().message.set(message);
-        self.refresh();
-    }
-
-    fn show_search_status(&self, status: &str) {
-        let status = NSString::from_str(status);
-        let label = &self.ivars().search_status;
-        label.setStringValue(&status);
-        label.setToolTip(Some(&status));
-    }
-
-    fn refresh(&self) {
+    /// Menyamakan tulisan dan tombolnya. Yang tidak berubah tidak disentuh.
+    fn refresh(&self, playback: Option<&Playback>) {
         let ivars = self.ivars();
-        let text = ivars.text;
-        let track = ivars.track.borrow();
-        let song = track.as_ref().map(|track| {
-            let duration = time::clock(track.duration_ms);
-            format!("{} — {} ({duration})", track.name, track.artist)
-        });
-        let song = song.as_deref().unwrap_or(text.nothing_playing);
-        ivars.song.setStringValue(&NSString::from_str(song));
-        for button in &ivars.playing_only {
-            button.setEnabled(ivars.is_playing_track.get());
+        let shown = ivars.draft.borrow().shown(&self.current_text(), playback);
+        let old = ivars.shown.replace(Some(shown.clone()));
+        let old = old.as_ref();
+        if old == Some(&shown) {
+            return;
         }
-        ivars.save.setEnabled(self.is_edited());
-
-        let current = self.current_text();
-        let (lines, untimed) = lrc::count(&current);
-        ivars.described.replace(current);
-        let mut status = Vec::new();
-        if !ivars.message.get().is_empty() {
-            status.push(ivars.message.get().to_string());
-        } else if track.is_some() && !ivars.is_playing_track.get() {
-            status.push(text.other_song.to_string());
-        } else if ivars.is_loading.get() && lines == 0 {
-            status.push(text.searching.to_string());
-        }
-        if lines > 0 {
-            let mut count = format!("{lines} {}", text.lines);
-            if untimed > 0 {
-                count += &format!(", {untimed} {}", text.untimed);
+        let song = format!("{} {}", shown.song, shown.duration);
+        for (label, value) in [
+            (&ivars.song, song.trim_end()),
+            (&ivars.position, &shown.position),
+            (&ivars.status, &shown.status),
+            (&ivars.search_status, &shown.search_status),
+        ] {
+            let value = NSString::from_str(value);
+            if label.stringValue() != value {
+                label.setStringValue(&value);
             }
-            status.push(count);
         }
-        let status = NSString::from_str(&status.join(". "));
-        ivars.status.setStringValue(&status);
-        ivars.status.setToolTip(Some(&status));
+        for (label, value) in [
+            (&ivars.status, &shown.status),
+            (&ivars.search_status, &shown.search_status),
+        ] {
+            label.setToolTip(Some(&NSString::from_str(value)));
+        }
+        for button in &ivars.playing_only {
+            button.setEnabled(shown.is_current);
+        }
+        ivars.save.setEnabled(shown.is_edited);
+        if old.is_none_or(|old| old.playing != shown.playing) {
+            let (icon, name) = if shown.playing {
+                ("pause.fill", ivars.text.pause)
+            } else {
+                ("play.fill", ivars.text.play)
+            };
+            // SAFETY: konstanta AppKit.
+            let regular = unsafe { NSFontWeightRegular };
+            let icon = symbol(icon, 12.0, regular, &NSColor::labelColor());
+            ivars.play.setImage(Some(&icon));
+            let name = NSString::from_str(name);
+            ivars.play.setAccessibilityLabel(Some(&name));
+        }
     }
 }
 
-/// Awal baris berisi pertama setelah baris di `position`, atau akhir teksnya. Satuannya UTF-16,
-/// sama dengan NSRange.
-fn next_line(text: &str, position: usize) -> usize {
-    let mut start = 0;
-    for line in text.split_inclusive('\n') {
-        if start > position && !line.trim().is_empty() {
-            return start;
-        }
-        start += line.encode_utf16().count();
-    }
-    start
-}
-
-/// Satu hasil pencarian: judulnya, lalu artis, layanan, dan durasinya.
-fn result_view(mtm: MainThreadMarker, candidate: &Candidate, text: &Strings) -> Retained<NSView> {
+/// Satu hasil pencarian: judulnya, lalu durasi, layanan, dan artisnya.
+fn result_view(mtm: MainThreadMarker, Row { title, details }: &Row) -> Retained<NSView> {
     let cell = NSTableCellView::new(mtm);
     cell.setFrameSize(NSSize::new(SIDE, RESULT_ROW));
     let form = Form {
         mtm,
         content: &cell,
     };
-    let duration = time::clock(candidate.duration_ms);
-    let mut details = format!("{duration}, {}, {}", candidate.service, candidate.artist);
-    if candidate.is_unsynced() {
-        details = format!("{}, {details}", text.no_times);
-    }
-    for (size, value, y, height) in [
-        (13.0, &candidate.title, 21.0, LINE),
-        (11.0, &details, 5.0, 14.0),
-    ] {
+    for (size, value, y, height) in [(13.0, title, 21.0, LINE), (11.0, details, 5.0, 14.0)] {
         let label = form.label(size, false);
         if size < 13.0 {
             label.setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -893,19 +625,5 @@ impl Form<'_> {
 
     fn border(&self, scroll: &NSScrollView) {
         scroll.setBorderType(objc2_app_kit::NSBorderType::LineBorder);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_the_next_line_to_stamp() {
-        let text = "你好\n\nb\n[00:10.00]\n";
-        assert_eq!(next_line(text, 0), 4, "baris kosong dilewati");
-        assert_eq!(next_line(text, 4), 6, "baris jeda tidak dilewati");
-        assert_eq!(next_line(text, 6), 17, "akhir teks");
-        assert_eq!(next_line("a", 0), 1);
     }
 }

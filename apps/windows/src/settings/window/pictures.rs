@@ -4,12 +4,17 @@ use std::fs;
 use std::time::Duration;
 
 use super::*;
+use crate::components::frame::{EXTRA, STYLE};
 use crate::notch::pictures::{bmp, folder};
 use crate::settings::page::Section;
 use crate::settings::{Color, Language, MAX_NEXT_LINES, PLATFORM, defaults};
 use crate::utils::drawing::Writer;
+use crate::utils::surface::{Extent, Surface};
+use crate::utils::theme::Theme;
+use crate::utils::window::Window;
+use notch_tail_core::notch::geometry::Point;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::core::init_mta;
+use windows::core::{init_mta, w};
 
 const DARK: Theme = Theme {
     dark: true,

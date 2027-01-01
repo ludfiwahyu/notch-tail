@@ -1,6 +1,7 @@
 //! Menggambar notch ke memori, tanpa menampilkannya di layar.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
@@ -10,7 +11,14 @@ use notch_tail_core::features::music::sync::{self, Lyrics, State};
 use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
 use notch_tail_core::notch::closed::{TitlePlace, title_place};
 use notch_tail_core::notch::geometry::notice_sides;
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Gdi::{
+    BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
+};
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow};
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, PW_RENDERFULLCONTENT};
 use windows::core::init_mta;
 
 use super::*;
@@ -46,7 +54,7 @@ impl Player for Song {
     }
 }
 
-fn song(playing: bool) -> Playback {
+pub fn song(playing: bool) -> Playback {
     let url = "sampul".to_string();
     Playback {
         app: "tes".into(),
@@ -98,6 +106,43 @@ pub fn bmp(pixels: &[[u8; 4]], width: usize) -> Vec<u8> {
     file
 }
 
+/// Isi jendela seperti yang terlihat di layar, termasuk kontrol milik Windows di dalamnya.
+pub fn photograph(window: HWND) -> (Vec<[u8; 4]>, usize) {
+    let mut area = RECT::default();
+    // SAFETY: semua objeknya dilepas di sini, dan `pixels` cukup untuk seluruh gambarnya.
+    unsafe {
+        GetClientRect(window, &mut area).unwrap();
+        let (width, height) = (area.right, area.bottom);
+        let screen = GetDC(None);
+        let (canvas, picture) = (
+            CreateCompatibleDC(Some(screen)),
+            CreateCompatibleBitmap(screen, width, height),
+        );
+        let old = SelectObject(canvas, picture.into());
+        // Menunggu gambar terakhirnya sampai ke layar, termasuk jendela di dalamnya.
+        for _ in 0..4 {
+            DwmFlush().unwrap();
+        }
+        let flags = PRINT_WINDOW_FLAGS(PW_CLIENTONLY.0 | PW_RENDERFULLCONTENT);
+        assert!(PrintWindow(window, canvas, flags).as_bool());
+        SelectObject(canvas, old);
+        let mut look = BITMAPINFO::default();
+        look.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        look.bmiHeader.biWidth = width;
+        look.bmiHeader.biHeight = -height;
+        look.bmiHeader.biPlanes = 1;
+        look.bmiHeader.biBitCount = 32;
+        let mut pixels = vec![[0; 4]; (width * height) as usize];
+        let buffer = Some(pixels.as_mut_ptr().cast());
+        let lines = height as u32;
+        GetDIBits(canvas, picture, 0, lines, buffer, &mut look, DIB_RGB_COLORS);
+        let _ = DeleteObject(picture.into());
+        let _ = DeleteDC(canvas);
+        ReleaseDC(None, screen);
+        (pixels, width as usize)
+    }
+}
+
 /// Sampul oranye ke ungu.
 fn cover() -> Vec<u8> {
     let pixels: Vec<[u8; 4]> = (0..64 * 64)
@@ -105,6 +150,25 @@ fn cover() -> Vec<u8> {
         .map(|step| [40 + step, 110 - step / 2, 250 - step, 255])
         .collect();
     bmp(&pixels, 64)
+}
+
+/// Pemutar yang selalu memutar `song`, dengan lirik yang sudah dimuat dari `folder`.
+pub fn play(song: Playback, folder: PathBuf) -> (Arc<Mutex<State>>, Sender<Command>) {
+    start(Arc::new(Song(Some(song))), folder, true)
+}
+
+fn start(
+    platform: Arc<dyn Platform>,
+    folder: PathBuf,
+    waits: bool,
+) -> (Arc<Mutex<State>>, Sender<Command>) {
+    let (state, commands) = sync::start(platform, folder);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while waits && !matches!(state.lock().unwrap().lyrics, Lyrics::Found(_)) {
+        assert!(Instant::now() < deadline, "liriknya tidak dimuat");
+        thread::sleep(Duration::from_millis(5));
+    }
+    (state, commands)
 }
 
 /// Notch dengan lagu yang liriknya sudah dimuat.
@@ -130,12 +194,7 @@ impl Scenery {
     /// Menunggu liriknya dimuat bila `waits`.
     fn of(platform: Arc<dyn Platform>, folder: PathBuf, waits: bool, dpi: u32) -> Self {
         init_mta().unwrap();
-        let (state, _commands) = sync::start(platform, folder);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while waits && !matches!(state.lock().unwrap().lyrics, Lyrics::Found(_)) {
-            assert!(Instant::now() < deadline, "liriknya tidak dimuat");
-            thread::sleep(Duration::from_millis(5));
-        }
+        let (state, _commands) = start(platform, folder, waits);
         let panel = Panel::new(Box::new(|_, _, _| None)).unwrap();
         let place = Place::new(SCREEN, dpi, &settings::defaults(), tallest_lyrics());
         let mut notch = Notch::new(panel).unwrap();

@@ -14,12 +14,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use notch_tail_core::app::menu::{self, Choice};
+use notch_tail_core::features::lyrics::editor::page::Action as EditorAction;
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Owned, Result, init_sta, w};
@@ -29,6 +31,7 @@ use crate::components::popup::{Place, Popup};
 use crate::features::battery;
 use crate::features::hud::media_keys::{self, MediaKeys};
 use crate::features::hud::{Kind, SAMPLE_LEVEL, levels};
+use crate::features::lyrics::editor::Editor;
 use crate::features::lyrics::overlay::Overlay;
 use crate::features::music::{self, Command, Playback};
 use crate::features::update::swap::{self, Quiet};
@@ -67,6 +70,8 @@ pub struct App {
     overlay: RefCell<Overlay>,
     /// Jendela pengaturan, sejak pertama kali dibuka.
     preferences: OnceCell<Preferences>,
+    /// Editor lirik yang terakhir dibuka.
+    editor: RefCell<Option<Rc<Editor>>>,
     settings: RefCell<Settings>,
     settings_path: PathBuf,
     /// Tempat lirik disimpan.
@@ -80,16 +85,36 @@ pub struct App {
     failed: Cell<bool>,
     /// Menu atau pertanyaan, sejak pertama kali dibuka.
     popup: OnceCell<Popup<Choice>>,
-    /// ID lagu yang lirik hasil editnya akan dibuang, selama pengguna belum menjawab.
-    discarding: RefCell<Option<String>>,
-    /// Popup-nya berisi rincian baterai.
-    battery_open: Cell<bool>,
+    topic: RefCell<Topic>,
     /// Windows sedang menjalankan pemindahan jendela, jadi `listen` berhenti.
     waiting: Cell<bool>,
     updater: Updater,
     quiet: RefCell<Quiet>,
     /// Aplikasinya dibuka lagi setelah keluar, dengan versi yang baru dipasang.
     reopens: Cell<bool>,
+}
+
+/// Isi popup-nya.
+#[derive(Clone, Default)]
+enum Topic {
+    #[default]
+    Menu,
+    /// Rincian baterai.
+    Battery,
+    /// Pertanyaan sebelum lirik hasil edit lagu dengan ID ini dibuang.
+    Discard(String),
+    /// Pertanyaan sebelum perubahan di editor lirik hilang.
+    Unsaved(Leaving),
+}
+
+/// Yang akan menutup editor lirik.
+#[derive(Clone, Copy)]
+enum Leaving {
+    Editor,
+    /// Aplikasinya keluar.
+    App,
+    /// Aplikasinya keluar, lalu dibuka lagi dengan versi yang baru dipasang.
+    Version,
 }
 
 /// Menjalankan aplikasi sampai pengguna keluar. Selesai seketika bila sudah ada yang berjalan.
@@ -148,6 +173,7 @@ impl App {
             notches: RefCell::new(vec![Notch::new(panel)?]),
             overlay: RefCell::new(overlay),
             preferences: OnceCell::new(),
+            editor: RefCell::default(),
             settings: RefCell::new(settings),
             settings_path: settings::path(),
             cache_dir,
@@ -156,8 +182,7 @@ impl App {
             screens_changed: Cell::new(true),
             failed: Cell::default(),
             popup: OnceCell::new(),
-            discarding: RefCell::default(),
-            battery_open: Cell::default(),
+            topic: RefCell::default(),
             waiting: Cell::default(),
             updater,
             quiet: RefCell::default(),
@@ -239,6 +264,9 @@ impl App {
                 while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                     if message.message == WM_QUIT {
                         return Ok(());
+                    }
+                    if message.message == WM_KEYDOWN && self.takes_key(&message) {
+                        continue;
                     }
                     // Membuat WM_CHAR untuk huruf yang diketik.
                     let _ = TranslateMessage(&message);
@@ -378,7 +406,7 @@ impl App {
                 self.screens_changed.set(true);
                 return None;
             }
-            WM_DESTROY => self.quit(),
+            WM_DESTROY => self.finish(Leaving::App),
             _ => return None,
         }
         Some(LRESULT(0))
@@ -490,6 +518,135 @@ impl App {
         self.tick();
     }
 
+    /// Editor lirik, bila sedang terbuka.
+    fn editor(&self) -> Option<Rc<Editor>> {
+        let editor = self.editor.borrow().clone();
+        editor.filter(|editor| editor.is_open())
+    }
+
+    fn open_editor(&self) {
+        let editor = match self.editor() {
+            Some(editor) => editor,
+            // Dibuat lagi setiap kali dibuka, supaya bahasanya sesuai pengaturan.
+            None => match self.new_editor() {
+                Ok(editor) => editor,
+                Err(error) => {
+                    eprintln!("editor lirik gagal dibuka: {error}");
+                    return;
+                }
+            },
+        };
+        let lowest = self.with_notch(|notch| notch.lowest());
+        // Liriknya sudah ada saat jendelanya muncul.
+        self.follow_editor(&editor);
+        editor.open(lowest);
+        self.tick();
+    }
+
+    fn new_editor(&self) -> Result<Rc<Editor>> {
+        let receiver = Rc::clone(&self.me);
+        let editor = Editor::new(
+            self.settings.borrow().language.strings(),
+            Arc::clone(&self.sync),
+            self.commands.clone(),
+            self.cache_dir.clone(),
+            Box::new(move |message, wparam, lparam| {
+                let app = receiver.get()?.upgrade()?;
+                app.receive_editor(message, wparam, lparam)
+            }),
+        )?;
+        let editor = Rc::new(editor);
+        let old = self.editor.replace(Some(Rc::clone(&editor)));
+        // Jendela yang dihancurkan masih mengirim pesan, yang membaca `self.editor`.
+        drop(old);
+        Ok(editor)
+    }
+
+    /// Pesan untuk editor lirik. Hasilnya sama seperti `receive`.
+    fn receive_editor(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        match message {
+            WM_ENTERSIZEMOVE => self.waiting.set(true),
+            WM_EXITSIZEMOVE => self.waiting.set(false),
+            // Windows akan dimatikan. Pertanyaannya terlihat bila pengguna membatalkannya.
+            WM_QUERYENDSESSION if self.has_changes() => {
+                self.leave(Leaving::App);
+                return Some(LRESULT(0));
+            }
+            _ => {}
+        }
+        let editor = self.editor.borrow().clone()?;
+        let (result, action) = editor.receive(message, wparam, lparam);
+        if let Some(action) = action {
+            self.grant_editor(action);
+        }
+        result
+    }
+
+    /// Tombol untuk editor lirik, sebelum sampai ke kotak teksnya.
+    fn takes_key(&self, message: &MSG) -> bool {
+        let Some(editor) = self.editor() else {
+            return false;
+        };
+        let key = VIRTUAL_KEY(message.wParam.0 as u16);
+        let (taken, action) = editor.key(message.hwnd, key);
+        if let Some(action) = action {
+            self.grant_editor(action);
+        }
+        taken
+    }
+
+    /// Yang diminta pengguna di editor lirik, di luar mengubah isinya.
+    fn grant_editor(&self, action: EditorAction) {
+        match action {
+            EditorAction::Close => self.leave(Leaving::Editor),
+            EditorAction::PlayPause => self.control(Control::PlayPause),
+            EditorAction::Refetch => self.refetch(),
+            // Sudah dikerjakan editornya.
+            EditorAction::Search
+            | EditorAction::Choose(_)
+            | EditorAction::PlayLine
+            | EditorAction::Stamp
+            | EditorAction::Shift(_)
+            | EditorAction::Save => {}
+        }
+    }
+
+    fn follow_editor(&self, editor: &Editor) {
+        let (playback, lyrics) = {
+            let state = self.sync.lock().unwrap();
+            (state.playback().cloned(), state.lyrics)
+        };
+        let offset_ms = self.settings.borrow().offset_ms;
+        editor.follow(playback.as_ref(), lyrics, offset_ms);
+    }
+
+    fn has_changes(&self) -> bool {
+        self.editor().is_some_and(|editor| editor.has_changes())
+    }
+
+    /// Menutup editor lirik, atau seluruh aplikasinya. Perubahan yang belum disimpan ditanyakan dulu.
+    fn leave(&self, leaving: Leaving) {
+        match self.editor().filter(|editor| editor.has_changes()) {
+            Some(editor) => {
+                let (x, y) = editor.question_place();
+                self.open_popup(Topic::Unsaved(leaving), Place::Top(x, y));
+            }
+            None => self.finish(leaving),
+        }
+    }
+
+    fn finish(&self, leaving: Leaving) {
+        if let Leaving::Editor = leaving {
+            if let Some(editor) = self.editor() {
+                editor.close();
+            }
+            return;
+        }
+        self.reopens.set(matches!(leaving, Leaving::Version));
+        // SAFETY: hanya mengirim pesan ke thread ini.
+        unsafe { PostQuitMessage(0) };
+    }
+
     fn facts(&self, settings: &Settings) -> Facts {
         Facts {
             displays: displays::list(settings.language.strings().display),
@@ -541,6 +698,9 @@ impl App {
         if let Some(popup) = self.open_popup_now() {
             popup.watch();
         }
+        if let Some(editor) = self.editor() {
+            self.follow_editor(&editor);
+        }
         let popup = self.open_popup_now();
         if let Some(popup) = popup {
             popup.refresh(self.popup_items());
@@ -573,7 +733,10 @@ impl App {
             }
         }
         let configuring = preferences.is_some_and(Preferences::is_open);
-        let open = notches.iter().any(Notch::is_open) || popup.is_some() || configuring;
+        let open = notches.iter().any(Notch::is_open)
+            || popup.is_some()
+            || configuring
+            || self.editor().is_some();
         drop(notches);
         if self.waiting.get() {
             self.draw_notches(now);
@@ -592,18 +755,8 @@ impl App {
         let playing = |state: &sync::State| state.playback().is_some_and(|song| song.playing);
         let busy = open || playing(&self.sync.lock().unwrap());
         if self.quiet.borrow_mut().is_due(ready, busy, now) {
-            self.reopen();
+            self.leave(Leaving::Version);
         }
-    }
-
-    fn reopen(&self) {
-        self.reopens.set(true);
-        self.quit();
-    }
-
-    fn quit(&self) {
-        // SAFETY: hanya mengirim pesan ke thread ini.
-        unsafe { PostQuitMessage(0) };
     }
 
     fn perform(&self, action: Action) {
@@ -624,8 +777,7 @@ impl App {
             Action::Battery => {
                 let below = self.with_notch(|notch| notch.below_battery());
                 if let Some((x, y)) = below {
-                    self.battery_open.set(true);
-                    self.open_popup(Place::Top(x, y));
+                    self.open_popup(Topic::Battery, Place::Top(x, y));
                 }
             }
             Action::OpenPlayer => {
@@ -642,12 +794,11 @@ impl App {
     }
 
     fn open_menu(&self, (x, y): (i32, i32)) {
-        self.discarding.take();
-        self.battery_open.set(false);
-        self.open_popup(Place::Corner(x, y));
+        self.open_popup(Topic::Menu, Place::Corner(x, y));
     }
 
-    fn open_popup(&self, place: Place) {
+    fn open_popup(&self, topic: Topic, place: Place) {
+        self.topic.replace(topic);
         let popup = match self.popup.get() {
             Some(popup) => popup,
             None => {
@@ -671,23 +822,24 @@ impl App {
         self.tick();
     }
 
-    /// Pertanyaan yang belum dijawab, atau menunya.
     fn popup_items(&self) -> Vec<menu::Item> {
         let settings = self.settings.borrow();
         let text = settings.language.strings();
-        if self.discarding.borrow().is_some() {
-            return menu::discard_question(text);
-        }
-        if let Some(battery) = battery::read().filter(|_| self.battery_open.get()) {
-            return menu::battery(battery, text);
+        match &*self.topic.borrow() {
+            Topic::Discard(_) => return menu::discard_question(text),
+            Topic::Unsaved(_) => return menu::unsaved_question(text),
+            Topic::Battery => {
+                if let Some(battery) = battery::read() {
+                    return menu::battery(battery, text);
+                }
+            }
+            Topic::Menu => {}
         }
         let state = self.sync.lock().unwrap();
         menu::items(menu::Facts {
             settings: &settings,
             status: state.status(text),
             has_song: state.playback().is_some(),
-            overlay: Some(settings.overlay),
-            editable: false,
             opens_at_login: self.autostart.is_on(),
             update: &self.updater.status(),
             updatable: Version::current().is_some(),
@@ -719,13 +871,25 @@ impl App {
             Choice::Later => self.change(|settings| settings.offset_ms -= OFFSET_STEP_MS),
             Choice::Refetch => self.refetch(),
             Choice::Discard => {
-                if let Some(track_id) = self.discarding.take() {
+                if let Topic::Discard(track_id) = self.topic.take() {
                     self.fetch_again(&track_id);
                 }
             }
+            Choice::Save | Choice::DoNotSave => {
+                let Topic::Unsaved(leaving) = self.topic.take() else {
+                    return;
+                };
+                if choice == Choice::Save {
+                    self.editor().iter().for_each(|editor| editor.save());
+                    // Gagal disimpan, dan editornya menulis sebabnya.
+                    if self.has_changes() {
+                        return;
+                    }
+                }
+                self.finish(leaving);
+            }
             Choice::Overlay => self.change(|settings| settings.overlay = !settings.overlay),
-            // Belum ada di menu Windows.
-            Choice::Edit => {}
+            Choice::Edit => self.open_editor(),
             Choice::Settings => self.open_settings(),
             Choice::BatterySettings => visit("ms-settings:batterysaver"),
             Choice::Language(language) => self.change(|settings| settings.language = language),
@@ -734,8 +898,8 @@ impl App {
                 self.change(|settings| settings.auto_update = !settings.auto_update);
             }
             Choice::CheckUpdate => self.updater.check_now(),
-            Choice::Reopen => self.reopen(),
-            Choice::Quit => self.quit(),
+            Choice::Reopen => self.leave(Leaving::Version),
+            Choice::Quit => self.leave(Leaving::App),
         }
     }
 
@@ -787,22 +951,32 @@ impl App {
         };
         let saved = lrc::saved(&self.cache_dir, &track_id);
         let was_edited = saved.is_some_and(|lrc| lrc::origin(&lrc).is_none());
-        if !was_edited {
+        let editor = self.editor();
+        let editor = editor.filter(|editor| editor.is_editing(&track_id));
+        if !was_edited && !editor.as_ref().is_some_and(|editor| editor.has_changes()) {
             self.fetch_again(&track_id);
             return;
         }
-        self.discarding.replace(Some(track_id));
-        let lowest = self.with_notch(|notch| notch.lowest());
-        let (x, y) = lowest.map_or_else(window::cursor, |(screen, lowest)| {
-            ((screen.left + screen.right) / 2, lowest)
-        });
-        self.open_popup(Place::Top(x, y));
+        let (x, y) = match editor {
+            Some(editor) => editor.question_place(),
+            None => {
+                let lowest = self.with_notch(|notch| notch.lowest());
+                lowest.map_or_else(window::cursor, |(screen, lowest)| {
+                    ((screen.left + screen.right) / 2, lowest)
+                })
+            }
+        };
+        self.open_popup(Topic::Discard(track_id), Place::Top(x, y));
     }
 
     /// Mencari lirik tanpa memakai yang sudah disimpan.
     fn fetch_again(&self, track_id: &str) {
         if let Err(error) = lrc::forget(&self.cache_dir, track_id) {
             eprintln!("gagal menghapus lirik: {error}");
+        }
+        let editor = self.editor();
+        if let Some(editor) = editor.filter(|editor| editor.is_editing(track_id)) {
+            editor.discard();
         }
         let mut state = self.sync.lock().unwrap();
         // Lagunya bisa berganti selama pertanyaannya terbuka.

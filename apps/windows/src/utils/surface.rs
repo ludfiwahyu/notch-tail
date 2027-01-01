@@ -46,6 +46,15 @@ pub struct Surface {
 
 impl Surface {
     pub fn new(window: HWND, size: &Extent) -> Result<Self> {
+        Self::at(window, size, true)
+    }
+
+    /// Gambarnya ada di belakang jendela-jendela di dalam `window`, misalnya kotak teks.
+    pub fn behind_children(window: HWND, size: &Extent) -> Result<Self> {
+        Self::at(window, size, false)
+    }
+
+    fn at(window: HWND, size: &Extent, topmost: bool) -> Result<Self> {
         let look = DXGI_SWAP_CHAIN_DESC1 {
             Width: size.width,
             Height: size.height,
@@ -71,7 +80,7 @@ impl Surface {
             let canvas = Canvas::new(&device.cast()?, size.origin, size.pixels)?;
             let composition: IDCompositionDevice =
                 DCompositionCreateDevice(&device.cast::<IDXGIDevice>()?)?;
-            let target = composition.CreateTargetForHwnd(window, true)?;
+            let target = composition.CreateTargetForHwnd(window, topmost)?;
             let visual = composition.CreateVisual()?;
             visual.SetContent(&chain)?;
             target.SetRoot(&visual)?;

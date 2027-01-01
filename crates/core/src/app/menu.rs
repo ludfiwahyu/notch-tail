@@ -1,4 +1,5 @@
-//! Isi menu di tray Windows dan di menu bar macOS, serta pertanyaan sebelum lirik hasil edit dibuang.
+//! Isi menu di tray Windows dan di menu bar macOS, serta pertanyaan sebelum lirik hasil edit dibuang
+//! atau ditutup.
 //! Windows menggambarnya sendiri, macOS mengubahnya menjadi menu AppKit.
 
 use crate::components::painter::Icon;
@@ -20,6 +21,9 @@ pub enum Choice {
     Refetch,
     /// Lirik hasil edit boleh dibuang.
     Discard,
+    /// Perubahan di editor disimpan dulu sebelum ditutup.
+    Save,
+    DoNotSave,
     Settings,
     /// Pengaturan baterai milik sistem.
     BatterySettings,
@@ -39,10 +43,6 @@ pub struct Facts<'a> {
     /// Lagu yang sedang diputar serta keadaan liriknya.
     pub status: Vec<String>,
     pub has_song: bool,
-    /// Lirik sedang melayang. `None` bila platformnya belum punya lirik yang melayang.
-    pub overlay: Option<bool>,
-    /// Platformnya punya editor lirik.
-    pub editable: bool,
     pub opens_at_login: bool,
     pub update: &'a Status,
     /// `false` untuk build lokal, yang tidak pernah memperbarui dirinya.
@@ -80,13 +80,12 @@ pub fn items(facts: Facts) -> Vec<Item> {
             Choice::ClosedLyrics,
             settings.closed_lyrics,
         ),
-    ];
-    items.extend(
-        facts
-            .overlay
-            .map(|on| switch(Icon::Overlay, text.overlay, Choice::Overlay, on)),
-    );
-    items.extend([
+        switch(
+            Icon::Overlay,
+            text.overlay,
+            Choice::Overlay,
+            settings.overlay,
+        ),
         switch(Icon::Pinyin, "Pinyin", Choice::Pinyin, settings.pinyin),
         Item::Stepper {
             icon: Icon::Clock,
@@ -97,12 +96,12 @@ pub fn items(facts: Facts) -> Vec<Item> {
             },
             choices: [Choice::Later, Choice::Sooner],
         },
-    ]);
+    ];
     if facts.has_song {
-        if facts.editable {
-            items.push(entry(Icon::Edit, text.edit_lyrics, Choice::Edit));
-        }
-        items.push(entry(Icon::Refresh, text.refetch_lyrics, Choice::Refetch));
+        items.extend([
+            entry(Icon::Edit, text.edit_lyrics, Choice::Edit),
+            entry(Icon::Refresh, text.refetch_lyrics, Choice::Refetch),
+        ]);
     }
 
     let languages = Language::ALL.into_iter().zip(LANGUAGE_NAMES);
@@ -177,6 +176,22 @@ pub fn discard_question(text: &Strings) -> Vec<Item> {
     ]
 }
 
+/// Editor lirik akan ditutup selagi ada perubahan yang belum disimpan.
+pub fn unsaved_question(text: &Strings) -> Vec<Item> {
+    vec![
+        Item::Heading {
+            icon: Icon::Edit,
+            title: text.unsaved.into(),
+            details: Vec::new(),
+        },
+        Item::Buttons(vec![
+            (text.save, Some(Choice::Save)),
+            (text.do_not_save, Some(Choice::DoNotSave)),
+            (text.cancel, None),
+        ]),
+    ]
+}
+
 /// Rincian baterai, yang terbuka saat baterainya diklik.
 pub fn battery(battery: Battery, text: &Strings) -> Vec<Item> {
     let details = battery.details(text).into_iter();
@@ -207,8 +222,6 @@ mod tests {
             settings: &Settings::default(),
             status: vec!["Lagu".into(), "Lirik".into()],
             has_song,
-            overlay: Some(false),
-            editable: true,
             opens_at_login: false,
             update,
             updatable,
@@ -294,6 +307,19 @@ mod tests {
     }
 
     #[test]
+    fn a_question_can_always_be_cancelled() {
+        for language in Language::ALL {
+            let text = language.strings();
+            for question in [discard_question(text), unsaved_question(text)] {
+                let Some(Item::Buttons(buttons)) = question.last() else {
+                    panic!("{question:?}");
+                };
+                assert_eq!(buttons.last(), Some(&(text.cancel, None)));
+            }
+        }
+    }
+
+    #[test]
     fn the_offset_is_written_with_its_sign() {
         let value = |offset_ms| {
             let settings = Settings {
@@ -304,8 +330,6 @@ mod tests {
                 settings: &settings,
                 status: Vec::new(),
                 has_song: false,
-                overlay: None,
-                editable: false,
                 opens_at_login: false,
                 update: &Status::Idle,
                 updatable: false,

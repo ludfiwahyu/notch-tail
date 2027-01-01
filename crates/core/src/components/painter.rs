@@ -10,6 +10,8 @@ pub enum Icon {
     Check,
     Clock,
     Close,
+    /// Tombol tutup di title bar.
+    CloseWindow,
     Download,
     Edit,
     Globe,
@@ -18,7 +20,9 @@ pub enum Icon {
     More,
     Music,
     Overlay,
+    Pause,
     Pinyin,
+    Play,
     Power,
     Refresh,
     Restart,
