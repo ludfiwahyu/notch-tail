@@ -213,6 +213,7 @@ impl Player for YoutubeMusic {
             shuffling,
             repeat,
             can_repeat_one: true,
+            unavailable: Vec::new(),
             volume,
             favorite,
             artwork: None,

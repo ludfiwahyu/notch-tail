@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::features::music::artwork::Artwork;
-use crate::settings::Source;
+use crate::settings::{Control, Source};
 
 const MAX_DRIFT_MS: i64 = 100;
 
@@ -43,6 +43,8 @@ pub struct Playback {
     pub repeat: Repeat,
     /// Pemutarnya bisa mengulang satu lagu, tidak hanya seluruh daftarnya.
     pub can_repeat_one: bool,
+    /// Tombol yang sedang tidak didukung pemutarnya, selain volume dan favorit.
+    pub unavailable: Vec<Control>,
     /// Volume pemutarnya, 0 sampai 100. `None` bila tidak bisa diatur.
     pub volume: Option<i64>,
     /// `None` bila sumbernya tidak punya daftar favorit.
@@ -61,6 +63,16 @@ impl Playback {
             self.read_ms + self.read_at.elapsed().as_millis() as i64
         } else {
             self.read_ms
+        }
+    }
+
+    /// Apakah menekan tombol itu ada gunanya.
+    pub fn supports(&self, control: Control) -> bool {
+        match control {
+            Control::Empty => false,
+            Control::Volume => self.volume.is_some(),
+            Control::Favorite => self.favorite.is_some(),
+            _ => !self.unavailable.contains(&control),
         }
     }
 
@@ -166,6 +178,7 @@ mod tests {
             shuffling: false,
             repeat,
             can_repeat_one,
+            unavailable: Vec::new(),
             volume: None,
             favorite: None,
             artwork: None,
@@ -181,6 +194,18 @@ mod tests {
         assert_eq!(next(Repeat::All, true), Repeat::One);
         assert_eq!(next(Repeat::All, false), Repeat::Off);
         assert_eq!(next(Repeat::One, true), Repeat::Off);
+    }
+
+    #[test]
+    fn buttons_the_player_lacks_are_not_supported() {
+        let mut playback = playback(Repeat::Off, false);
+        assert!(playback.supports(Control::Shuffle));
+        assert!(!playback.supports(Control::Volume));
+        assert!(!playback.supports(Control::Favorite));
+        playback.unavailable.push(Control::Shuffle);
+        playback.volume = Some(50);
+        assert!(!playback.supports(Control::Shuffle));
+        assert!(playback.supports(Control::Volume));
     }
 
     #[test]

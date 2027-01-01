@@ -17,6 +17,7 @@ use crate::features::lyrics::{Content, Line, Shown};
 use crate::features::music::artwork::Artwork;
 use crate::features::music::{Command, Error, Platform, Playback, Player, Track};
 use crate::settings::Source;
+use crate::strings::Strings;
 
 /// Status lengkap dibaca sekali per detik. Pemutar tidak memberi tahu saat lagu di-seek,
 /// sedangkan baris harus benar dalam 300 ms, jadi posisinya dicek lebih sering.
@@ -39,6 +40,18 @@ pub enum Lyrics {
     NotFound,
     /// Berisi layanan asalnya, atau `None` bila sudah diedit pengguna.
     Found(Option<Service>),
+}
+
+impl Lyrics {
+    /// Keterangan di tempat lirik yang tidak ada.
+    pub fn note(self, text: &Strings) -> &'static str {
+        match self {
+            Self::Searching => text.searching,
+            Self::Offline => text.offline,
+            Self::NotFound => text.not_found,
+            Self::Found(_) => "",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -438,6 +451,7 @@ mod tests {
                 shuffling: false,
                 repeat: Repeat::Off,
                 can_repeat_one: true,
+                unavailable: Vec::new(),
                 volume: Some(50),
                 favorite: None,
                 artwork: None,

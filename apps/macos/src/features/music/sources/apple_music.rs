@@ -86,6 +86,7 @@ fn read(previous: Option<&Playback>) -> Result<Option<Playback>, Error> {
         shuffling: app.boolean(&[SHUFFLING])?,
         repeat: known.map_or(Repeat::Off, |(repeat, _)| *repeat),
         can_repeat_one: true,
+        unavailable: Vec::new(),
         volume: Some(app.get(&[VOLUME])?.int32Value().into()),
         // Tidak ada di versi Music yang lama.
         favorite: app.boolean(&[TRACK, FAVORITE]).ok(),

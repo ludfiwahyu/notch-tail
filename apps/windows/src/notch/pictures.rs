@@ -1,0 +1,304 @@
+//! Menggambar notch ke memori, tanpa menampilkannya di layar.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use std::{env, fs, process, thread};
+
+use notch_tail_core::features::lyrics::lrc;
+use notch_tail_core::features::music::sync::{self, Lyrics, State};
+use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
+use windows::Win32::Foundation::RECT;
+use windows::core::init_mta;
+
+use super::*;
+use crate::settings::{PeekStyle, Source};
+
+const SCREEN: RECT = RECT {
+    left: 0,
+    top: 0,
+    right: 1920,
+    bottom: 1080,
+};
+const LRC: &str = "[00:00.00]今天的天气很好\n[00:20.00]我们一起去海边唱歌\n[00:40.00]Selesai";
+
+/// Satu lagu yang selalu berada di posisi yang sama.
+struct Song(Option<Playback>);
+
+impl Platform for Song {
+    fn player(&self, _source: Source) -> Box<dyn Player> {
+        Box::new(Self(self.0.clone()))
+    }
+}
+
+impl Player for Song {
+    fn read(&self, _previous: Option<&Playback>) -> std::result::Result<Option<Playback>, Error> {
+        let read_at = Instant::now();
+        Ok(self.0.clone().map(|song| Playback { read_at, ..song }))
+    }
+
+    fn send(&self, _command: Command) -> std::result::Result<(), Error> {
+        Ok(())
+    }
+}
+
+fn song(playing: bool) -> Playback {
+    let url = "sampul".to_string();
+    Playback {
+        app: "tes".into(),
+        track: Track {
+            id: "song:tes".into(),
+            name: "今天的天气".into(),
+            artist: "Penyanyi Percobaan".into(),
+            album: "Album".into(),
+            duration_ms: 60_000,
+            artwork_url: url.clone(),
+        },
+        playing,
+        shuffling: true,
+        repeat: Repeat::Off,
+        can_repeat_one: true,
+        unavailable: Vec::new(),
+        volume: None,
+        favorite: None,
+        artwork: Some(Arc::new(Artwork { url, data: cover() })),
+        read_ms: 8_000,
+        read_at: Instant::now(),
+    }
+}
+
+/// BMP 32 bit dari piksel biru, hijau, merah, dan alfa. Baris pertama paling atas.
+fn bmp(pixels: &[[u8; 4]], width: usize) -> Vec<u8> {
+    let height = pixels.len() / width;
+    let size = 54 + pixels.len() as u32 * 4;
+    let mut file = b"BM".to_vec();
+    let (width, height) = (width as u32, (height as i32).wrapping_neg() as u32);
+    for value in [
+        size,
+        0,
+        54,
+        40,
+        width,
+        height,
+        1 | 32 << 16,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ] {
+        file.extend(value.to_le_bytes());
+    }
+    file.extend(pixels.as_flattened());
+    file
+}
+
+/// Sampul oranye ke ungu.
+fn cover() -> Vec<u8> {
+    let pixels: Vec<[u8; 4]> = (0..64 * 64)
+        .map(|index| (index % 64 + index / 64) as u8)
+        .map(|step| [40 + step, 110 - step / 2, 250 - step, 255])
+        .collect();
+    bmp(&pixels, 64)
+}
+
+/// Notch dengan lagu yang liriknya sudah dimuat.
+struct Scenery {
+    notch: Notch,
+    place: Place,
+    state: Arc<Mutex<State>>,
+}
+
+impl Scenery {
+    fn new(song: Option<Playback>, dpi: u32) -> Self {
+        init_mta().unwrap();
+        let folder = env::temp_dir().join(format!("notch-tail-gambar-{}", process::id()));
+        lrc::save(&folder, "song:tes", LRC).unwrap();
+        let waits = song.is_some();
+        let (state, _commands) = sync::start(Arc::new(Song(song)), folder);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while waits && !matches!(state.lock().unwrap().lyrics, Lyrics::Found(_)) {
+            assert!(Instant::now() < deadline, "liriknya tidak dimuat");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let panel = Panel::new(Box::new(|_, _, _| None)).unwrap();
+        let place = Place::new(SCREEN, dpi, tallest_lyrics());
+        let mut notch = Notch::new(panel).unwrap();
+        notch.surface = Some(Surface::new(notch.panel.window, &place).unwrap());
+        Self {
+            notch,
+            place,
+            state,
+        }
+    }
+
+    /// Gambarnya setelah semua animasi selesai.
+    fn picture(&mut self, settings: &Settings, open: bool, mouse: Point) -> Picture {
+        let now = Instant::now();
+        self.notch.hover.open = open;
+        let state = self.state.lock().unwrap();
+        let tick = Tick {
+            state: &state,
+            settings,
+            place: &self.place,
+            reduce_motion: true,
+            now,
+        };
+        self.notch.show(&tick, mouse).unwrap();
+        let later = now + Duration::from_secs(3);
+        let surface = self.notch.surface.as_ref().unwrap();
+        let drawn = surface.picture(|canvas| self.notch.paint(canvas, later));
+        let (pixels, width) = drawn.unwrap();
+        Picture {
+            pixels,
+            width,
+            scale: self.place.pixels,
+        }
+    }
+}
+
+struct Picture {
+    pixels: Vec<[u8; 4]>,
+    width: usize,
+    scale: f64,
+}
+
+impl Picture {
+    /// Biru, hijau, merah, dan alfa di titik itu. Titik asalnya di tengah tepi atas.
+    fn at(&self, x: f64, y: f64) -> [u8; 4] {
+        let column = self.width as f64 / 2.0 + x * self.scale;
+        self.pixels[(y * self.scale) as usize * self.width + column as usize]
+    }
+
+    /// Ada piksel yang lebih terang daripada hitam di kotak itu.
+    fn has_ink(&self, area: Rect) -> bool {
+        let steps = |start: f64, length: f64| (0..length as usize).map(move |i| start + i as f64);
+        steps(area.y, area.height)
+            .any(|y| steps(area.x, area.width).any(|x| self.at(x, y)[..3].iter().any(|c| *c > 90)))
+    }
+
+    /// Di atas latar abu-abu muda, supaya bayangannya terlihat.
+    fn save(&self, path: &Path) {
+        let over = |[b, g, r, a]: [u8; 4]| {
+            let back = 200 * u32::from(255 - a) / 255;
+            [b, g, r, 255].map(|value| (u32::from(value) + back).min(255) as u8)
+        };
+        let pixels: Vec<_> = self.pixels.iter().copied().map(over).collect();
+        fs::write(path, bmp(&pixels, self.width)).unwrap();
+    }
+}
+
+const AWAY: Point = Point::new(5_000.0, 5_000.0);
+
+#[test]
+fn the_closed_notch_covers_only_its_own_shape() {
+    for dpi in [96, 144] {
+        let mut scenery = Scenery::new(None, dpi);
+        let notch = scenery.place.notch;
+        let picture = scenery.picture(&Settings::default(), false, AWAY);
+        assert_eq!(
+            picture.at(0.0, 0.0),
+            [0, 0, 0, 255],
+            "menempel di tepi atas"
+        );
+        assert_eq!(picture.at(0.0, notch.height - 2.0), [0, 0, 0, 255]);
+        assert_eq!(picture.at(0.0, notch.height + 20.0), [0; 4]);
+        assert_eq!(picture.at(notch.width / 2.0 + 60.0, 2.0), [0; 4]);
+    }
+}
+
+#[test]
+fn a_playing_song_shows_its_cover_and_lyrics() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let picture = scenery.picture(&Settings::default(), false, AWAY);
+    let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+    let art = layout.art;
+    let [blue, _, red, alpha] = picture.at(art.x + art.width / 2.0, art.y + art.height / 2.0);
+    assert!(red > blue && alpha == 255, "sampulnya oranye");
+    assert!(picture.has_ink(layout.lyrics), "liriknya tertulis");
+}
+
+#[test]
+fn every_enabled_button_is_visible_and_clickable() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = Settings::default();
+    let picture = scenery.picture(&settings, true, AWAY);
+    let home = scenery.notch.home.clone().unwrap();
+    let enabled: Vec<_> = home
+        .buttons()
+        .filter(|button| button.is_enabled())
+        .collect();
+    assert_eq!(
+        enabled.len(),
+        7,
+        "lima tombol pemutar, ambil ulang, dan menu"
+    );
+    for button in enabled {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = button.rect;
+        assert!(picture.has_ink(button.rect), "{:?}", button.action);
+        let middle = Point::new(x + width / 2.0, y + height / 2.0);
+        assert_eq!(scenery.notch.button_at(middle), Some(button.action));
+    }
+    // Notch yang tertutup tidak punya tombol, walaupun isinya masih memudar.
+    scenery.picture(&settings, false, AWAY);
+    let middle = home.header[0].rect;
+    assert_eq!(
+        scenery.notch.button_at(Point::new(middle.x, middle.y)),
+        None
+    );
+}
+
+/// Cek manual: melihat hasil gambarnya.
+/// `cargo test -p notch-tail-windows save_pictures -- --ignored --nocapture`
+#[test]
+#[ignore = "hanya menyimpan gambar untuk dilihat"]
+fn save_pictures() {
+    let folder = env::temp_dir().join("notch-tail-gambar");
+    fs::create_dir_all(&folder).unwrap();
+    println!("disimpan di {}", folder.display());
+    let below = Settings::default();
+    let mut beside = below.clone();
+    beside.closed_place = PeekStyle::Beside;
+    let save = |scenery: &mut Scenery, name: &str, settings: &Settings, open, mouse| {
+        let picture = scenery.picture(settings, open, mouse);
+        picture.save(&folder.join(format!("{name}.bmp")));
+    };
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut playing = Scenery::new(Some(song(true)), dpi);
+        save(
+            &mut playing,
+            &format!("lagu-tertutup-{scale}"),
+            &below,
+            false,
+            AWAY,
+        );
+        save(
+            &mut playing,
+            &format!("lagu-samping-{scale}"),
+            &beside,
+            false,
+            AWAY,
+        );
+        save(
+            &mut playing,
+            &format!("lagu-terbuka-{scale}"),
+            &below,
+            true,
+            AWAY,
+        );
+    }
+    let mut paused = Scenery::new(Some(song(false)), 96);
+    save(&mut paused, "jeda-terbuka", &below, true, AWAY);
+    let button = paused.notch.home.as_ref().unwrap().header[0].rect;
+    let over = Point::new(button.x + 5.0, button.y + 5.0);
+    save(&mut paused, "jeda-kursor-di-tombol", &below, true, over);
+    let mut silent = Scenery::new(None, 96);
+    save(&mut silent, "kosong-tertutup", &below, false, AWAY);
+    save(&mut silent, "kosong-terbuka", &below, true, AWAY);
+}

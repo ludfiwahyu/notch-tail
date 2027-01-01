@@ -177,6 +177,7 @@ impl Info {
             },
             // Sama seperti di spotify.rs.
             can_repeat_one: self.app != spotify::BUNDLE_ID,
+            unavailable: Vec::new(),
             volume: None,
             favorite: None,
             artwork: None,

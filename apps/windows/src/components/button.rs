@@ -1,0 +1,72 @@
+//! Tombol berisi ikon.
+
+use notch_tail_core::notch::geometry::Rect;
+use windows::core::Result;
+
+use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
+
+pub const ICON_SIZE: f64 = 14.0;
+
+/// Kode ikon di Segoe Fluent Icons.
+pub mod icons {
+    pub const SHUFFLE: char = '\u{e8b1}';
+    pub const PREVIOUS: char = '\u{e892}';
+    pub const PLAY: char = '\u{e768}';
+    pub const PAUSE: char = '\u{e769}';
+    pub const NEXT: char = '\u{e893}';
+    pub const REPEAT: char = '\u{e8ee}';
+    pub const REPEAT_ONE: char = '\u{e8ed}';
+    pub const VOLUME: char = '\u{e767}';
+    pub const BACK: char = '\u{eb9e}';
+    pub const FORWARD: char = '\u{eb9d}';
+    pub const HEART: char = '\u{eb51}';
+    pub const REFRESH: char = '\u{e72c}';
+    pub const SETTINGS: char = '\u{e713}';
+    pub const MUSIC: char = '\u{ec4f}';
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ink {
+    White,
+    /// Tidak bisa dipakai sekarang.
+    Gray,
+    /// Acak atau ulang sedang menyala.
+    Red,
+}
+
+impl Ink {
+    fn paint(self) -> Paint {
+        match self {
+            Self::White => WHITE,
+            Self::Gray => Paint::gray(1.0, 0.35),
+            Self::Red => Paint::new([1.0, 0.27, 0.23], 1.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Button<Action> {
+    pub rect: Rect,
+    pub icon: char,
+    pub size: f64,
+    pub ink: Ink,
+    pub action: Action,
+    pub hovered: bool,
+}
+
+impl<Action> Button<Action> {
+    /// Tombol abu-abu tidak menerima klik.
+    pub fn is_enabled(&self) -> bool {
+        self.ink != Ink::Gray
+    }
+
+    pub fn draw(&self, canvas: &Canvas, writer: &Writer) -> Result<()> {
+        if self.hovered && self.is_enabled() {
+            let radius = self.rect.height / 2.0;
+            canvas.rounded(self.rect, radius, Paint::gray(0.7, 0.2));
+        }
+        let icon = writer.line(self.icon.encode_utf8(&mut [0; 4]), Font::Icon(self.size))?;
+        canvas.write_centered(&icon, self.rect, self.ink.paint());
+        Ok(())
+    }
+}

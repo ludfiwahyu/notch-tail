@@ -77,6 +77,7 @@ fn read(previous: Option<&Playback>) -> Result<Option<Playback>, Error> {
         },
         // Apple Event milik Spotify hanya punya mati dan menyala.
         can_repeat_one: false,
+        unavailable: Vec::new(),
         volume: Some(app.get(&[VOLUME])?.int32Value().into()),
         favorite: None,
         artwork: None,

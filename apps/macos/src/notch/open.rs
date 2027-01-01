@@ -61,7 +61,7 @@ impl Notch {
         } else if has_lyrics {
             (style.height(content.pinyin, content.meaning), "")
         } else if song.is_some() {
-            (NOTE_HEIGHT, note(state.lyrics, text))
+            (NOTE_HEIGHT, state.lyrics.note(text))
         } else {
             (0.0, "")
         };
@@ -116,15 +116,5 @@ impl Notch {
             None => self.mirror.hide(),
         }
         columns
-    }
-}
-
-/// Keterangan di tempat lirik yang tidak ada.
-fn note(lyrics: Lyrics, text: &Strings) -> &'static str {
-    match lyrics {
-        Lyrics::Searching => text.searching,
-        Lyrics::Offline => text.offline,
-        Lyrics::NotFound => text.not_found,
-        Lyrics::Found(_) => "",
     }
 }

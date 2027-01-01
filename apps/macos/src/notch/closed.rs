@@ -1,8 +1,8 @@
 //! Isi notch yang tertutup.
 
 use super::*;
-use crate::features::lyrics::view::Style;
-use crate::features::lyrics::{self, Content, Shown};
+use crate::features::lyrics::layout::Style;
+use crate::features::lyrics::{self, Content, split};
 use crate::features::music::peek;
 use crate::notch::geometry::{
     Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Meter, Sides, Size, closed_lyrics_width,
@@ -151,39 +151,5 @@ impl Notch {
         };
         let song = state.playback().map(|song| &song.track);
         self.peek.arrange(title, song, window, animated, now);
-    }
-}
-
-/// Baris yang sedang dinyanyikan, dan baris berikutnya sebagai isi tersendiri.
-fn split(content: Content) -> (Content, Content) {
-    let Content {
-        lines,
-        pinyin,
-        meaning,
-    } = content;
-    let (current, next): (Vec<_>, Vec<_>) = lines.into_iter().partition(|shown| shown.slot == 0);
-    let next = next.into_iter().map(|shown| Shown { slot: 0, ..shown });
-    let part = |lines| Content {
-        lines,
-        pinyin,
-        meaning,
-    };
-    (part(current), part(next.collect()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::settings::Settings;
-
-    #[test]
-    fn current_and_next_line_are_on_different_sides() {
-        let content = lyrics::sample(&Settings::default(), 1);
-        let (first, second) = (content.lines[0].clone(), content.lines[1].clone());
-        let (current, next) = split(content);
-        assert_eq!(current.lines, [first]);
-        assert_eq!(next.lines[0].line, second.line);
-        assert_eq!(next.lines[0].slot, 0);
-        assert!(next.pinyin && next.meaning);
     }
 }

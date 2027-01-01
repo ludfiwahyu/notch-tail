@@ -1,5 +1,6 @@
 //! Lirik: mencari, menyimpan, menerjemahkan, dan memilih baris yang tampil.
 
+pub mod layout;
 pub mod lrc;
 pub mod pinyin;
 pub mod search;
@@ -85,6 +86,23 @@ pub fn sample(settings: &Settings, next_lines: usize) -> Content {
     visible(content, settings)
 }
 
+/// Baris yang sedang dinyanyikan, dan baris berikutnya sebagai isi tersendiri.
+pub fn split(content: Content) -> (Content, Content) {
+    let Content {
+        lines,
+        pinyin,
+        meaning,
+    } = content;
+    let (current, next): (Vec<_>, Vec<_>) = lines.into_iter().partition(|shown| shown.slot == 0);
+    let next = next.into_iter().map(|shown| Shown { slot: 0, ..shown });
+    let part = |lines| Content {
+        lines,
+        pinyin,
+        meaning,
+    };
+    (part(current), part(next.collect()))
+}
+
 fn visible(mut content: Content, settings: &Settings) -> Content {
     if !settings.pinyin {
         content.pinyin = false;
@@ -93,4 +111,20 @@ fn visible(mut content: Content, settings: &Settings) -> Content {
         }
     }
     content
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_and_next_line_are_on_different_sides() {
+        let content = sample(&Settings::default(), 1);
+        let (first, second) = (content.lines[0].clone(), content.lines[1].clone());
+        let (current, next) = split(content);
+        assert_eq!(current.lines, [first]);
+        assert_eq!(next.lines[0].line, second.line);
+        assert_eq!(next.lines[0].slot, 0);
+        assert!(next.pinyin && next.meaning);
+    }
 }

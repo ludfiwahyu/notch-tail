@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "apps/macos"]
+members = ["crates/core", "apps/macos", "apps/windows"]
 # Aplikasi platform dibangun dengan `-p`, karena masing-masing hanya bisa dibangun di platformnya.
 default-members = ["crates/core"]
 

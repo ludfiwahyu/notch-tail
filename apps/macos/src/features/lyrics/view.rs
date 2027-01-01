@@ -20,206 +20,18 @@ use objc2_quartz_core::{
     kCAMediaTimingFunctionLinear,
 };
 
+use crate::features::lyrics::layout::{
+    CUT, EDGE, LINE_HEIGHT, MEANING_SCALE, NEXT_OPACITY, PAN_STEP, PINYIN_SCALE, Placed, ROLL,
+    Style, distances, length, line_height, travel,
+};
 use crate::features::lyrics::{Content, Line, Shown};
-use crate::settings::{Color, Roll, Settings, WithAlpha};
+use crate::notch::geometry::Point;
+use crate::settings::{Color, Roll, WithAlpha};
 use crate::utils::animation::{Spring, animate, change, fade_after, scaling};
 use crate::utils::drawing::bitmap;
 
-// Ukuran berikut relatif terhadap ukuran font baris yang sedang dinyanyikan.
-const LINE_HEIGHT: f64 = 1.18;
-const PINYIN_SCALE: f64 = 0.65;
-const MEANING_SCALE: f64 = 0.65;
-/// Ukuran baris berikutnya bila dikecilkan.
-const NEXT_SCALE: f64 = 0.65;
-/// Jarak antar baris: ke bawah, dan ke samping.
-const NEXT_GAP: f64 = 0.2;
-const SIDE_GAP: f64 = 1.5;
 /// Ruang di sekeliling teks untuk bagian huruf yang keluar dari kotaknya.
 const BLEED: f64 = 0.1;
-
-/// Kepekatan baris berikutnya.
-pub const NEXT_OPACITY: f32 = 0.55;
-
-const ROLL: Duration = Duration::from_millis(300);
-
-/// Tepi jendela yang memudar, di luar tempat liriknya.
-const EDGE: f64 = 8.0;
-/// Di tepi kanan, sebagian lagi di dalamnya, karena di sana baris berikutnya bisa terpotong.
-const CUT: f64 = 16.0;
-
-/// Baris yang tidak muat digeser selama bagian ini dari lamanya dinyanyikan.
-const PAN: (f64, f64) = (0.25, 0.85);
-/// Setelah digeser, baris berikutnya terlihat paling banyak selebar ini, relatif terhadap jendela.
-const REVEAL: f64 = 0.25;
-/// Sedikit lebih lama daripada jarak antar tick, supaya geserannya tidak tersendat.
-const PAN_STEP: Duration = Duration::from_millis(100);
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Style {
-    pub font_size: f64,
-    /// Lebar tempat liriknya, paling banyak.
-    pub max_width: f64,
-    /// Baris berikutnya yang disediakan tempatnya di bawah baris yang sedang dinyanyikan.
-    pub next_lines: usize,
-    pub roll: Roll,
-    /// Baris berikutnya lebih kecil daripada baris yang sedang dinyanyikan.
-    pub smaller_next: bool,
-    /// Tanpa gerakan, untuk pengguna yang memilih Reduce Motion.
-    pub still: bool,
-    pub text_color: Color,
-    pub pinyin_color: Color,
-    pub meaning_color: Color,
-    /// Piksel per poin di layar tempat liriknya berada.
-    pub pixels: f64,
-}
-
-impl Style {
-    pub fn new(
-        settings: &Settings,
-        font_size: f64,
-        max_width: f64,
-        next_lines: usize,
-        still: bool,
-        pixels: f64,
-    ) -> Self {
-        Self {
-            font_size,
-            max_width,
-            next_lines,
-            roll: settings.roll,
-            smaller_next: settings.smaller_next,
-            still,
-            text_color: settings.text_color,
-            pinyin_color: settings.pinyin_color,
-            meaning_color: settings.meaning_color,
-            pixels,
-        }
-    }
-
-    /// Gaya untuk baris berikutnya yang tampil sendirian, terpisah dari baris yang sedang
-    /// dinyanyikan.
-    pub fn for_next(&self) -> Self {
-        let scale = if self.smaller_next { NEXT_SCALE } else { 1.0 };
-        Self {
-            font_size: self.font_size * scale,
-            ..self.clone()
-        }
-    }
-
-    /// Tinggi yang dibutuhkan untuk lagu dengan atau tanpa pinyin dan arti.
-    pub fn height(&self, pinyin: bool, meaning: bool) -> f64 {
-        let below = match self.roll {
-            Roll::Up => self.next_lines,
-            Roll::Left => 0,
-        };
-        (self.layout(pinyin, meaning).height(below) * self.font_size).ceil()
-    }
-
-    fn layout(&self, pinyin: bool, meaning: bool) -> Layout {
-        Layout {
-            pinyin,
-            meaning,
-            next_scale: if self.smaller_next { NEXT_SCALE } else { 1.0 },
-        }
-    }
-
-    /// Baris yang terlalu lebar dikecilkan sampai muat. Kalau tidak, baris itu digeser.
-    fn shrinks(&self) -> bool {
-        self.still || self.roll == Roll::Up
-    }
-
-    /// Dibulatkan ke piksel terdekat, supaya teks tajam.
-    fn align(&self, length: f64) -> f64 {
-        (length * self.pixels).round() / self.pixels
-    }
-
-    /// Letak setiap baris di jendela. `lines` berisi slot dan lebarnya, berurutan.
-    fn spots(&self, layout: Layout, lines: impl Iterator<Item = (usize, f64)>) -> Vec<NSPoint> {
-        let mut x = 0.0;
-        let spot = |(slot, width): (usize, f64)| match self.roll {
-            Roll::Up => NSPoint::new(0.0, self.align(-layout.top(slot) * self.font_size)),
-            Roll::Left => {
-                let scale = layout.scale(slot);
-                // Baris yang lebih kecil berada di tengah baris yang sedang dinyanyikan.
-                let lower = (1.0 - scale) * LINE_HEIGHT / 2.0 * self.font_size;
-                let spot = NSPoint::new(self.align(x), self.align(-lower));
-                x += width * scale + self.side_gap();
-                spot
-            }
-        };
-        lines.map(spot).collect()
-    }
-
-    fn side_gap(&self) -> f64 {
-        SIDE_GAP * self.font_size
-    }
-}
-
-/// Susunan baris dari atas ke bawah, dalam satuan ukuran font.
-#[derive(Clone, Copy)]
-struct Layout {
-    pinyin: bool,
-    meaning: bool,
-    /// Ukuran baris berikutnya dibanding baris yang sedang dinyanyikan.
-    next_scale: f64,
-}
-
-impl Layout {
-    /// Tinggi baris yang sedang dinyanyikan bersama `next_lines` baris berikutnya.
-    fn height(self, next_lines: usize) -> f64 {
-        let meaning = if self.meaning { MEANING_SCALE } else { 0.0 };
-        line_height(self.pinyin)
-            + LINE_HEIGHT * meaning
-            + next_lines as f64 * (NEXT_GAP + self.next_height())
-    }
-
-    /// Jarak dari atas susunan ke atas sebuah slot.
-    fn top(self, slot: usize) -> f64 {
-        match slot {
-            0 => 0.0,
-            slot => self.height(slot) - self.next_height(),
-        }
-    }
-
-    fn next_height(self) -> f64 {
-        self.next_scale * line_height(self.pinyin)
-    }
-
-    fn scale(self, slot: usize) -> f64 {
-        if slot == 0 { 1.0 } else { self.next_scale }
-    }
-}
-
-/// Tinggi teks satu baris beserta pinyin-nya.
-fn line_height(pinyin: bool) -> f64 {
-    LINE_HEIGHT * if pinyin { 1.0 + PINYIN_SCALE } else { 1.0 }
-}
-
-/// Urutan baris di dalam lagu, dan letaknya di jendela.
-type Placed = (usize, NSPoint);
-
-/// Sejauh apa semua baris bergeser bersama-sama saat isi `old` berganti menjadi `new`: sejauh baris
-/// yang ada di keduanya, atau sejauh `(maju, mundur)` menurut arah lagunya bila tidak ada.
-fn travel(old: &[Placed], new: &[Placed], (forward, backward): (NSPoint, NSPoint)) -> NSPoint {
-    let kept = new.iter().find_map(|(index, to)| {
-        let (_, from) = old.iter().find(|(old, _)| old == index)?;
-        Some(NSPoint::new(to.x - from.x, to.y - from.y))
-    });
-    let first = |lines: &[Placed]| lines.first().map(|(index, _)| *index);
-    kept.unwrap_or(match (first(old), first(new)) {
-        (Some(old), Some(new)) if new < old => backward,
-        _ => forward,
-    })
-}
-
-/// Sejauh apa baris selebar `line` digeser, supaya ujungnya dan awal baris berikutnya terlihat
-/// sebelum selesai dinyanyikan.
-fn pan(line: f64, next: Option<f64>, gap: f64, window: f64, progress: f64) -> f64 {
-    let next = next.map_or(0.0, |next| gap + next.min(REVEAL * window));
-    let hidden = (line + next - window).clamp(0.0, line + gap);
-    let (start, end) = PAN;
-    hidden * ((progress - start) / (end - start)).clamp(0.0, 1.0)
-}
 
 pub struct LyricView {
     /// Memotong baris yang bergulir keluar. Titik asalnya di tengah atas tempat lirik, atau di kiri
@@ -363,12 +175,12 @@ impl LyricView {
     fn arrange(&self, style: &Style, animated: bool) {
         let content = self.content.borrow();
         let mut blocks = self.blocks.borrow_mut();
-        let layout = style.layout(content.pinyin, content.meaning);
+        let stack = style.stack(content.pinyin, content.meaning);
         let pen = Pen(style);
 
         let mut old = mem::take(&mut *blocks);
         let before: Vec<Placed> = old.iter().map(|block| (block.index, block.spot)).collect();
-        let before_length = length(style, layout, &old);
+        let before_length = length(style, stack, spans(&old));
         let mut added = Vec::new();
         change(None, || {
             for shown in &content.lines {
@@ -388,14 +200,14 @@ impl LyricView {
         });
         let slots = content.lines.iter().map(|shown| shown.slot);
         let widths = slots.zip(blocks.iter().map(Block::width));
-        let spots = style.spots(layout, widths);
+        let spots = style.spots(stack, widths);
         let after: Vec<Placed> = blocks.iter().map(|block| block.index).zip(spots).collect();
         for (block, (shown, (_, spot))) in blocks.iter_mut().zip(content.lines.iter().zip(&after)) {
             block.promoted = shown.slot < block.slot;
             block.slot = shown.slot;
             block.spot = *spot;
         }
-        let after_length = length(style, layout, &blocks);
+        let after_length = length(style, stack, spans(&blocks));
         self.widest.set(self.widest.get().max(after_length.0));
 
         let distance = travel(
@@ -406,9 +218,9 @@ impl LyricView {
         change(None, || {
             for block in blocks.iter().filter(|block| added.contains(&block.index)) {
                 // Masuk dari tempat yang membuatnya sampai bersama baris yang lain.
-                let from = NSPoint::new(block.spot.x - distance.x, block.spot.y - distance.y);
+                let from = Point::new(block.spot.x - distance.x, block.spot.y - distance.y);
                 let from = if animated { from } else { block.spot };
-                block.place(from, layout.scale(block.slot), 0.0);
+                block.place(from, stack.scale(block.slot), 0.0);
                 self.strip.addSublayer(&block.layer);
             }
         });
@@ -421,13 +233,13 @@ impl LyricView {
             self.strip.setPosition(NSPoint::ZERO);
             for block in blocks.iter() {
                 let opacity = if block.slot == 0 { 1.0 } else { NEXT_OPACITY };
-                block.place(block.spot, layout.scale(block.slot), opacity);
+                block.place(block.spot, stack.scale(block.slot), opacity);
             }
             for block in &old {
-                let NSPoint { x, y } = block.spot;
+                let Point { x, y } = block.spot;
                 block
                     .layer
-                    .setPosition(NSPoint::new(x + distance.x, y + distance.y));
+                    .setPosition(above_zero(Point::new(x + distance.x, y + distance.y)));
                 block.layer.setOpacity(0.0);
             }
         });
@@ -437,7 +249,7 @@ impl LyricView {
             block.show_meaning(visible, animated && !is_new);
         }
         // Yang diganti di tempat tidak bergulir, jadi langsung hilang supaya tidak menumpuk.
-        if animated && distance != NSPoint::ZERO {
+        if animated && distance != Point::ZERO {
             let now = Instant::now();
             let mut leaving = self.leaving.borrow_mut();
             leaving.extend(old.into_iter().map(|block| (block, now)));
@@ -445,18 +257,8 @@ impl LyricView {
     }
 
     fn pan(&self, style: &Style, progress: f64) {
-        let target = {
-            let blocks = self.blocks.borrow();
-            let scale = if style.smaller_next { NEXT_SCALE } else { 1.0 };
-            match &**blocks {
-                [first, rest @ ..] if first.slot == 0 && !style.shrinks() => {
-                    let next = rest.first().map(|next| next.width() * scale);
-                    let window = self.frame.get().size.width;
-                    pan(first.width(), next, style.side_gap(), window, progress)
-                }
-                _ => 0.0,
-            }
-        };
+        let window = self.frame.get().size.width;
+        let target = style.pan(spans(&self.blocks.borrow()), window, progress);
         if self.panned.replace(target) == target {
             return;
         }
@@ -470,35 +272,16 @@ impl LyricView {
     }
 }
 
-/// Lebar dan tinggi semua baris yang tampil.
-fn length(style: &Style, layout: Layout, blocks: &[Block]) -> (f64, f64) {
-    let ends = blocks.iter().map(|block| {
-        let width = block.width() * layout.scale(block.slot);
-        match style.roll {
-            Roll::Up => width,
-            Roll::Left => block.spot.x + width,
-        }
-    });
-    let height = style.height(layout.pinyin, layout.meaning);
-    (ends.fold(0.0, f64::max), height)
+/// Slot, lebar, dan letak setiap baris.
+fn spans(blocks: &[Block]) -> impl Iterator<Item = (usize, f64, Point)> {
+    blocks
+        .iter()
+        .map(|block| (block.slot, block.width(), block.spot))
 }
 
-/// Geseran saat tidak ada baris yang tetap tampil, ke baris sesudahnya dan ke baris sebelumnya: baris
-/// yang baru menyambung tepat setelah atau sebelum yang lama.
-fn distances(style: &Style, old: (f64, f64), new: (f64, f64)) -> (NSPoint, NSPoint) {
-    match style.roll {
-        Roll::Up => {
-            let y = style.align(new.1 + NEXT_GAP * style.font_size);
-            (NSPoint::new(0.0, y), NSPoint::new(0.0, -y))
-        }
-        Roll::Left => {
-            let far = |width: f64| style.align(width + style.side_gap());
-            (
-                NSPoint::new(-far(old.0), 0.0),
-                NSPoint::new(far(new.0), 0.0),
-            )
-        }
-    }
+/// Di layer, y bertambah ke atas.
+fn above_zero(Point { x, y }: Point) -> NSPoint {
+    NSPoint::new(x, -y)
 }
 
 /// Gambar satu baris lirik: teks dan pinyin, lalu artinya di bawahnya. Titik asal layer berada di
@@ -507,7 +290,7 @@ fn distances(style: &Style, old: (f64, f64), new: (f64, f64)) -> (NSPoint, NSPoi
 struct Block {
     index: usize,
     slot: usize,
-    spot: NSPoint,
+    spot: Point,
     /// Baru saja naik dari slot di bawahnya.
     promoted: bool,
     line: Line,
@@ -530,7 +313,7 @@ impl Block {
         Self {
             index: shown.index,
             slot: shown.slot,
-            spot: NSPoint::ZERO,
+            spot: Point::ZERO,
             promoted: false,
             line: Line {
                 meaning: None,
@@ -569,8 +352,8 @@ impl Block {
         }
     }
 
-    fn place(&self, position: NSPoint, scale: f64, opacity: f32) {
-        self.layer.setPosition(position);
+    fn place(&self, position: Point, scale: f64, opacity: f32) {
+        self.layer.setPosition(above_zero(position));
         self.layer.setAffineTransform(scaling(scale));
         self.layer.setOpacity(opacity);
     }
@@ -705,166 +488,4 @@ impl Row {
 fn attributes(pairs: &[(&NSString, &AnyObject)]) -> Retained<NSDictionary<NSString, AnyObject>> {
     let (keys, values): (Vec<_>, Vec<_>) = pairs.iter().copied().unzip();
     NSDictionary::from_slices(&keys, &values)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn style(roll: Roll, smaller_next: bool) -> Style {
-        let settings = Settings {
-            common: notch_tail_core::settings::Settings {
-                roll,
-                smaller_next,
-                ..Default::default()
-            },
-            ..Settings::default()
-        };
-        Style::new(&settings, 20.0, 400.0, 2, false, 2.0)
-    }
-
-    /// Kotak sebuah baris: kiri, atas, kanan, bawah.
-    type Bounds = [f64; 4];
-
-    fn bounds(style: &Style, spot: NSPoint, width: f64, height: f64, scale: f64) -> Bounds {
-        let (width, height) = (width * scale, height * scale * style.font_size);
-        let left = match style.roll {
-            Roll::Up => spot.x - width / 2.0,
-            Roll::Left => spot.x,
-        };
-        [left, -spot.y, left + width, -spot.y + height]
-    }
-
-    fn overlap(a: Bounds, b: Bounds) -> bool {
-        // Letaknya dibulatkan ke piksel, jadi boleh bersentuhan.
-        let slack = 1.0;
-        a[0] + slack < b[2] && b[0] + slack < a[2] && a[1] + slack < b[3] && b[1] + slack < a[3]
-    }
-
-    #[test]
-    fn slots_follow_each_other_without_overlapping() {
-        for (pinyin, meaning, next_scale) in [
-            (false, false, NEXT_SCALE),
-            (true, false, NEXT_SCALE),
-            (false, true, NEXT_SCALE),
-            (true, true, NEXT_SCALE),
-            (true, true, 1.0),
-        ] {
-            let layout = Layout {
-                pinyin,
-                meaning,
-                next_scale,
-            };
-            assert_eq!(layout.top(0), 0.0);
-            let mut bottom = layout.height(0);
-            for slot in 1..4 {
-                assert!((layout.top(slot) - bottom - NEXT_GAP).abs() < 1e-9);
-                bottom = layout.top(slot) + layout.next_height();
-                assert!((layout.height(slot) - bottom).abs() < 1e-9);
-            }
-        }
-    }
-
-    /// Memeriksa setiap baris di sepanjang guliran, bukan hanya sebelum dan sesudahnya.
-    #[test]
-    fn rolling_lines_never_overlap() {
-        let widths = [300.0, 120.0, 390.0, 80.0, 250.0, 310.0, 40.0, 200.0];
-        for (roll, smaller) in [
-            (Roll::Up, false),
-            (Roll::Up, true),
-            (Roll::Left, false),
-            (Roll::Left, true),
-        ] {
-            let style = style(roll, smaller);
-            let layout = style.layout(true, true);
-            let lines = |first: usize| {
-                let slots = (0..3).map(|slot| (slot, widths[first + slot]));
-                let spots = style.spots(layout, slots);
-                (first..first + 3).zip(spots).collect::<Vec<Placed>>()
-            };
-            let reach = |first: usize| {
-                let widths = widths[first..first + 3].iter().enumerate();
-                let total: f64 = widths.map(|(slot, width)| width * layout.scale(slot)).sum();
-                (total + 2.0 * style.side_gap(), style.height(true, true))
-            };
-            // Maju satu baris, mundur satu baris, lalu melompat jauh ke dua arah.
-            for (from, to) in [(0, 1), (1, 0), (0, 5), (5, 0), (0, 2)] {
-                let (old, new) = (lines(from), lines(to));
-                let distance = travel(&old, &new, distances(&style, reach(from), reach(to)));
-                let place = |lines: &[Placed], index| {
-                    let slot = lines.iter().position(|(other, _)| *other == index)?;
-                    Some((lines[slot].1, slot))
-                };
-                for step in 0..=10 {
-                    let t = f64::from(step) / 10.0;
-                    let mix = |a: f64, b: f64| a + (b - a) * t;
-                    let shown: Vec<Bounds> = (0..widths.len())
-                        .filter_map(|index| {
-                            let (before, after) = (place(&old, index), place(&new, index));
-                            let (a, b, scales, spoken) = match (before, after) {
-                                (Some((a, from)), Some((b, to))) => {
-                                    (a, b, (layout.scale(from), layout.scale(to)), from == 0)
-                                }
-                                (Some((a, slot)), None) => {
-                                    let b = NSPoint::new(a.x + distance.x, a.y + distance.y);
-                                    (a, b, (layout.scale(slot), layout.scale(slot)), slot == 0)
-                                }
-                                (None, Some((b, slot))) => {
-                                    let a = NSPoint::new(b.x - distance.x, b.y - distance.y);
-                                    (a, b, (layout.scale(slot), layout.scale(slot)), slot == 0)
-                                }
-                                (None, None) => return None,
-                            };
-                            // Arti baris yang turun lagi langsung hilang.
-                            let demoted = matches!((before, after), (Some((_, 0)), Some(_)));
-                            let meaning = spoken && !demoted;
-                            let height = if meaning {
-                                layout.height(0)
-                            } else {
-                                line_height(true)
-                            };
-                            let spot = NSPoint::new(mix(a.x, b.x), mix(a.y, b.y));
-                            let scale = mix(scales.0, scales.1);
-                            Some(bounds(&style, spot, widths[index], height, scale))
-                        })
-                        .collect();
-                    for (index, &line) in shown.iter().enumerate() {
-                        for &other in &shown[index + 1..] {
-                            assert!(
-                                !overlap(line, other),
-                                "{roll:?} {smaller} {from} ke {to} di {t}: {line:?} dan {other:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn upcoming_lines_are_to_the_right_when_rolling_left() {
-        let style = style(Roll::Left, false);
-        let layout = style.layout(true, false);
-        let spots = style.spots(layout, [(0, 100.0), (1, 200.0)].into_iter());
-        assert_eq!(spots[0], NSPoint::ZERO);
-        assert_eq!(spots[1], NSPoint::new(100.0 + style.side_gap(), 0.0));
-        // Semuanya di satu baris, jadi tingginya tidak bergantung pada banyaknya baris.
-        let single = Style {
-            next_lines: 0,
-            ..style.clone()
-        };
-        assert_eq!(style.height(true, true), single.height(true, true));
-    }
-
-    #[test]
-    fn long_lines_pan_until_their_end_is_visible() {
-        assert_eq!(pan(200.0, Some(100.0), 30.0, 400.0, 0.5), 0.0, "sudah muat");
-        let at = |progress| pan(600.0, Some(300.0), 30.0, 400.0, progress);
-        assert_eq!(at(0.0), 0.0);
-        assert_eq!(at(0.25), 0.0, "diam dulu supaya awalnya terbaca");
-        assert!(at(0.5) > 0.0 && at(0.5) < at(0.85));
-        assert_eq!(at(0.85), 600.0 + 30.0 + 100.0 - 400.0);
-        assert_eq!(at(1.0), at(0.85));
-        assert_eq!(pan(600.0, None, 30.0, 400.0, 1.0), 200.0);
-    }
 }

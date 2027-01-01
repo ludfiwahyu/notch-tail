@@ -1,0 +1,103 @@
+//! Sampul album sebagai piksel, dibaca dengan Windows Imaging Component.
+
+pub use notch_tail_core::features::music::artwork::Artwork;
+
+use notch_tail_core::features::music::artwork::readable;
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::core::Result;
+
+/// Sisi sampul paling besar, cukup untuk notch yang terbuka di skala 200%.
+const LARGEST_SIDE: u32 = 384;
+
+/// Sampul yang siap ditampilkan.
+pub struct Picture {
+    /// Biru, hijau, merah, dan alfa.
+    pub pixels: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Merah, hijau, biru, masing-masing 0 sampai 1.
+    pub tint: [f64; 3],
+}
+
+/// `None` bila datanya bukan gambar.
+pub fn decode(data: &[u8]) -> Option<Picture> {
+    let (pixels, width, height) = read(data).ok()?;
+    let tint = readable(average(&pixels)?);
+    Some(Picture {
+        pixels,
+        width,
+        height,
+        tint,
+    })
+}
+
+fn read(data: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
+    // SAFETY: `data` hidup lebih lama daripada stream yang membacanya, dan panjang `pixels` ikut
+    // dikirim ke fungsi yang mengisinya.
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = factory.CreateStream()?;
+        stream.InitializeFromMemory(data)?;
+        let decoder = factory.CreateDecoderFromStream(
+            &stream,
+            std::ptr::null(),
+            WICDecodeMetadataCacheOnDemand,
+        )?;
+        let frame = decoder.GetFrame(0)?;
+        let (mut width, mut height) = (0, 0);
+        frame.GetSize(&mut width, &mut height)?;
+        let scale = (f64::from(LARGEST_SIDE) / f64::from(width.max(height))).min(1.0);
+        let shrink = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+        let (width, height) = (shrink(width), shrink(height));
+        let scaler = factory.CreateBitmapScaler()?;
+        scaler.Initialize(&frame, width, height, WICBitmapInterpolationModeFant)?;
+        let converter = factory.CreateFormatConverter()?;
+        converter.Initialize(
+            &scaler,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        converter.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
+        Ok((pixels, width, height))
+    }
+}
+
+/// Warna rata-rata. `None` bila gambarnya tembus pandang seluruhnya.
+fn average(pixels: &[u8]) -> Option<[f64; 3]> {
+    let mut total = [0u64; 4];
+    for pixel in pixels.as_chunks::<4>().0 {
+        for (sum, value) in total.iter_mut().zip(pixel) {
+            *sum += u64::from(*value);
+        }
+    }
+    let [blue, green, red, alpha] = total.map(|sum| sum as f64);
+    (alpha > 0.0).then(|| [red, green, blue].map(|sum| sum / alpha))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::init_mta;
+
+    #[test]
+    fn averages_every_pixel() {
+        init_mta().unwrap();
+        // BMP 24 bit berukuran 2x1: merah lalu biru, ditulis sebagai biru-hijau-merah.
+        let mut bmp = b"BM".to_vec();
+        for value in [62, 0, 54, 40, 2, 1, 1 | 24 << 16, 0, 8, 2835, 2835, 0, 0u32] {
+            bmp.extend(value.to_le_bytes());
+        }
+        bmp.extend([0, 0, 255, 255, 0, 0, 0, 0]);
+        let picture = decode(&bmp).expect("BMP terbaca");
+        assert_eq!((picture.width, picture.height), (2, 1));
+        assert_eq!(picture.tint, readable([0.5, 0.0, 0.5]));
+        assert!(decode(b"bukan gambar").is_none());
+        assert!(decode(b"").is_none());
+    }
+}
