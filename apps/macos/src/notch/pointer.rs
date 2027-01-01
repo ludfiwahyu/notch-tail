@@ -130,7 +130,7 @@ impl Notch {
 
     /// Notch sedikit mengikuti gerakan yang belum selesai.
     pub(super) fn show_progress(&self, progress: f64, open: bool) {
-        if let Some(layer) = self.view.layer() {
+        if let Some(layer) = self.stage.layer() {
             let (bounds, anchor) = (layer.bounds().size, layer.anchorPoint());
             let scale = gesture::scale(progress);
             let transform = scaled(bounds, anchor, scale);
@@ -146,10 +146,15 @@ impl Notch {
     }
 }
 
-/// Tepi atas layar yang memunculkan lagi notch yang tidak terlihat.
+/// Tepi atas layar yang memunculkan lagi notch yang tidak terlihat. Notch yang melayang tidak punya
+/// tepi yang mudah diraih, jadi seluruh tempatnya dipakai.
 fn hidden_area(look: Look) -> Rect {
+    let area = look.layout.hover_area();
+    if look.layout.floats {
+        return area;
+    }
     Rect {
         height: HIDDEN_HEIGHT,
-        ..look.layout.hover_area()
+        ..area
     }
 }

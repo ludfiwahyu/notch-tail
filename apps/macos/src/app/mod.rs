@@ -126,6 +126,8 @@ define_class!(
                     preferences.is_some_and(|preferences| preferences.has_old_tabs(&state.tabs));
                 let settings = ivars.settings.borrow();
                 let unlocked = shortcuts::is_held(&settings.unlock);
+                // Hanya jendela pengaturan dan editor lirik yang bisa menjadi jendela utama.
+                let in_use = NSApplication::sharedApplication(self.mtm()).mainWindow();
                 for (index, notch) in notches.iter().enumerate() {
                     let display = notch.display().unwrap_or_default();
                     // Lirik yang melayang tidak ada di notch, jadi notch-nya tidak perlu terbuka.
@@ -139,6 +141,7 @@ define_class!(
                         hidden: self.is_hidden(&display, &state, &settings),
                         front: self.front(&display),
                         unlocked,
+                        in_use: in_use.as_deref(),
                     };
                     notch.update(&state, &settings, around, icon);
                     lists_changed |= settings.calendar && notch.calendar.follow();
@@ -689,6 +692,9 @@ impl Controller {
             (old, settings.clone())
         };
         self.apply_settings();
+        for notch in &*ivars.notches.borrow() {
+            notch.show_change();
+        }
         // Notch memperlihatkan contoh untuk pengaturan yang hasilnya tidak selalu tampil.
         match new.sample_since(&old) {
             Some(Sample::Title) => self.first_notch().show_title(),

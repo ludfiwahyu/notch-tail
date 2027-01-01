@@ -11,7 +11,7 @@ use notch_tail_core::features::mirror::Failure;
 use notch_tail_core::features::music::sync::{self, Lyrics, State};
 use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
 use notch_tail_core::notch::closed::{TitlePlace, title_place};
-use notch_tail_core::notch::geometry::{self, notice_sides};
+use notch_tail_core::notch::geometry::{self, Size, notice_sides};
 use tempfile::TempDir;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -20,8 +20,10 @@ use windows::Win32::Graphics::Gdi::{
     DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow};
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, PW_RENDERFULLCONTENT};
-use windows::core::init_mta;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, PW_RENDERFULLCONTENT, WINDOW_EX_STYLE, WS_POPUP,
+};
+use windows::core::{init_mta, w};
 
 use super::*;
 use crate::features::battery::Battery;
@@ -29,12 +31,18 @@ use crate::features::{music, shelf};
 use crate::settings::{
     self, Color, Lock, LyricPlace, MAX_NEXT_LINES, PeekStyle, PlayerStyle, Roll, Source, Weight,
 };
+use crate::utils::window::{Handler, Window};
 
 const SCREEN: RECT = RECT {
     left: 0,
     top: 0,
     right: 1920,
     bottom: 1080,
+};
+/// Layar itu tanpa taskbar-nya.
+const WORK: RECT = RECT {
+    bottom: 1032,
+    ..SCREEN
 };
 const LRC: &str = "[00:00.00]今天的天气很好\n[00:20.00]我们一起去海边唱歌\n[00:40.00]繁體字夢想飛翔\n[00:50.00]Selesai";
 
@@ -213,7 +221,7 @@ impl Scenery {
         let shelf = Rc::new(Shelf::load(kept.path().join("shelf.toml")));
         let (state, _commands) = start(platform, folder, waits);
         let panel = Panel::new(Box::new(|_, _, _| None)).unwrap();
-        let place = Place::new(SCREEN, dpi, &settings::defaults(), tallest_lyrics());
+        let place = Self::place(&settings::defaults(), dpi);
         let mut notch = Notch::new(panel, shelf).unwrap();
         notch.place = Some(place.clone());
         notch.surface = Some(Surface::new(notch.panel.window, &place.extent()).unwrap());
@@ -223,6 +231,22 @@ impl Scenery {
             state,
             _shelf: kept,
         }
+    }
+
+    fn place(settings: &Settings, dpi: u32) -> Place {
+        Place::new(SCREEN, WORK, dpi, settings, tallest_lyrics())
+    }
+
+    /// Memindahkan notch ke tempat pilihan di pengaturan.
+    fn move_to(&mut self, settings: &Settings) {
+        let dpi = (self.place.pixels * 96.0) as u32;
+        self.place = Self::place(settings, dpi);
+        let place = Some(self.place.clone());
+        self.notch.move_to(place, settings).unwrap();
+    }
+
+    fn layout(&self) -> Layout {
+        self.notch.scene.as_ref().unwrap().look.layout
     }
 
     /// Gambarnya setelah semua animasi selesai.
@@ -243,10 +267,13 @@ impl Scenery {
         let surface = self.notch.surface.as_ref().unwrap();
         let drawn = surface.picture(|canvas| self.notch.paint(canvas, later));
         let (pixels, width) = drawn.unwrap();
+        let (x, y) = self.place.extent().origin;
+        let (scale, at) = (self.place.pixels, self.layout().at);
         Picture {
             pixels,
             width,
-            scale: self.place.pixels,
+            scale,
+            origin: (f64::from(x) + at.x * scale, f64::from(y) + at.y * scale),
         }
     }
 }
@@ -255,13 +282,18 @@ struct Picture {
     pixels: Vec<[u8; 4]>,
     width: usize,
     scale: f64,
+    /// Letak tengah tepi atas notch-nya, dalam piksel.
+    origin: (f64, f64),
 }
 
 impl Picture {
-    /// Biru, hijau, merah, dan alfa di titik itu. Titik asalnya di tengah tepi atas.
+    /// Biru, hijau, merah, dan alfa di titik itu. Titik asalnya di tengah tepi atas notch.
     fn at(&self, x: f64, y: f64) -> [u8; 4] {
-        let column = self.width as f64 / 2.0 + x * self.scale;
-        self.pixels[(y * self.scale) as usize * self.width + column as usize]
+        let (column, row) = (
+            self.origin.0 + x * self.scale,
+            self.origin.1 + y * self.scale,
+        );
+        self.pixels[row as usize * self.width + column as usize]
     }
 
     /// Ada piksel yang lebih terang daripada hitam di kotak itu.
@@ -292,6 +324,19 @@ impl Picture {
 }
 
 const AWAY: Point = Point::new(5_000.0, 5_000.0);
+
+/// Notch bisa diklik di titik itu. Tombol mouse yang sedang ditekan pengguna mengubah hasilnya, jadi
+/// ditunggu sampai dilepas.
+fn clickable(notch: &mut Notch, settings: &Settings, mouse: Point) -> bool {
+    loop {
+        notch.hover = Hover::new(Instant::now());
+        notch.follow_mouse(mouse, settings, false, Instant::now());
+        if !window::is_pressed() {
+            return notch.panel.is_clickable();
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
 
 /// Tempat gambar untuk dilihat sendiri.
 pub fn folder() -> PathBuf {
@@ -382,7 +427,10 @@ fn only_the_objects_are_dark_in_their_theme() {
 fn a_popup_opens_right_below_the_notch() {
     for (dpi, pixels) in [(96, 1.0), (144, 1.5)] {
         let mut scenery = Scenery::new(None, dpi);
-        let below = |scenery: &Scenery| scenery.notch.below().unwrap();
+        let below = |scenery: &Scenery| match scenery.notch.beside().unwrap() {
+            popup::Place::Beside { middle, below, .. } => (middle, below),
+            place => panic!("{place:?}"),
+        };
         let mut settings = settings::defaults();
         settings.shelf = true;
         scenery.picture(&settings, false, AWAY);
@@ -393,6 +441,51 @@ fn a_popup_opens_right_below_the_notch() {
         assert_eq!(open.0, closed.0);
         let height = f64::from(open.1 - SCREEN.top) / pixels;
         assert!(open.1 > closed.1 && height < 260.0, "{closed:?} {open:?}");
+    }
+}
+
+#[test]
+fn a_moved_notch_is_drawn_and_reached_where_the_user_wants_it() {
+    for dpi in [96, 144] {
+        let mut scenery = Scenery::new(Some(song(true)), dpi);
+        for (notch_x, notch_y) in [(50.0, 0.0), (0.0, 0.0), (100.0, 100.0), (30.0, 60.0)] {
+            let settings = Settings {
+                notch_x,
+                notch_y,
+                // Supaya sudut yang membulat benar-benar kosong.
+                shadow: false,
+                ..settings::defaults()
+            };
+            scenery.move_to(&settings);
+            for open in [false, true] {
+                let case = format!("{dpi} {notch_x} {notch_y} {open}");
+                let picture = scenery.picture(&settings, open, AWAY);
+                let layout = scenery.layout();
+                assert_eq!(layout.floats, notch_y > 0.0, "{case}");
+                let Size { width, height } = layout.body();
+                let (edge, middle) = (width / 2.0, height / 2.0);
+                let radius = if open { 20.0 } else { 7.0 };
+                let (left, right) = (radius - edge, edge - radius);
+                assert_eq!(picture.at(left, middle)[3], 255, "{case}: tepi kiri");
+                assert_eq!(picture.at(right, middle)[3], 255, "{case}: tepi kanan");
+                assert_eq!(picture.at(0.0, height - 2.0)[3], 255, "{case}: tepi bawah");
+                // Di tepi atas layar bentuknya melebar, dan yang melayang membulat ke dalam.
+                let corner = picture.at(6.0 - edge, 0.0)[3];
+                assert_eq!(corner == 0, layout.floats, "{case}: {corner}");
+                if !open {
+                    assert!(picture.has_ink(layout.art), "{case}: sampulnya");
+                }
+
+                let (notch, place) = (&scenery.notch, &scenery.place);
+                let inside = layout.at + Point::new(0.0, 10.0);
+                assert!(notch.accepts_lyrics(place.on_screen(inside)), "{case}");
+                // Lebih jauh dari daerah yang menerima seretan ke notch yang tertutup.
+                let outside = layout.at + Point::new(edge.max(210.0) + 5.0, 10.0);
+                assert!(!notch.accepts_lyrics(place.on_screen(outside)), "{case}");
+                let (_, lowest) = notch.lowest().unwrap();
+                assert_eq!(lowest == SCREEN.top, layout.floats, "{case}");
+            }
+        }
     }
 }
 
@@ -566,15 +659,6 @@ fn clicks_pass_through_the_notch_over_a_fullscreen_app() {
         Point::new(0.0, 5.0),
         Point::new(lyrics.x + lyrics.width / 2.0, lyrics.y + 5.0),
     ];
-    // Tombol mouse yang sedang ditekan pengguna mengubah hasilnya.
-    let clickable = |notch: &mut Notch, settings: &Settings, mouse| loop {
-        notch.hover = Hover::new(Instant::now());
-        notch.follow_mouse(mouse, settings, false, Instant::now());
-        if !window::is_pressed() {
-            break notch.panel.is_clickable();
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
     let notch = &mut scenery.notch;
     for mouse in places {
         assert!(clickable(notch, &settings, mouse), "tanpa layar penuh");
@@ -620,6 +704,50 @@ fn a_notch_opened_by_its_shortcut_can_be_used_in_a_game() {
     follow(notch, AWAY, 10);
     assert_eq!(follow(notch, AWAY, 11), (false, false));
     assert_eq!(follow(notch, inside, 20), (false, false), "terkunci lagi");
+}
+
+#[test]
+fn a_floating_notch_makes_way_for_the_window_in_use() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let middle = Settings {
+        notch_x: 50.0,
+        notch_y: 50.0,
+        ..settings::defaults()
+    };
+    let handler: Handler = Box::new(|_, _, _| None);
+    let used = Window::new(w!("Tes"), WS_POPUP, WINDOW_EX_STYLE::default(), handler).unwrap();
+    let used = Some(used.handle);
+    let (now, later) = (Instant::now(), Instant::now() + Duration::from_secs(5));
+    let behind = |scenery: &mut Scenery, in_use, now| {
+        let Scenery { notch, place, .. } = scenery;
+        notch.in_use = in_use;
+        notch.make_way(place, now);
+        notch.panel.behind()
+    };
+    assert_eq!(behind(&mut scenery, used, now), None, "di tempat biasa");
+    scenery.move_to(&middle);
+    assert_eq!(behind(&mut scenery, used, now), used);
+    scenery.notch.show_change(now);
+    assert_eq!(behind(&mut scenery, used, now), None, "baru diatur");
+    assert_eq!(behind(&mut scenery, used, later), used);
+    scenery.notch.menu_open = true;
+    assert_eq!(behind(&mut scenery, None, later), used, "popupnya terbuka");
+    scenery.notch.menu_open = false;
+    assert_eq!(behind(&mut scenery, None, later), None);
+}
+
+#[test]
+fn a_notch_does_not_take_the_mouse_from_the_window_it_makes_way_for() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = settings::defaults();
+    scenery.picture(&settings, false, AWAY);
+    let notch = &mut scenery.notch;
+    let inside = Point::new(0.0, 5.0);
+    for (yields, expected) in [(true, false), (false, true)] {
+        notch.yields = yields;
+        assert_eq!(clickable(notch, &settings, inside), expected);
+        assert_eq!(notch.hover.inside, expected);
+    }
 }
 
 /// Kursor bisa sedang berada di atas notch saat permainannya dibuka.
@@ -773,11 +901,18 @@ fn the_battery_is_shown_and_can_be_clicked_in_the_open_notch() {
     assert_eq!(scenery.notch.button_at(middle), Some(Action::Battery));
     let gear = home.header.last().unwrap().rect;
     assert!(gear.x < edge.x, "tombol pengaturan bergeser memberi tempat");
-    // Rinciannya terbuka tepat di bawahnya.
+    // Rinciannya terbuka tepat di bawahnya, atau di atasnya.
     scenery.notch.place = Some(scenery.place.clone());
-    let (x, y) = scenery.notch.below_battery().unwrap();
-    let below = scenery.place.locate(POINT { x, y });
-    assert_eq!(below, Point::new(middle.x, area.y + area.height));
+    let (x, above) = scenery.place.on_screen(Point::new(middle.x, area.y));
+    let (_, below) = scenery
+        .place
+        .on_screen(Point::new(middle.x, area.y + area.height));
+    let place = popup::Place::Beside {
+        middle: x,
+        above,
+        below,
+    };
+    assert_eq!(scenery.notch.beside_battery(), Some(place));
 }
 
 /// Menjalankan cermin dengan kamera palsu, sampai kameranya menjawab.
@@ -1397,10 +1532,60 @@ fn save_shelf() {
             pixels: stamp.pixels,
             width: stamp.width,
             scale: scenery.place.pixels,
+            origin: (0.0, 0.0),
         };
         stamp.save(&folder.join(format!("rak-dibawa-{scale}.bmp")));
         scenery.notch.tab = Tab::Player;
         save(&mut scenery, "tab-pemutar");
+    }
+}
+
+/// Cek manual: notch di beberapa tempat di satu layar, di atas taskbar yang lebih gelap.
+/// `cargo test -p notch-tail-windows save_spots -- --ignored --nocapture`
+#[test]
+#[ignore = "hanya menyimpan gambar untuk dilihat"]
+fn save_spots() {
+    let folder = folder();
+    let size = (SCREEN.right as usize, SCREEN.bottom as usize);
+    let corners = [(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (100.0, 100.0)];
+    let middles = [(50.0, 0.0), (50.0, 50.0), (50.0, 100.0), (20.0, 50.0)];
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    for (name, spots, open, backdrop) in [
+        ("tertutup-pojok", corners, false, Backdrop::Black),
+        ("tertutup-tengah", middles, false, Backdrop::Black),
+        ("tertutup-objek", middles, false, Backdrop::Objects),
+        ("terbuka-pojok", corners, true, Backdrop::Black),
+        ("terbuka-objek", corners, true, Backdrop::Objects),
+    ] {
+        let mut screen = vec![[210, 190, 170, 255]; size.0 * size.1];
+        screen[WORK.bottom as usize * size.0..].fill([120, 110, 100, 255]);
+        for (notch_x, notch_y) in spots {
+            let settings = Settings {
+                notch_x,
+                notch_y,
+                backdrop,
+                ..settings::defaults()
+            };
+            scenery.move_to(&settings);
+            let picture = scenery.picture(&settings, open, AWAY);
+            let RECT { left, top, .. } = scenery.place.window;
+            let start = top as usize * size.0 + left as usize;
+            for (row, line) in picture.pixels.chunks(picture.width).enumerate() {
+                let behind = &mut screen[start + row * size.0..][..picture.width];
+                for (pixel, own) in behind.iter_mut().zip(line) {
+                    let rest = u32::from(255 - own[3]);
+                    *pixel = [0, 1, 2, 3].map(|index| {
+                        let seen = u32::from(pixel[index]) * rest / 255;
+                        (u32::from(own[index]) + seen).min(255) as u8
+                    });
+                }
+            }
+        }
+        fs::write(
+            folder.join(format!("letak-{name}.bmp")),
+            bmp(&screen, size.0),
+        )
+        .unwrap();
     }
 }
 

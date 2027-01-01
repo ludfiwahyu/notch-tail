@@ -126,7 +126,7 @@ impl Notch {
             ..
         } = tick;
         let Look { layout, closed, .. } = look;
-        let (window, animated) = (place.window.size, !tick.reduce_motion);
+        let (window, animated) = (place.stage, !tick.reduce_motion);
         let text = settings.language.strings();
         let hud = self.hud.is_active(now);
         let meter = hud.then(|| meter(settings, layout, closed, place.notch));

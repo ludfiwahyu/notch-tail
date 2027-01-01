@@ -73,6 +73,11 @@ impl Preferences {
         self.frame.is_open()
     }
 
+    /// Jendelanya, selama dipakai.
+    pub fn in_use(&self) -> Option<HWND> {
+        self.frame.in_use()
+    }
+
     /// Keadaan notch yang harus diperlihatkan sekarang.
     pub fn preview(&self) -> Option<Preview> {
         let preview = self.view.borrow().preview();

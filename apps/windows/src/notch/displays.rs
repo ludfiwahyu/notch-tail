@@ -1,6 +1,8 @@
 //! Layar tempat notch tampil.
 
-use notch_tail_core::notch::geometry::{Point, Size, closed_size, notch_size, window_size};
+use notch_tail_core::notch::geometry::{
+    Point, Rect, Size, Spot, closed_size, largest_size, notch_size,
+};
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
@@ -23,6 +25,8 @@ pub struct Place {
     pub notch: Size,
     /// Notch yang tertutup, menurut pilihan pengguna.
     pub closed: Size,
+    /// Letak notch di layar itu, menurut pilihan pengguna.
+    pub spot: Spot,
     /// Letak jendelanya, dalam piksel.
     pub window: RECT,
     /// Piksel per poin.
@@ -30,70 +34,90 @@ pub struct Place {
 }
 
 impl Place {
-    /// `lyrics` adalah tinggi lirik paling banyak. Ukuran jendela tetap untuk semua pengaturan
-    /// lirik, supaya isinya tidak pernah bergeser.
-    pub fn new(screen: RECT, dpi: u32, settings: &Settings, lyrics: f64) -> Self {
+    /// `work` adalah layar tanpa taskbar-nya, dan `lyrics` tinggi lirik paling banyak. Ukuran
+    /// jendela tetap untuk semua pengaturan lirik, supaya isinya tidak pernah bergeser.
+    pub fn new(screen: RECT, work: RECT, dpi: u32, settings: &Settings, lyrics: f64) -> Self {
         let pixels = f64::from(dpi) / USUAL_DPI;
-        let width = f64::from(screen.right - screen.left) / pixels;
-        let real = notch_size(width, (0.0, 0.0), 0.0, 0.0);
+        let middle = middle(screen);
+        let points = |length: i32| f64::from(length) / pixels;
+        let whole = Size::new(
+            points(screen.right - screen.left),
+            points(screen.bottom - screen.top),
+        );
+        let free = Rect::new(
+            points(work.left - middle),
+            points(work.top - screen.top),
+            points(work.right - work.left),
+            points(work.bottom - work.top),
+        );
+        let real = notch_size(whole.width, (0.0, 0.0), 0.0, 0.0);
         let height = (settings.plain_height, settings.custom_plain_height);
         let closed = closed_size(real, false, 0.0, height);
         let notch = Size::new(real.width, real.height.max(closed.height));
-        let size = window_size(notch, lyrics);
-        // Lebar genap, supaya tengah notch tepat di batas piksel.
-        let half = (size.width * pixels / 2.0).ceil() as i32;
-        let middle = screen.left + (screen.right - screen.left) / 2;
+        let spot = Spot::new(whole, free, closed, settings.spot(), pixels);
+        let area = spot.window(largest_size(notch, lyrics));
+        // Sisa pembagian yang sangat kecil tidak menambah satu piksel.
+        let before = |length: f64| (length * pixels + 1e-6).floor() as i32;
+        let after = |length: f64| (length * pixels - 1e-6).ceil() as i32;
         Self {
             screen,
             notch,
             closed,
+            spot,
             window: RECT {
-                left: middle - half,
-                top: screen.top,
-                right: middle + half,
-                bottom: screen.top + (size.height * pixels).ceil() as i32,
+                left: (middle + before(area.x)).max(screen.left),
+                top: screen.top + before(area.y),
+                right: (middle + after(area.x + area.width)).min(screen.right),
+                bottom: (screen.top + after(area.y + area.height)).min(screen.bottom),
             },
             pixels,
         }
     }
 
-    /// Ukuran gambarnya. Titik asalnya di tengah tepi atas.
+    /// Ukuran gambarnya. Titik asalnya di tengah tepi atas layar, seperti `Layout::at`.
     pub fn extent(&self) -> Extent {
-        let (width, height) = (
-            self.window.right - self.window.left,
-            self.window.bottom - self.window.top,
-        );
+        let RECT {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.window;
         Extent {
-            width: width as u32,
-            height: height as u32,
-            origin: width / 2,
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+            origin: (middle(self.screen) - left, self.screen.top - top),
             pixels: self.pixels,
         }
     }
 
-    /// Titik di `notch::geometry` menjadi titik di layar.
+    /// Titik yang dihitung dari tengah tepi atas layar menjadi piksel di layar.
     pub fn on_screen(&self, point: Point) -> (i32, i32) {
-        let middle = f64::from(self.window.left + self.window.right) / 2.0;
         (
-            (middle + point.x * self.pixels).round() as i32,
-            self.window.top + (point.y * self.pixels).round() as i32,
+            middle(self.screen) + (point.x * self.pixels).round() as i32,
+            self.screen.top + (point.y * self.pixels).round() as i32,
         )
     }
 
-    /// Titik di layar menjadi titik di `notch::geometry`.
+    /// Kebalikan `on_screen`.
     pub fn locate(&self, point: POINT) -> Point {
-        let middle = f64::from(self.window.left + self.window.right) / 2.0;
         Point::new(
-            (f64::from(point.x) - middle) / self.pixels,
-            f64::from(point.y - self.window.top) / self.pixels,
+            f64::from(point.x - middle(self.screen)) / self.pixels,
+            f64::from(point.y - self.screen.top) / self.pixels,
         )
     }
+}
+
+/// Tengah layar, yang tepat di batas piksel.
+fn middle(screen: RECT) -> i32 {
+    screen.left + (screen.right - screen.left) / 2
 }
 
 /// Layar yang terpasang: layar utama lebih dulu.
 struct Screen {
     name: String,
     frame: RECT,
+    /// Tanpa taskbar.
+    work: RECT,
     dpi: u32,
     primary: bool,
 }
@@ -101,7 +125,8 @@ struct Screen {
 /// Layar yang menampilkan notch menurut pengaturan. Kosong bila layar pilihannya dicabut.
 pub fn places(settings: &Settings, lyrics: f64) -> Vec<Place> {
     let screens = screens();
-    let place = |screen: &Screen| Place::new(screen.frame, screen.dpi, settings, lyrics);
+    let place =
+        |screen: &Screen| Place::new(screen.frame, screen.work, screen.dpi, settings, lyrics);
     if settings.all_displays {
         return screens.iter().map(place).collect();
     }
@@ -171,6 +196,7 @@ fn describe(monitor: HMONITOR) -> Option<Screen> {
     Some(Screen {
         name: String::from_utf16_lossy(name),
         frame: info.monitorInfo.rcMonitor,
+        work: info.monitorInfo.rcWork,
         dpi,
         primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
     })
@@ -180,6 +206,7 @@ fn describe(monitor: HMONITOR) -> Option<Screen> {
 mod tests {
     use super::*;
     use crate::settings;
+    use notch_tail_core::notch::geometry::{Below, Layout, Sides, window_size};
 
     fn screen(left: i32, top: i32, width: i32, height: i32) -> RECT {
         RECT {
@@ -199,13 +226,15 @@ mod tests {
         ];
         for frame in screens {
             for dpi in [96, 120, 144, 192] {
-                let place = Place::new(frame, dpi, &settings::defaults(), 200.0);
+                let place = Place::new(frame, frame, dpi, &settings::defaults(), 200.0);
                 let middle = f64::from(frame.left + frame.right) / 2.0;
                 let window = place.window;
                 assert_eq!(f64::from(window.left + window.right) / 2.0, middle);
                 assert_eq!(window.top, frame.top, "menempel di tepi atas");
                 let scale = f64::from(dpi) / 96.0;
-                let width = window_size(place.notch, 200.0).width * scale;
+                // Di layar yang sempit, jendelanya selebar layarnya.
+                let width = (window_size(place.notch, 200.0).width * scale)
+                    .min(f64::from(frame.right - frame.left));
                 let extra = f64::from(window.right - window.left) - width;
                 assert!((0.0..2.0).contains(&extra), "{dpi}: kelebihan {extra}");
                 let corner = POINT {
@@ -224,13 +253,53 @@ mod tests {
                 custom_plain_height: height,
                 ..settings::defaults()
             };
-            let place = Place::new(screen(0, 0, 1920, 1080), 96, &settings, 200.0);
+            let frame = screen(0, 0, 1920, 1080);
+            let place = Place::new(frame, frame, 96, &settings, 200.0);
             (place.closed.height, place.notch.height)
         };
         assert_eq!(height(32.0), (32.0, 32.0));
         assert_eq!(height(40.0), (40.0, 40.0));
         // Isi notch yang terbuka tetap punya tempat untuk header-nya.
         assert_eq!(height(16.0), (16.0, 24.0));
+    }
+
+    #[test]
+    fn a_moved_notch_has_its_window_around_it() {
+        // Layar di kiri layar utama, dengan taskbar di bawahnya.
+        let frame = screen(-1920, 200, 1920, 1080);
+        let work = screen(-1920, 200, 1920, 1032);
+        for dpi in [96, 120, 144] {
+            let place = |across, down| {
+                let settings = Settings {
+                    notch_x: across,
+                    notch_y: down,
+                    ..settings::defaults()
+                };
+                Place::new(frame, work, dpi, &settings, 100.0)
+            };
+            let usual = place(50.0, 0.0).window;
+            let RECT { left, top, .. } = place(0.0, 0.0).window;
+            assert_eq!((left, top), (frame.left, frame.top), "pojok kiri atas");
+            let low = place(100.0, 100.0);
+            let RECT {
+                left, top, right, ..
+            } = low.window;
+            assert!(right == frame.right && left > usual.left && top > usual.top);
+            // Bayangannya boleh di atas taskbar, tetapi notch-nya tidak.
+            let closed = Layout::closed(low.closed, Sides::Empty, Below::Nothing);
+            let at = low.spot.settle(closed).at;
+            let (x, bottom) = low.on_screen(Point::new(at.x, at.y + closed.height));
+            assert!(bottom <= work.bottom && bottom > work.bottom - 20);
+            assert!(x < frame.right && x > frame.right - 300);
+            // Gambar, mouse, dan jendelanya memakai titik yang sama.
+            assert_eq!(low.locate(POINT { x, y: bottom }).y, at.y + closed.height);
+            let origin = low.extent().origin;
+            assert_eq!(
+                (left + origin.0, top + origin.1),
+                (-960, 200),
+                "tengah tepi atas layar"
+            );
+        }
     }
 
     #[test]

@@ -325,7 +325,7 @@ mod tests {
         let extent = Extent {
             width: 400,
             height: 200,
-            origin: 0,
+            origin: (0, 0),
             pixels: 1.0,
         };
         let surface = Surface::behind_children(parent.handle, &extent).unwrap();

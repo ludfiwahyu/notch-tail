@@ -771,8 +771,11 @@ impl App {
             preferences.and_then(Preferences::preview)
         };
         let unlocked = shortcuts::is_held(&settings.unlock);
+        let in_use = preferences.and_then(Preferences::in_use);
+        let in_use = in_use.or_else(|| self.editor().and_then(|editor| editor.in_use()));
         let updated = notches.iter_mut().try_for_each(|notch| {
             notch.unlocked = unlocked;
+            notch.in_use = in_use;
             notch.menu_open = popup.is_some();
             notch.preview = preview;
             notch.update(&self.sync.lock().unwrap(), &settings, now)
@@ -841,9 +844,9 @@ impl App {
                 }
             }
             Action::Battery => {
-                let below = self.with_notch(|notch| notch.below_battery());
-                if let Some((x, y)) = below {
-                    self.open_popup(Topic::Battery, Place::Top(x, y));
+                let place = self.with_notch(|notch| notch.beside_battery());
+                if let Some(place) = place {
+                    self.open_popup(Topic::Battery, place);
                 }
             }
             Action::OpenPlayer => {
@@ -1029,12 +1032,16 @@ impl App {
                 settings.switch_display,
                 settings.hide_in_recordings,
                 (settings.plain_height, settings.custom_plain_height),
+                settings.spot(),
             )
         };
         if screens(&old) != screens(&new) {
             self.screens_changed.set(true);
         }
         let now = Instant::now();
+        for notch in &*self.notches.borrow() {
+            notch.show_change(now);
+        }
         match new.sample_since(&old) {
             Some(Sample::Title) => self.with_notch(|notch| notch.show_title(now)),
             Some(Sample::Level) => {
@@ -1062,7 +1069,7 @@ impl App {
             return;
         }
         let place = editor.map_or_else(
-            || self.below_notch(),
+            || self.beside_notch(),
             |editor| {
                 let (x, y) = editor.question_place();
                 Place::Top(x, y)
@@ -1071,11 +1078,13 @@ impl App {
         self.open_popup(Topic::Discard(track_id), place);
     }
 
-    /// Tempat popup di bawah notch.
-    fn below_notch(&self) -> Place {
-        let below = self.with_notch(|notch| notch.below());
-        let (x, y) = below.unwrap_or_else(window::cursor);
-        Place::Top(x, y)
+    /// Tempat popup di bawah atau di atas notch.
+    fn beside_notch(&self) -> Place {
+        let place = self.with_notch(|notch| notch.beside());
+        place.unwrap_or_else(|| {
+            let (x, y) = window::cursor();
+            Place::Top(x, y)
+        })
     }
 
     /// Mencari lirik tanpa memakai yang sudah disimpan.

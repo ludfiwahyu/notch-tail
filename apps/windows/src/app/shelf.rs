@@ -84,7 +84,7 @@ impl App {
         let text = self.settings.borrow().language.strings();
         self.open_popup(
             Topic::Failure(text.shelf_failures[failure]),
-            self.below_notch(),
+            self.beside_notch(),
         );
     }
 
@@ -260,7 +260,7 @@ impl App {
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let form = Form::new(name.into_owned(), images::formats());
-        self.open_popup(Topic::Convert(path, form), self.below_notch());
+        self.open_popup(Topic::Convert(path, form), self.beside_notch());
     }
 
     /// Pilihan di pertanyaan itu berubah, atau gambarnya mulai diubah.

@@ -106,6 +106,20 @@ pub fn cursor() -> (i32, i32) {
     read.map_or((i32::MIN / 2, i32::MIN / 2), |()| (point.x, point.y))
 }
 
+/// Kursor berada di dalam `area`, dalam piksel layar.
+pub fn has_cursor(area: RECT) -> bool {
+    let (x, y) = cursor();
+    (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y)
+}
+
+/// Daerah jendela itu dalam piksel layar. Kosong bila jendelanya sudah tidak ada.
+pub fn area(window: HWND) -> RECT {
+    let mut area = RECT::default();
+    // SAFETY: `area` hidup selama ditulis.
+    let read = unsafe { GetWindowRect(window, &mut area) };
+    read.map_or_else(|_| RECT::default(), |()| area)
+}
+
 /// Tombol keyboard atau mouse itu sedang ditahan, di aplikasi mana pun.
 pub fn is_held(key: VIRTUAL_KEY) -> bool {
     // SAFETY: fungsinya hanya membaca keadaan tombol.

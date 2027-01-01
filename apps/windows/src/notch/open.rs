@@ -266,10 +266,14 @@ impl Notch {
         self.dirty |= self
             .open_lyrics
             .show(&self.writer, &style, &Content::default(), 0.0, now)?;
+        let layout = Layout {
+            big_corners: settings.big_corners,
+            ..Layout::open(place.notch, Body::Shelf, columns, 0.0)
+        };
         let [tile, _] = shelf(place.notch);
-        let (left, top) = place.on_screen(Point::new(tile.x, tile.y));
-        let (right, bottom) =
-            place.on_screen(Point::new(tile.x + tile.width, tile.y + tile.height));
+        let corner = place.spot.settle(layout).at + Point::new(tile.x, tile.y);
+        let (left, top) = place.on_screen(corner);
+        let (right, bottom) = place.on_screen(corner + Point::new(tile.width, tile.height));
         self.landing.share.set(RECT {
             left,
             top,
@@ -302,10 +306,6 @@ impl Notch {
             mirror: None,
             message: (Rect::default(), ""),
             note: (Rect::default(), ""),
-        };
-        let layout = Layout {
-            big_corners: settings.big_corners,
-            ..Layout::open(place.notch, Body::Shelf, columns, 0.0)
         };
         Ok((layout, home))
     }

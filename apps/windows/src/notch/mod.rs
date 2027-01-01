@@ -32,6 +32,7 @@ use windows::core::{Result, init_sta};
 use crate::components::button::icons;
 use crate::components::marquee::Marquee;
 use crate::components::panel::Panel;
+use crate::components::popup;
 use crate::components::scrubber::value_at;
 use crate::features::battery;
 use crate::features::hud::{Hud, Kind};
@@ -69,6 +70,8 @@ const GLOW_RADIUS: f64 = 32.0;
 const NO_TINT: [f64; 3] = [0.65; 3];
 /// Notch yang dibuka lewat pintasan menutup lagi setelah ini, kecuali kursor ada di atasnya.
 const SHORTCUT_DURATION: Duration = Duration::from_secs(3);
+/// Setelah pengaturannya diubah, notch tetap di depan jendela pengaturan selama ini.
+const CHANGE_DURATION: Duration = Duration::from_secs(1);
 /// Jarak gulir satu gerigi roda mouse untuk membuka dan menutup notch, dalam poin.
 const WHEEL_STEP: f64 = 100.0;
 /// Sisi ikon aplikasi pemutar dalam piksel, cukup untuk skala 200%.
@@ -205,6 +208,13 @@ pub struct Notch {
     pub unlocked: bool,
     /// Menunya sedang terbuka, jadi notch yang terbuka tidak ditutup.
     pub menu_open: bool,
+    /// Jendela pengaturan atau editor lirik yang sedang dipakai. Notch yang melayang mengalah
+    /// padanya.
+    pub in_use: Option<HWND>,
+    /// Kursor berada di atas jendela itu.
+    yields: bool,
+    /// Pengaturannya baru saja diubah, jadi hasilnya harus terlihat.
+    changed: Brief,
     /// Yang diperlihatkan selama jendela pengaturan terbuka.
     pub preview: Option<Preview>,
     playing: Linger,
@@ -267,6 +277,9 @@ impl Notch {
             summoned: false,
             unlocked: false,
             menu_open: false,
+            in_use: None,
+            yields: false,
+            changed: Brief::default(),
             preview: None,
             playing: Linger::default(),
             singing: Linger::default(),
@@ -329,8 +342,19 @@ impl Notch {
     /// Gambar item yang terpilih, untuk di bawah kursor selama dibawa.
     pub fn stamp(&self) -> Option<Stamp> {
         let (surface, place) = (self.surface.as_ref()?, self.place.as_ref()?);
-        let drawn =
-            surface.picture(|canvas| self.shelf.draw_carried(canvas, &self.writer, self.accent));
+        let RECT {
+            left, top, right, ..
+        } = place.window;
+        // Di tengah atas jendelanya, di mana pun notch-nya berada.
+        let middle = place.locate(POINT {
+            x: left + (right - left) / 2,
+            y: top,
+        });
+        let drawn = surface.picture(|canvas| {
+            canvas.scaled(middle, 1.0, |canvas| {
+                self.shelf.draw_carried(canvas, &self.writer, self.accent)
+            })
+        });
         let (pixels, row) = drawn
             .inspect_err(|error| eprintln!("yang dibawa gagal digambar: {error}"))
             .ok()?;
@@ -347,36 +371,56 @@ impl Notch {
         })
     }
 
-    /// Layar notch, dan batas bawah notch yang paling tinggi di layar itu, dalam piksel.
+    /// Layar notch, dan batas bawah notch yang paling tinggi di layar itu, dalam piksel. Notch yang
+    /// melayang tidak membatasi apa pun.
     pub fn lowest(&self) -> Option<(RECT, i32)> {
-        let place = self.place.as_ref()?;
-        Some((place.screen, place.window.bottom))
+        let Place {
+            screen,
+            window,
+            spot,
+            ..
+        } = self.place.as_ref()?;
+        let lowest = if spot.floats() {
+            screen.top
+        } else {
+            window.bottom
+        };
+        Some((*screen, lowest))
     }
 
-    /// Tempat sisi atas popup, tepat di bawah tengah notch yang sedang tampil, dalam piksel layar.
-    pub fn below(&self) -> Option<(i32, i32)> {
+    /// Tempat popup tepat di bawah notch yang sedang tampil, atau di atasnya.
+    pub fn beside(&self) -> Option<popup::Place> {
+        let height = self.scene.as_ref().map(|scene| scene.look.layout.height);
+        let area = Rect::new(0.0, 0.0, 0.0, height.unwrap_or_default());
+        self.popup_beside(area, POPUP_GAP)
+    }
+
+    /// Tempat popup di bawah atau di atas bagian notch itu, sejauh `gap`.
+    fn popup_beside(&self, area: Rect, gap: f64) -> Option<popup::Place> {
         let place = self.place.as_ref()?;
-        let RECT {
-            left, top, right, ..
-        } = place.screen;
-        let outline = self.motion.as_ref().map(|motion| motion.outline.target());
-        let points = outline.into_iter().flatten().map(|segment| segment.end().y);
-        let gap = (points.fold(0.0, f64::max) + POPUP_GAP) * place.pixels;
-        Some((left + (right - left) / 2, top + gap.round() as i32))
+        let on_screen = |y| {
+            let point = Point::new(area.x + area.width / 2.0, y);
+            place.on_screen(self.origin() + point)
+        };
+        let (middle, above) = on_screen(area.y - gap);
+        let (_, below) = on_screen(area.y + area.height + gap);
+        Some(popup::Place::Beside {
+            middle,
+            above,
+            below,
+        })
+    }
+
+    /// Tengah tepi atas notch yang sedang tampil, dihitung dari tengah tepi atas layar.
+    fn origin(&self) -> Point {
+        let scene = self.scene.as_ref();
+        scene.map_or(Point::ZERO, |scene| scene.look.layout.at)
     }
 
     /// Kursor sedang berada di layar notch ini.
     pub fn has_cursor(&self) -> bool {
-        let POINT { x, y } = cursor();
-        self.place.as_ref().is_some_and(|place| {
-            let RECT {
-                left,
-                top,
-                right,
-                bottom,
-            } = place.screen;
-            (left..right).contains(&x) && (top..bottom).contains(&y)
-        })
+        let place = self.place.as_ref();
+        place.is_some_and(|place| window::has_cursor(place.screen))
     }
 
     /// Mengikuti warna aksen Windows, dan layar yang dipasang, dicabut, atau berubah skalanya.
@@ -396,8 +440,8 @@ impl Notch {
         };
         self.panel.place(new.window)?;
         let extent = new.extent();
-        // Di layar lain semuanya disusun ulang tanpa animasi di tick berikutnya.
-        if self.place.as_ref().map(|old| old.screen) != Some(new.screen) {
+        // Di tempat lain semuanya disusun ulang tanpa animasi di tick berikutnya.
+        if self.place.as_ref().map(|old| (old.screen, old.spot)) != Some((new.screen, new.spot)) {
             self.scene = None;
         }
         if self.place.as_ref().map(Place::extent) != Some(extent)
@@ -435,7 +479,28 @@ impl Notch {
 
     /// Mouse tidak bisa meraih notch, misalnya selama main game.
     fn is_locked(&self, settings: &Settings) -> bool {
-        !self.summoned && settings.is_locked(self.cover.front(), self.unlocked)
+        self.yields || !self.summoned && settings.is_locked(self.cover.front(), self.unlocked)
+    }
+
+    /// Notch yang melayang mengalah pada jendela yang sedang dipakai, supaya semua isi jendela itu
+    /// bisa dilihat dan diklik. Setelah pengaturannya diubah, notch-nya sebentar di depan.
+    fn make_way(&mut self, place: &Place, now: Instant) {
+        // Popup yang sedang terbuka dipakai bersama jendelanya, dan tetap di atas notch.
+        if self.menu_open {
+            return;
+        }
+        if self.changed.is_active(now) && window::is_pressed() {
+            self.changed.start(CHANGE_DURATION, now);
+        }
+        let window = self.in_use.filter(|_| place.spot.floats());
+        self.yields = window.is_some_and(|window| window::has_cursor(window::area(window)));
+        let window = window.filter(|_| !self.changed.is_active(now));
+        self.panel.stay_behind(window);
+    }
+
+    /// Pengaturannya baru saja diubah.
+    pub fn show_change(&self, now: Instant) {
+        self.changed.start(CHANGE_DURATION, now);
     }
 
     /// Jendela pengaturan yang tertinggal di belakang permainan atau film tidak membuka notch di
@@ -477,11 +542,10 @@ impl Notch {
         self.hidden || self.place.is_none()
     }
 
-    /// Titik di bawah baterai di notch yang terbuka, dalam piksel.
-    pub fn below_battery(&self) -> Option<(i32, i32)> {
+    /// Tempat popup di bawah atau di atas baterai di notch yang terbuka.
+    pub fn beside_battery(&self) -> Option<popup::Place> {
         let (area, _) = self.home.as_ref()?.battery?;
-        let middle = Point::new(area.x + area.width / 2.0, area.y + area.height);
-        Some(self.place.as_ref()?.on_screen(middle))
+        self.popup_beside(area, 0.0)
     }
 
     pub fn toggle_mirror(&mut self) {
@@ -537,10 +601,11 @@ impl Notch {
         }
         self.watch_battery(settings, now);
         self.watch_song(state.playback(), settings, now);
-        let mouse = place.locate(cursor());
+        let mouse = place.locate(cursor()) - self.origin();
         let was_open = self.hover.open;
         let reduce_motion = reduce_motion();
         self.landing.enabled.set(settings.shelf);
+        self.make_way(&place, now);
         self.follow_mouse(mouse, settings, !reduce_motion, now);
         let open = self.hover.open;
         if !settings.shelf {
@@ -634,6 +699,7 @@ impl Notch {
         } else {
             self.show_closed(tick)?
         };
+        let layout = tick.place.spot.settle(layout);
         let playing = state.playback().is_some_and(|song| song.playing);
         let color = if settings.colored_bars {
             self.tint
@@ -970,11 +1036,12 @@ impl Notch {
             return false;
         };
         let area = scene.look.layout.drop_area();
-        !self.hidden && area.contains(place.locate(POINT { x, y }))
+        !self.hidden && area.contains(place.locate(POINT { x, y }) - self.origin())
     }
 
+    /// Kursor, dihitung dari tengah tepi atas notch.
     fn mouse(&self) -> Option<Point> {
-        Some(self.place.as_ref()?.locate(cursor()))
+        Some(self.place.as_ref()?.locate(cursor()) - self.origin())
     }
 
     fn button_at(&self, mouse: Point) -> Option<Action> {
@@ -1088,7 +1155,7 @@ impl Notch {
         let (Some(motion), Some(scene)) = (&self.motion, &self.scene) else {
             return Ok(());
         };
-        canvas.scaled(Point::ZERO, motion.swipe_scale.at(now), |canvas| {
+        canvas.scaled(motion.at.at(now), motion.swipe_scale.at(now), |canvas| {
             self.paint_scene(canvas, motion, scene, now)
         })
     }

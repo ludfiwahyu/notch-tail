@@ -203,6 +203,7 @@ pub struct Strings {
     pub place_choices: [&'static str; 3],
     /// Lirik di dalam notch tidak bisa tampil di balik notch asli.
     pub inside_hint: &'static str,
+    pub spot_hint: &'static str,
     /// Urutannya sama dengan `PlayerStyle::ALL`.
     pub player_choices: [&'static str; 3],
     pub player_hint: &'static str,
@@ -233,7 +234,7 @@ pub struct Strings {
     pub youtube_tab_hint: &'static str,
     pub option_choices: [&'static str; 3],
     /// Urutannya sama dengan `Number::ALL`.
-    pub numbers: [&'static str; 14],
+    pub numbers: [&'static str; 16],
     /// Nama kisi tempat ukuran sampul dan pemutar diubah.
     pub sizes: &'static str,
     pub accent: &'static str,
@@ -289,6 +290,8 @@ pub struct Groups {
     pub theme: &'static str,
     pub open_notch: &'static str,
     pub closed_notch: &'static str,
+    /// Letak notch di layar.
+    pub spot: &'static str,
     pub closed_size: &'static str,
     pub hiding: &'static str,
     pub opening: &'static str,

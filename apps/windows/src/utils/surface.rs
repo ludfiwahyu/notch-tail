@@ -26,8 +26,8 @@ use crate::utils::drawing::Canvas;
 pub struct Extent {
     pub width: u32,
     pub height: u32,
-    /// Letak titik asal gambarnya dari tepi kiri.
-    pub origin: i32,
+    /// Letak titik asal gambarnya dari sudut kiri atas.
+    pub origin: (i32, i32),
     /// Piksel per poin.
     pub pixels: f64,
 }

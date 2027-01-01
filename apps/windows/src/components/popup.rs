@@ -38,6 +38,8 @@ pub enum Place {
     Corner(i32, i32),
     /// Tengah tepi atasnya di titik ini.
     Top(i32, i32),
+    /// Di tengah `middle`, dengan tepi atas di `below`. Bila tidak muat, tepi bawahnya di `above`.
+    Beside { middle: i32, above: i32, below: i32 },
 }
 
 pub struct Popup<C> {
@@ -87,7 +89,14 @@ impl<C: Clone + PartialEq> Popup<C> {
     pub fn open(&self, items: Vec<Item<C>>, place: Place) -> Result<()> {
         self.close();
         let now = Instant::now();
-        let (Place::Corner(x, y) | Place::Top(x, y)) = place;
+        let (x, y) = match place {
+            Place::Corner(x, y) | Place::Top(x, y) => (x, y),
+            Place::Beside {
+                middle,
+                above,
+                below,
+            } => (middle, (above + below) / 2),
+        };
         // SAFETY: tanpa syarat. Selalu ada layar yang terdekat.
         let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
         let (work, dpi) = window::workspace(monitor)?;
@@ -297,7 +306,7 @@ impl<C: Clone + PartialEq> Popup<C> {
         Some(Extent {
             width: whole(sheet.size().width),
             height: whole(sheet.size().height),
-            origin: 0,
+            origin: (0, 0),
             pixels: *pixels,
         })
     }
@@ -373,6 +382,17 @@ fn fit(place: Place, work: RECT, (width, height): (i32, i32), edge: i32) -> (i32
             if y <= bottom { y } else { y - height },
         ),
         Place::Top(x, y) => (x - width / 2, y),
+        Place::Beside {
+            middle,
+            above,
+            below,
+        } => {
+            let fits = below <= bottom || above - height < top;
+            (
+                middle - width / 2,
+                if fits { below } else { above - height },
+            )
+        }
     };
     (x.min(right).max(left), y.min(bottom).max(top))
 }
@@ -418,6 +438,18 @@ mod tests {
         let at = |x, y| fit(Place::Top(x, y), WORK, SIZE, 8);
         assert_eq!(at(-960, 200), (-1110, 200));
         assert_eq!(at(-960, 900), (-1110, 632), "tetap di layar");
+
+        let beside = |above, below| {
+            let place = Place::Beside {
+                middle: -960,
+                above,
+                below,
+            };
+            fit(place, WORK, SIZE, 8)
+        };
+        assert_eq!(beside(-12, 200), (-1110, 200), "di bawah notch");
+        assert_eq!(beside(900, 1030), (-1110, 500), "di atas notch");
+        assert_eq!(beside(300, 700), (-1110, 632), "tidak muat di keduanya");
     }
 
     fn menu(language: Language, update: &Status) -> Vec<menu::Item> {
@@ -503,7 +535,7 @@ mod tests {
                 let extent = Extent {
                     width: whole(width),
                     height: whole(height),
-                    origin: 0,
+                    origin: (0, 0),
                     pixels,
                 };
                 let style = WS_EX_NOREDIRECTIONBITMAP;

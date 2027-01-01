@@ -193,7 +193,7 @@ mod tests {
         let extent = Extent {
             width: 120,
             height: 120,
-            origin: 0,
+            origin: (0, 0),
             pixels,
         };
         let surface = Surface::new(window.handle, &extent).unwrap();

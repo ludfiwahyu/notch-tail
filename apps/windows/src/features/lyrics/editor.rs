@@ -101,6 +101,11 @@ impl Editor {
         self.frame.is_open()
     }
 
+    /// Jendelanya, selama dipakai.
+    pub fn in_use(&self) -> Option<HWND> {
+        self.frame.in_use()
+    }
+
     /// `notch` berisi layar notch dan batas bawahnya, supaya jendelanya tidak tertutup notch.
     pub fn open(&self, notch: Option<(RECT, i32)>) {
         if !self.is_open() {

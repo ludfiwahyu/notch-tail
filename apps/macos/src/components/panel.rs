@@ -4,8 +4,8 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSBackingStoreType, NSColor,
-    NSMainMenuWindowLevel, NSPanel, NSWindowCollectionBehavior, NSWindowSharingType,
-    NSWindowStyleMask,
+    NSMainMenuWindowLevel, NSPanel, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode,
+    NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_foundation::{NSRect, ns_string};
 
@@ -41,6 +41,18 @@ pub fn floating_panel(mtm: MainThreadMarker, level: isize) -> Retained<NSPanel> 
     panel.setIgnoresMouseEvents(true);
     panel.setAllowsToolTipsWhenApplicationIsInactive(true);
     panel
+}
+
+/// Menaruh panel tepat di belakang jendela itu. Tanpa jendela, panelnya kembali ke `level` di atas
+/// menu bar, di depan semua jendela lain.
+pub fn stay_behind(panel: &NSPanel, window: Option<&NSWindow>, level: isize) {
+    if let Some(window) = window {
+        panel.setLevel(window.level());
+        panel.orderWindow_relativeTo(NSWindowOrderingMode::Below, window.windowNumber());
+    } else {
+        panel.setLevel(NSMainMenuWindowLevel + level);
+        panel.orderFrontRegardless();
+    }
 }
 
 /// Menyembunyikan panel dari rekaman dan tangkapan layar, atau menampilkannya lagi.

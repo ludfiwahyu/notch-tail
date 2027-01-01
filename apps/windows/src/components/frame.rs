@@ -64,6 +64,13 @@ impl Frame {
         unsafe { IsWindowVisible(self.handle()).as_bool() }
     }
 
+    /// Jendelanya, selama dipakai dan ada di depan jendela lain.
+    pub fn in_use(&self) -> Option<HWND> {
+        // SAFETY: fungsinya hanya membaca jendela yang sedang dipakai.
+        let front = unsafe { GetForegroundWindow() };
+        Some(self.handle()).filter(|handle| *handle == front)
+    }
+
     pub fn set_title(&self, title: &str) {
         let title = HSTRING::from(title);
         // SAFETY: jendelanya milik struct ini, dan judulnya disalin.
@@ -255,7 +262,7 @@ impl Frame {
         let extent = Extent {
             width: (size.width * pixels).round() as u32,
             height: (size.height * pixels).round() as u32,
-            origin: 0,
+            origin: (0, 0),
             pixels,
         };
         let drawn = self.draw_on(&mut slot, extent, draw);

@@ -749,6 +749,140 @@ fn window_fits_the_open_notch() {
     assert!(window.width > layout.width && window.height > layout.height);
 }
 
+/// Layar 2560 × 1440 dengan taskbar setinggi 48 di bawahnya.
+const SCREEN: Size = Size::new(2560.0, 1440.0);
+const FREE: Rect = Rect::new(-1280.0, 0.0, 2560.0, 1392.0);
+
+/// Semua notch di satu tempat: yang tertutup, yang berlirik, dan yang terbuka.
+fn everywhere(spot: Spot) -> [Layout; 5] {
+    let lane = Lane {
+        width: LANE_WIDTHS.1,
+        height: 24.0,
+        song: true,
+    };
+    [
+        Layout::closed(NOTCH, Sides::Empty, Below::Nothing),
+        Layout::closed(NOTCH, Sides::Song, Below::Lyrics(LYRICS)),
+        Layout::closed(NOTCH, Sides::Lyrics(lane), Below::Nothing),
+        opened(NOTCH, Body::Message, Sizes::LARGEST, 0.0),
+        opened(NOTCH, PLAYING, Sizes::LARGEST, 120.0),
+    ]
+    .map(|layout| spot.settle(layout))
+}
+
+/// Tempat bentuk notch-nya di layar.
+fn on_screen(layout: Layout) -> Rect {
+    let Size { width, height } = layout.body();
+    Rect::new(layout.at.x - width / 2.0, layout.at.y, width, height)
+}
+
+fn is_inside(inner: Rect, outer: Rect) -> bool {
+    // Sisa pembulatan ke piksel.
+    let outer = outer.grown(0.5);
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && right(inner) <= right(outer)
+        && bottom(inner) <= bottom(outer)
+}
+
+#[test]
+fn the_notch_hangs_from_the_top_center_unless_it_is_moved() {
+    // Dock di kiri tidak menggeser notch dari tengah layar.
+    let dock = Rect::new(-1200.0, 25.0, 2480.0, 1415.0);
+    for free in [FREE, dock] {
+        let spot = Spot::new(SCREEN, free, NOTCH, (50.0, 0.0), 1.0);
+        assert!(!spot.floats());
+        for layout in everywhere(spot) {
+            assert_eq!(layout.at, Point::ZERO);
+            assert!(!layout.floats);
+        }
+        let Size { width, height } = window_size(NOTCH, 120.0);
+        let window = spot.window(largest_size(NOTCH, 120.0));
+        assert_eq!((window.x, window.y), (-width / 2.0, 0.0));
+        assert_eq!((window.width, window.height.ceil()), (width, height));
+    }
+    let middle = Spot::new(SCREEN, dock, NOTCH, (50.0, 50.0), 1.0);
+    assert!(everywhere(middle).iter().all(|layout| layout.at.x == 0.0));
+}
+
+#[test]
+fn a_moved_notch_stays_on_the_screen() {
+    let whole = Rect::new(-SCREEN.width / 2.0, 0.0, SCREEN.width, SCREEN.height);
+    for across in [0.0, 0.5, 25.0, 50.0, 80.0, 100.0] {
+        for down in [0.0, 0.5, 30.0, 75.0, 99.5, 100.0] {
+            let spot = Spot::new(SCREEN, FREE, NOTCH, (across, down), 1.0);
+            let window = spot.window(largest_size(NOTCH, 120.0));
+            assert!(is_inside(window, whole));
+            let layouts = everywhere(spot);
+            let idle = on_screen(layouts[0]);
+            for layout in layouts {
+                let body = on_screen(layout);
+                let case = (across, down, layout.open);
+                if down > 0.0 {
+                    assert!(is_inside(body, FREE.grown(-EDGE)), "{case:?}: {body:?}");
+                } else {
+                    assert_eq!(body.y, 0.0, "{case:?}: menempel di atas");
+                    assert!(is_inside(body, whole), "{case:?}: {body:?}");
+                }
+                assert!(is_inside(body, window), "{case:?}: terpotong jendelanya");
+                // Kursor di notch yang tertutup tetap di dalamnya setelah terbuka.
+                assert!(is_inside(idle, body), "{case:?}: bergeser dari kursor");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_notch_in_a_corner_only_grows_away_from_it() {
+    let corner = Spot::new(SCREEN, FREE, NOTCH, (100.0, 100.0), 1.0);
+    for body in everywhere(corner).map(on_screen) {
+        // Notch selebar ganjil bergeser setengah piksel.
+        assert!((right(body) - 1272.0).abs() <= 0.5, "{body:?}");
+        assert!((bottom(body) - 1384.0).abs() <= 0.5, "{body:?}");
+    }
+    let top = Spot::new(SCREEN, FREE, NOTCH, (0.0, 0.0), 1.0);
+    for layout in everywhere(top) {
+        assert!((on_screen(layout).x + 1280.0).abs() <= 0.5);
+    }
+}
+
+#[test]
+fn a_moved_notch_knows_how_far_the_menu_icon_is() {
+    let distance = |across, down| {
+        let spot = Spot::new(SCREEN, FREE, NOTCH, (across, down), 1.0);
+        spot.distance_to(900.0)
+    };
+    assert_eq!(distance(50.0, 0.0), Some(900.0));
+    assert!(distance(70.0, 0.0).unwrap() < 500.0, "lebih dekat");
+    assert_eq!(distance(50.0, 20.0), None, "melayang di bawah menu bar");
+}
+
+#[test]
+fn a_moved_notch_is_on_whole_pixels() {
+    for pixels in [1.0, 1.25, 1.5, 2.0] {
+        let spot = Spot::new(SCREEN, FREE, NOTCH, (33.5, 66.5), pixels);
+        for Point { x, y } in everywhere(spot).map(|layout| layout.at) {
+            for value in [x * pixels, y * pixels] {
+                assert!((value - value.round()).abs() < 1e-9, "{pixels}: {value}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_screen_smaller_than_the_notch_still_shows_its_top() {
+    let screen = Size::new(600.0, 200.0);
+    let free = Rect::new(-300.0, 0.0, 600.0, 160.0);
+    for down in [0.0, 100.0] {
+        let spot = Spot::new(screen, free, NOTCH, (100.0, down), 1.0);
+        let open = spot.settle(opened(NOTCH, PLAYING, Sizes::LARGEST, 120.0));
+        let top = if down > 0.0 { EDGE } else { 0.0 };
+        assert_eq!(open.at, Point::new(0.0, top));
+        let window = spot.window(largest_size(NOTCH, 120.0));
+        assert_eq!(window, Rect::new(-300.0, 0.0, 600.0, 200.0));
+    }
+}
+
 #[test]
 fn outline_always_has_the_same_segments() {
     let kinds = |layout: Layout| {
@@ -763,6 +897,41 @@ fn outline_always_has_the_same_segments() {
     let open = opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0);
     assert_eq!(kinds(closed), kinds(singing));
     assert_eq!(kinds(closed), kinds(open));
+    let floating = Layout {
+        floats: true,
+        ..open
+    };
+    assert_eq!(kinds(closed), kinds(floating));
+}
+
+#[test]
+fn a_floating_notch_is_round_on_every_side() {
+    for height in [15.0, NOTCH.height] {
+        let notch = Size::new(NOTCH.width, height);
+        let layout = Layout {
+            floats: true,
+            ..Layout::closed(notch, Sides::Empty, Below::Nothing)
+        };
+        assert_eq!(layout.body(), notch, "tanpa lengkungan luar");
+        let points = layout.outline().map(Segment::end);
+        for Point { x, y } in points {
+            let mirrored = [Point::new(-x, y), Point::new(x, height - y)];
+            for other in mirrored {
+                let same = |point: &Point| {
+                    (point.x - other.x).abs() < 1e-9 && (point.y - other.y).abs() < 1e-9
+                };
+                assert!(points.iter().any(same), "{other:?} tidak ada");
+            }
+        }
+    }
+    // Isinya tetap di dalam bentuknya.
+    let open = Layout {
+        floats: true,
+        ..opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0)
+    };
+    let half = open.body().width / 2.0;
+    assert!(-open.art.x < half && right(open.lyrics) < half);
+    assert!(open.hover_area().width < open.width, "tanpa tepi kosong");
 }
 
 #[test]
@@ -770,11 +939,16 @@ fn outline_touches_every_edge_of_the_layout() {
     for layout in [
         Layout::closed(NOTCH, Sides::Song, Below::Lyrics(LYRICS)),
         opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0),
+        Layout {
+            floats: true,
+            ..opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0)
+        },
     ] {
         let points = layout.outline().map(Segment::end);
         let most = |value: fn(&Point) -> f64| points.iter().map(value).fold(f64::MIN, f64::max);
-        assert_eq!(most(|point| point.x), layout.width / 2.0);
-        assert_eq!(most(|point| -point.x), layout.width / 2.0);
+        let width = layout.body().width;
+        assert_eq!(most(|point| point.x), width / 2.0);
+        assert_eq!(most(|point| -point.x), width / 2.0);
         assert_eq!(most(|point| point.y), layout.height);
         assert_eq!(most(|point| -point.y), 0.0);
         assert_eq!(points[0], points[8], "bentuknya tertutup");

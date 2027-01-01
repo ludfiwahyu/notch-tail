@@ -305,9 +305,9 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// `origin` adalah letak titik asal dari tepi kiri jendela dalam piksel, dan `pixels` piksel per
-    /// poin.
-    pub fn new(device: &IDXGIDevice, origin: i32, pixels: f64) -> Result<Self> {
+    /// `origin` adalah letak titik asal dari sudut kiri atas jendela dalam piksel, dan `pixels`
+    /// piksel per poin.
+    pub fn new(device: &IDXGIDevice, origin: (i32, i32), pixels: f64) -> Result<Self> {
         // SAFETY: semua objeknya dipakai di thread yang membuatnya.
         unsafe {
             let factory = factory()?;
@@ -328,7 +328,7 @@ impl Canvas {
     }
 
     /// Ukuran jendelanya berubah, atau jendelanya pindah ke layar yang skalanya lain.
-    pub fn rescale(&mut self, origin: i32, pixels: f64) {
+    pub fn rescale(&mut self, origin: (i32, i32), pixels: f64) {
         self.base = base(origin, pixels);
     }
 
@@ -855,9 +855,9 @@ fn native(paint: Paint) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a }
 }
 
-fn base(origin: i32, pixels: f64) -> Matrix3x2 {
+fn base((x, y): (i32, i32), pixels: f64) -> Matrix3x2 {
     let scale = pixels as f32;
-    Matrix3x2::scale(scale, scale) * Matrix3x2::translation(origin as f32, 0.0)
+    Matrix3x2::scale(scale, scale) * Matrix3x2::translation(x as f32, y as f32)
 }
 
 const PIXELS: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT {
@@ -899,7 +899,7 @@ mod tests {
         let extent = Extent {
             width: 60,
             height: 40,
-            origin: 0,
+            origin: (0, 0),
             pixels: 1.0,
         };
         let surface = Surface::new(window.handle, &extent).unwrap();

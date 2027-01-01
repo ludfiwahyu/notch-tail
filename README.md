@@ -78,6 +78,8 @@ Ukuran sampul dan pemutar yang lengkap diatur sendiri-sendiri di sebuah kisi. Se
 
 Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
 
+Di **Letak & Ukuran > Letak notch**, dua slider memindahkan notch ke mana saja di layar: **Dari kiri ke kanan** dan **Dari atas ke bawah**. Tempat biasanya 50% dan 0%, menempel di tengah atas layar. Di tempat lain notch melayang dengan keempat sudut membulat. Di dekat tepi layar, notch terbuka ke arah yang masih muat, misalnya ke atas bila berada di bawah. Notch tidak pernah menutupi taskbar. Selama jendela pengaturan atau editor lirik dipakai, notch yang melayang berada di belakang jendela itu, dan muncul sebentar di depan setiap kali pengaturannya diubah.
+
 Pilihan di **Lirik**:
 
 - **Letak lirik**: di bawah notch, di sampingnya, atau di dalamnya. Di samping notch, baris yang sedang dinyanyikan ada di kiri dan baris berikutnya di kanan. Di dalam notch, liriknya menempel di tepi atas layar, di antara sampul dan visualizer.
@@ -131,6 +133,8 @@ Di **Pemutar**, **Tampilkan pemutar** menyembunyikan sampul, visualizer, dan tom
 Ukuran sampul dan pemutar yang lengkap diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
 
 Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
+
+Di **Letak & Ukuran > Letak notch**, dua slider memindahkan notch ke mana saja di layar: **Dari kiri ke kanan** dan **Dari atas ke bawah**. Tempat biasanya 50% dan 0%, menempel di tengah atas layar. Di tempat lain notch melayang dengan keempat sudut membulat. Di dekat tepi layar, notch terbuka ke arah yang masih muat, misalnya ke atas bila berada di bawah. Notch tidak pernah menutupi Dock. Notch yang dipindahkan tidak lagi menutupi notch asli. Selama jendela pengaturan atau editor lirik dipakai, notch yang melayang berada di belakang jendela itu, dan muncul sebentar di depan setiap kali pengaturannya diubah.
 
 Pilihan di **Lirik**:
 
@@ -248,7 +252,7 @@ cargo test -p notch-tail-core -p notch-tail-windows
 cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
 ```
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Tujuh di antaranya, `save_pictures`, `save_shelf`, `save_mirror`, `save_popups`, `save_window`, `save_editor`, dan `save_overlay`, menyimpan gambar notch, popup, jendela pengaturan, editor lirik, dan lirik melayang di Windows tanpa menampilkannya di layar.
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Delapan di antaranya, `save_pictures`, `save_spots`, `save_shelf`, `save_mirror`, `save_popups`, `save_window`, `save_editor`, dan `save_overlay`, menyimpan gambar notch, popup, jendela pengaturan, editor lirik, dan lirik melayang di Windows tanpa menampilkannya di layar.
 
 ## Struktur kode
 
@@ -292,6 +296,7 @@ Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris
 | Menambah sumber musik | Satu file di `features/music/sources/` |
 | Menambah layanan lirik | Satu file di `crates/core/src/features/lyrics/search/`, lalu daftarkan di `mod.rs`-nya |
 | Mengubah ukuran atau letak isi notch | `crates/core/src/notch/geometry/`, beserta tesnya di `tests.rs` |
+| Mengubah tempat notch di layar | `crates/core/src/notch/geometry/spot.rs`, lalu `notch/displays.rs` di setiap platform |
 | Mengubah tampilan baris lirik | `features/lyrics/layout.rs` di `core` untuk susunannya, `features/lyrics/view.rs` di setiap aplikasi untuk gambarnya |
 | Mengubah editor lirik | `features/lyrics/editor/` di `core`: `mod.rs` untuk pencarian dan penyimpanannya, `page.rs` untuk tampilannya di Windows. Tampilannya di macOS ada di `apps/macos/src/features/lyrics/editor.rs` |
 | Menambah platform | Folder baru di `apps/` dengan nama folder yang sama seperti di atas |

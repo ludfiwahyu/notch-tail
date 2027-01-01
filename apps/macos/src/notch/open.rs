@@ -121,7 +121,7 @@ impl Notch {
                 let area = area.filter(|_| shown);
                 layer.setHidden(area.is_none());
                 if let Some(area) = area {
-                    layer.setFrame(area.in_window(place.window.size));
+                    layer.setFrame(area.in_window(place.stage));
                     layer.setCornerRadius(PAD_RADII.0);
                 }
             }
@@ -135,7 +135,7 @@ impl Notch {
         settings: &Settings,
         text: &'static Strings,
     ) -> Columns {
-        let window = place.window.size;
+        let window = place.stage;
         let mirror = self.mirror.follow(settings.mirror);
         let columns = Columns::new(place.notch, settings.sizes(), settings.calendar, mirror);
         if self.columns.replace(Some(columns)) != Some(columns) {

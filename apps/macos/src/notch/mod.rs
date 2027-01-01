@@ -22,13 +22,14 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSColor, NSEvent, NSFontWeightRegular, NSHapticFeedbackManager, NSHapticFeedbackPattern,
     NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer, NSPanel, NSShadow, NSView,
+    NSWindow,
 };
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CAShapeLayer};
 
 use crate::components::container::{fill, host};
-use crate::components::panel::{floating_panel, hide_in_recordings};
+use crate::components::panel::{floating_panel, hide_in_recordings, stay_behind};
 use crate::features::battery;
 use crate::features::calendar::view::CalendarView;
 use crate::features::hud::Hud;
@@ -46,7 +47,7 @@ use crate::features::shelf::strip::next_tab;
 use crate::features::shelf::view::{Options, Shelf, Store};
 use crate::notch::displays::Place;
 use crate::notch::geometry::{
-    Below, Columns, Hover, InWindow, Layout, OPEN_LYRICS_WIDTH, Point, Sides, Size, Tab,
+    Below, Columns, Hover, InWindow, Layout, OPEN_LYRICS_WIDTH, Point, Rect, Sides, Size, Tab,
     from_screen,
 };
 use crate::notch::header::HeaderView;
@@ -59,12 +60,14 @@ use crate::utils::animation::{change, reduce_motion};
 use crate::utils::drawing::{bitmap, symbol};
 use notch_tail_core::features::lyrics::overlay::SHADOW as CONTENT_SHADOW;
 use notch_tail_core::features::music::sync::State;
-use notch_tail_core::utils::time::Linger;
+use notch_tail_core::utils::time::{Brief, Linger};
 
 /// Isi notch yang tertutup sudah pudar sepenuhnya setelah ini.
 const FADE_DELAY: Duration = Duration::from_millis(500);
 /// Notch yang dibuka lewat pintasan menutup lagi setelah ini, kecuali kursor ada di atasnya.
 const SHORTCUT_DURATION: Duration = Duration::from_secs(3);
+/// Setelah pengaturannya diubah, notch tetap di depan jendela pengaturan selama ini.
+const CHANGE_DURATION: Duration = Duration::from_secs(1);
 /// Cahaya sewarna sampul di belakangnya.
 const GLOW_RADIUS: f64 = 32.0;
 const GLOW_OPACITY: f32 = 0.55;
@@ -79,7 +82,7 @@ const LEVEL: isize = 3;
 
 /// Keadaan di layar notch-nya.
 #[derive(Clone, Copy, Debug)]
-pub struct Around {
+pub struct Around<'a> {
     /// Keadaan notch yang sedang diatur di jendela pengaturan.
     pub preview: Option<Preview>,
     /// Lagunya disembunyikan oleh aplikasi layar penuh.
@@ -87,6 +90,9 @@ pub struct Around {
     pub front: Front,
     /// Tombol untuk meraih notch yang terkunci sedang ditahan.
     pub unlocked: bool,
+    /// Jendela pengaturan atau editor lirik yang sedang dipakai. Notch yang melayang mengalah
+    /// padanya.
+    pub in_use: Option<&'a NSWindow>,
 }
 
 /// Yang berlaku selama satu tick.
@@ -100,9 +106,10 @@ struct Tick<'a> {
     hidden: bool,
     /// Mouse tidak bisa meraih notch, misalnya selama main game.
     locked: bool,
-    /// Jarak ikon menu bar dari tengah layar, bila ikonnya tampil.
+    /// Jarak ikon menu bar dari tengah notch, bila ikonnya tampil di sampingnya.
     icon: Option<f64>,
     reduce_motion: bool,
+    /// Dihitung dari tengah tepi atas notch.
     mouse: Point,
     now: Instant,
 }
@@ -124,6 +131,8 @@ struct Look {
 pub struct Notch {
     panel: Retained<NSPanel>,
     view: Retained<NotchView>,
+    /// Semua isi notch, yang bergeser bersama notch-nya di dalam jendela.
+    stage: Retained<NSView>,
     shape: Retained<CAShapeLayer>,
     /// Latar di belakang objek di kiri, di kanan, dan di bawah notch yang tertutup.
     pads: [Retained<CALayer>; 3],
@@ -175,6 +184,10 @@ pub struct Notch {
     held_until: Cell<Option<Instant>>,
     /// Dibuka lewat pintasan, jadi bisa dipakai walaupun terkunci, sampai tertutup lagi.
     summoned: Cell<bool>,
+    /// Nomor jendela di depan notch ini, selama notch-nya mengalah.
+    behind: Cell<Option<isize>>,
+    /// Pengaturannya baru saja diubah, jadi hasilnya harus terlihat.
+    changed: Brief,
     /// Seberapa jauh gerakan membuka atau menutup yang sedang berjalan.
     progress: Cell<f64>,
     playing: Linger,
@@ -214,7 +227,10 @@ impl Notch {
         unsafe { glow_window.setMask(Some(&glow_mask)) };
         let visualizer = Visualizer::new();
         let face = face::new();
-        let backdrop = host(&view);
+        let stage = NSView::new(mtm);
+        stage.setWantsLayer(true);
+        view.addSubview(&stage);
+        let backdrop = host(&stage);
         backdrop.addSublayer(&shape);
         backdrop.addSublayer(&glow_window);
         let pads = [(); 3].map(|()| CALayer::new());
@@ -229,7 +245,7 @@ impl Notch {
 
         let content = NSView::new(mtm);
         content.setWantsLayer(true);
-        fill(&view, &content);
+        fill(&stage, &content);
         let mask = CAShapeLayer::new();
         if let Some(layer) = content.layer() {
             // SAFETY: mask hanya dipakai oleh layer ini.
@@ -274,6 +290,7 @@ impl Notch {
         let this = Self {
             panel,
             view,
+            stage,
             shape,
             pads,
             home_pads,
@@ -308,6 +325,8 @@ impl Notch {
             hover: Cell::new(Hover::new(Instant::now())),
             held_until: Cell::default(),
             summoned: Cell::default(),
+            behind: Cell::default(),
+            changed: Brief::default(),
             progress: Cell::default(),
             playing: Linger::default(),
             singing: Linger::default(),
@@ -335,18 +354,19 @@ impl Notch {
             return;
         };
         self.panel.setFrame_display(place.window, true);
+        self.stage.setFrameSize(place.stage);
         change(None, || {
             self.shape.setContentsScale(place.pixels);
             self.mask.setContentsScale(place.pixels);
         });
-        self.header.place(place.notch, place.window.size);
-        self.shelf.place(place.notch, place.window.size);
-        let [share, _] = geometry::shelf(place.notch);
-        let share = share.in_window(place.window.size);
-        self.view.ivars().share.set(share);
+        self.header.place(place.notch, place.stage);
+        self.shelf.place(place.notch, place.stage);
         self.columns.take();
-        // Disusun ulang tanpa animasi di tick berikutnya.
-        self.look.take();
+        // Disusun ulang tanpa animasi di tick berikutnya. Sampai saat itu, notch-nya sudah di tempat
+        // yang baru.
+        let layout = self.look.take().map(|look| place.spot.settle(look.layout));
+        let at = layout.map_or(Point::ZERO, |layout| layout.at);
+        self.stage.setFrameOrigin(place.stage_origin(at));
         self.place.replace(Some(Rc::new(place)));
         self.panel.orderFrontRegardless();
     }
@@ -408,7 +428,9 @@ impl Notch {
     pub fn return_to_desktop(&self) {
         if self.place.borrow().is_some() {
             self.panel.orderOut(None);
-            self.panel.orderFrontRegardless();
+            // Notch yang tadinya mengalah menyusul di tick berikutnya.
+            self.behind.take();
+            stay_behind(&self.panel, None, LEVEL);
         }
     }
 
@@ -423,12 +445,29 @@ impl Notch {
 
     /// Kursor sedang di layar tempat notch ini berada.
     pub fn is_under_cursor(&self) -> bool {
-        let NSPoint { x, y } = NSEvent::mouseLocation();
-        self.place.borrow().as_ref().is_some_and(|place| {
-            let NSRect { origin, size } = place.screen;
-            (origin.x..=origin.x + size.width).contains(&x)
-                && (origin.y..=origin.y + size.height).contains(&y)
-        })
+        let place = self.place.borrow();
+        place.as_ref().is_some_and(|place| has_cursor(place.screen))
+    }
+
+    /// Notch yang melayang mengalah pada jendela yang sedang dipakai, supaya semua isi jendela itu
+    /// bisa dilihat dan diklik. Setelah pengaturannya diubah, notch-nya sebentar di depan.
+    /// Mengembalikan `true` bila kursornya di atas jendela itu.
+    fn make_way(&self, window: Option<&NSWindow>, now: Instant) -> bool {
+        if self.changed.is_active(now) && NSEvent::pressedMouseButtons() != 0 {
+            self.changed.start(CHANGE_DURATION, now);
+        }
+        let yields = window.is_some_and(|window| has_cursor(window.frame()));
+        let window = window.filter(|_| !self.changed.is_active(now));
+        let number = window.map(|window| window.windowNumber());
+        if self.behind.replace(number) != number {
+            stay_behind(&self.panel, window, LEVEL);
+        }
+        yields
+    }
+
+    /// Pengaturannya baru saja diubah.
+    pub fn show_change(&self) {
+        self.changed.start(CHANGE_DURATION, Instant::now());
     }
 
     /// Lirik yang diseret ke titik di layar itu kembali ke notch ini.
@@ -438,13 +477,26 @@ impl Notch {
             return false;
         };
         let area = look.layout.drop_area();
-        area.contains(from_screen(point, place.screen))
+        area.contains(from_screen(point, place.screen) - look.layout.at)
     }
 
-    /// Tepi bawah notch yang terbuka dengan lirik paling banyak.
+    /// Tepi bawah notch yang terbuka dengan lirik paling banyak. Notch yang melayang tidak membatasi
+    /// apa pun, jadi hasilnya tepi atas layar.
     pub fn lowest(&self) -> f64 {
         let place = self.place.borrow();
-        place.as_ref().map_or(0.0, |place| place.window.origin.y)
+        place.as_ref().map_or(0.0, |place| {
+            let NSRect { origin, size } = place.screen;
+            if place.spot.floats() {
+                origin.y + size.height
+            } else {
+                place.window.origin.y
+            }
+        })
+    }
+
+    /// Tengah tepi atas notch yang sedang tampil, dihitung dari tengah tepi atas layar.
+    fn origin(&self) -> Point {
+        self.look.get().map_or(Point::ZERO, |look| look.layout.at)
     }
 
     pub fn set_tab(&self, tab: Tab) {
@@ -535,10 +587,13 @@ impl Notch {
             hidden,
             front,
             unlocked,
+            in_use,
         } = around;
         let Some(place) = self.place.borrow().clone() else {
             return;
         };
+        let now = Instant::now();
+        let yields = self.make_way(in_use.filter(|_| place.spot.floats()), now);
         let tick = Tick {
             state,
             settings,
@@ -547,13 +602,13 @@ impl Notch {
             // di atasnya.
             preview: preview.filter(|_| !front.covers && !front.game),
             hidden,
-            locked: !self.summoned.get() && settings.is_locked(front, unlocked),
-            icon: icon.map(|icon| place.screen.size.width / 2.0 - icon),
+            locked: yields || !self.summoned.get() && settings.is_locked(front, unlocked),
+            icon: icon
+                .and_then(|icon| place.spot.distance_to(place.screen.size.width / 2.0 - icon)),
             reduce_motion: reduce_motion(),
-            mouse: from_screen(NSEvent::mouseLocation(), place.screen),
-            now: Instant::now(),
+            mouse: from_screen(NSEvent::mouseLocation(), place.screen) - self.origin(),
+            now,
         };
-        let now = tick.now;
         let song = state.playback();
         let playing = song.is_some_and(|song| song.playing);
         self.show_artwork(state.artwork());
@@ -598,6 +653,7 @@ impl Notch {
         } else {
             self.show_closed(&tick, active)
         };
+        let layout = place.spot.settle(layout);
         let look = Look {
             layout,
             backdrop: settings.backdrop,
@@ -617,9 +673,15 @@ impl Notch {
                 && layout.below == Below::Nothing,
         };
         self.arrange(look, &tick);
-        let lyrics = self.draggable_lyrics(layout);
-        let lyrics = lyrics.map(|area| area.in_window(place.window.size));
+        let stage = place.stage_origin(layout.at);
+        let in_window = |area: Rect| {
+            let NSRect { origin, size } = area.in_window(place.stage);
+            NSRect::new(NSPoint::new(stage.x + origin.x, stage.y + origin.y), size)
+        };
+        let lyrics = self.draggable_lyrics(layout).map(in_window);
         self.view.ivars().lyrics.set(lyrics);
+        let [share, _] = geometry::shelf(place.notch);
+        self.view.ivars().share.set(in_window(share));
         self.show_news(look, &tick);
         self.visualizer
             .set_playing(playing && !hover.open, tick.reduce_motion);
@@ -690,6 +752,13 @@ impl Drop for Notch {
         self.mirror.stop();
         self.panel.orderOut(None);
     }
+}
+
+/// Kursor berada di dalam `area`, dalam koordinat layar AppKit.
+fn has_cursor(NSRect { origin, size }: NSRect) -> bool {
+    let NSPoint { x, y } = NSEvent::mouseLocation();
+    (origin.x..=origin.x + size.width).contains(&x)
+        && (origin.y..=origin.y + size.height).contains(&y)
 }
 
 fn vibrate() {

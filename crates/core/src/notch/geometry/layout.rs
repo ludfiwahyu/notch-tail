@@ -81,6 +81,10 @@ pub struct Layout {
     pub lyrics: Rect,
     /// Tempat baris berikutnya di kanan notch yang tertutup.
     pub next: Rect,
+    /// Tidak menempel di tepi atas layar, jadi keempat sudutnya membulat.
+    pub floats: bool,
+    /// Letak notch-nya, dihitung dari tengah tepi atas layar.
+    pub at: Point,
 }
 
 impl Layout {
@@ -162,6 +166,8 @@ impl Layout {
             strip,
             lyrics,
             next,
+            floats: false,
+            at: Point::ZERO,
         }
     }
 
@@ -226,7 +232,28 @@ impl Layout {
             strip: notch.height,
             lyrics,
             next: Rect::default(),
+            floats: false,
+            at: Point::ZERO,
         }
+    }
+
+    /// Radius lengkungan luar di atas, dan sudut dalam di bawah.
+    fn radii(self) -> (f64, f64) {
+        if self.open && self.big_corners {
+            OPEN_RADII
+        } else {
+            CLOSED_RADII
+        }
+    }
+
+    /// Ukuran bentuknya. Yang melayang tidak punya lengkungan luar.
+    pub fn body(self) -> Size {
+        let flares = if self.floats {
+            2.0 * self.radii().0
+        } else {
+            0.0
+        };
+        Size::new(self.width - flares, self.height)
     }
 
     /// Lengkungan sudut sampulnya.
@@ -248,8 +275,9 @@ impl Layout {
         } else {
             self.strip
         };
+        let width = self.body().width;
         // Kursor di tepi atas layar bisa sedikit melewati tepinya.
-        Rect::new(-self.width / 2.0, -1.0, self.width, height + 1.0)
+        Rect::new(-width / 2.0, -1.0, width, height + 1.0)
     }
 
     /// Daerah yang membuka notch saat file dibawa mendekat. Lebih luas, karena notch-nya kecil.
@@ -327,18 +355,28 @@ impl Layout {
 
     /// Bentuk notch. Jumlah bagiannya selalu sama, jadi perubahannya bisa dianimasikan.
     pub fn outline(self) -> [Segment; 9] {
-        let (top, bottom) = if self.open && self.big_corners {
-            OPEN_RADII
-        } else {
-            CLOSED_RADII
-        };
-        let (left, right) = (-self.width / 2.0, self.width / 2.0);
-        let low = self.height;
+        let (top, bottom) = self.radii();
+        let Size { width, height: low } = self.body();
+        let (left, right) = (-width / 2.0, width / 2.0);
         let line = |x, y| Segment::Line(Point::new(x, y));
         let curve = |cx, cy, x, y| Segment::Curve {
             control: Point::new(cx, cy),
             to: Point::new(x, y),
         };
+        if self.floats {
+            let radius = bottom.min(low / 2.0);
+            return [
+                Segment::Move(Point::new(left + radius, 0.0)),
+                curve(left, 0.0, left, radius),
+                line(left, low - radius),
+                curve(left, low, left + radius, low),
+                line(right - radius, low),
+                curve(right, low, right, low - radius),
+                line(right, radius),
+                curve(right, 0.0, right - radius, 0.0),
+                line(left + radius, 0.0),
+            ];
+        }
         [
             Segment::Move(Point::new(left, 0.0)),
             curve(left + top, 0.0, left + top, top),

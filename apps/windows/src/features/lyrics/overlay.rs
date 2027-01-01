@@ -291,7 +291,7 @@ fn window_at(top: Point, height: f64, pixels: f64) -> (RECT, Extent) {
     let extent = Extent {
         width: 2 * half as u32,
         height: height as u32,
-        origin: half,
+        origin: (half, 0),
         pixels,
     };
     (area, extent)
@@ -429,7 +429,10 @@ mod tests {
             assert_eq!((area.left + area.right, area.top), (-1400, 301));
             assert_eq!(area.right - area.left, extent.width as i32);
             assert_eq!(area.bottom - area.top, extent.height as i32);
-            assert_eq!(extent.origin * 2, extent.width as i32);
+            assert_eq!(
+                (extent.origin.0 * 2, extent.origin.1),
+                (extent.width as i32, 0)
+            );
             assert!(f64::from(extent.width) >= WIDEST * pixels);
         }
     }

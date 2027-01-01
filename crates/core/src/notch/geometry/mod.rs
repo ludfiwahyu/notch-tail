@@ -1,17 +1,21 @@
 //! Bentuk, ukuran, dan susunan isi notch, serta kapan notch membuka dan menutup.
 //!
-//! Titik asal koordinat di sini berada di tengah tepi atas layar, dan y bertambah ke bawah.
+//! Titik asal koordinat di sini berada di tengah tepi atas notch, dan y bertambah ke bawah. Letak notch
+//! itu sendiri di layar ada di `Spot`.
 
 mod hover;
 mod layout;
 mod parts;
+mod spot;
 #[cfg(test)]
 mod tests;
 
 pub use hover::*;
 pub use layout::*;
 pub use parts::*;
+pub use spot::*;
 
+use std::ops::{Add, Sub};
 use std::time::Duration;
 
 use crate::settings::{COVER_SIZES, Height, PLAYER_HEIGHTS, PLAYER_WIDTHS};
@@ -151,6 +155,22 @@ impl Point {
     }
 }
 
+impl Add for Point {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self::new(self.x + other.x, self.y + other.y)
+    }
+}
+
+impl Sub for Point {
+    type Output = Self;
+
+    fn sub(self, other: Self) -> Self {
+        Self::new(self.x - other.x, self.y - other.y)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Size {
     pub width: f64,
@@ -281,9 +301,9 @@ pub enum Tab {
     Shelf,
 }
 
-/// Ukuran jendela yang muat untuk notch terbuka dengan lirik setinggi `lyrics`, dan untuk notch
-/// tertutup dengan lirik di sampingnya. Jendelanya menempel di tengah atas layar.
-pub fn window_size(notch: Size, lyrics: f64) -> Size {
+/// Ukuran yang cukup untuk notch terbuka dengan lirik setinggi `lyrics`, dan untuk notch tertutup
+/// dengan lirik di sampingnya.
+pub fn largest_size(notch: Size, lyrics: f64) -> Size {
     let open = Layout::open(
         notch,
         Body::Player { playing: true },
@@ -296,8 +316,11 @@ pub fn window_size(notch: Size, lyrics: f64) -> Size {
         song: true,
     };
     let closed = Layout::closed(notch, Sides::Lyrics(lane), Below::Nothing);
-    Size::new(
-        open.width.max(closed.width) + 2.0 * SHADOW,
-        (open.height + SHADOW).ceil(),
-    )
+    Size::new(open.width.max(closed.width), open.height)
+}
+
+/// Ukuran yang cukup untuk notch paling besar itu dan bayangannya, kecuali di atasnya.
+pub fn window_size(notch: Size, lyrics: f64) -> Size {
+    let Size { width, height } = largest_size(notch, lyrics);
+    Size::new(width + 2.0 * SHADOW, (height + SHADOW).ceil())
 }

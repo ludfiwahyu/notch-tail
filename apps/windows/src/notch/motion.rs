@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use notch_tail_core::notch::geometry::{Layout, Rect, Segment, Sides, Size};
+use notch_tail_core::notch::geometry::{Layout, Point, Rect, Segment, Sides, Size};
 use notch_tail_core::notch::gesture;
 
 use crate::settings::Backdrop;
@@ -62,6 +62,8 @@ impl Pad {
 
 /// Letak dan kepekatan setiap bagian, yang semuanya bergerak ke susunan terakhir.
 pub struct Motion {
+    /// Letak notch-nya di layar. Semua bagian lain dihitung dari sini.
+    pub at: Animated<Point>,
     pub outline: Animated<[Segment; 9]>,
     /// Kepekatan latar seluruh notch, dan latar di belakang objek di notch yang terbuka.
     pub ground: Animated<f64>,
@@ -94,6 +96,7 @@ impl Motion {
     pub fn new(look: Look, now: Instant) -> Self {
         let layout = look.layout;
         let mut motion = Self {
+            at: Animated::new(layout.at, now),
             outline: Animated::new(layout.outline(), now),
             ground: Animated::new(0.0, now),
             home_pads: Animated::new(0.0, now),
@@ -128,6 +131,7 @@ impl Motion {
         };
         let spring = Curve::Spring(spring).when(animated);
         let on = |visible: bool| if visible { 1.0 } else { 0.0 };
+        self.at.go(layout.at, spring, now);
         self.outline.go(layout.outline(), spring, now);
         let objects = look.backdrop == Backdrop::Objects;
         let (ground, home_pads, pads) = if objects {
@@ -179,7 +183,8 @@ impl Motion {
     }
 
     pub fn is_moving(&self, now: Instant) -> bool {
-        self.outline.is_moving(now)
+        self.at.is_moving(now)
+            || self.outline.is_moving(now)
             || self
                 .pads
                 .iter()

@@ -33,7 +33,10 @@ impl Notch {
         // Tanpa susunan sebelumnya tidak ada yang bisa digerakkan.
         let animated = !tick.reduce_motion && old.is_some();
         let spring = animated.then_some(spring);
-        let window = place.window.size;
+        let window = place.stage;
+        if old.map(|old| old.layout.at) != Some(layout.at) {
+            self.move_stage(place.stage_origin(layout.at), spring);
+        }
 
         let path = geometry::path(layout, window);
         animate(
@@ -97,6 +100,15 @@ impl Notch {
         self.place_lyrics(layout, old.map(|old| old.layout), window, spring);
         if was_open != layout.open || old.is_none() {
             self.show_home(layout.open, window, animated, now);
+        }
+    }
+
+    /// Seluruh isi notch bergeser bersama bentuknya, misalnya saat notch di pojok layar terbuka.
+    fn move_stage(&self, origin: NSPoint, spring: Option<Spring>) {
+        let moved = || self.stage.setFrameOrigin(origin);
+        match self.stage.layer() {
+            Some(layer) => animate(&layer, &["position"], spring, moved),
+            None => moved(),
         }
     }
 

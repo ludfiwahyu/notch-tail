@@ -569,6 +569,11 @@ impl Builder<'_> {
         .when(!settings.all_displays);
         self.toggles(&[Toggle::AllDisplays, Toggle::SwitchDisplay]);
 
+        self.group(text.groups.spot);
+        self.number(Number::NotchX);
+        self.number(Number::NotchY);
+        self.hint(text.spot_hint);
+
         self.group(text.groups.closed_size);
         self.choice(Choice::NotchHeight);
         if settings.notch_height == Height::Custom {

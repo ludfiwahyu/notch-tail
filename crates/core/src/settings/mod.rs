@@ -19,6 +19,9 @@ use toml::{Table, Value};
 use crate::notch::geometry::{Size, Sizes};
 
 pub const MAX_NEXT_LINES: usize = 3;
+/// Tempat biasa notch, menempel di tengah atas layar. Satuannya seperti `Settings::notch_x` dan
+/// `Settings::notch_y`.
+const USUAL_SPOT: (f64, f64) = (50.0, 0.0);
 
 /// Nilai terkecil, terbesar, dan kelipatan sebuah pengaturan.
 pub type Range = (f64, f64, f64);
@@ -142,6 +145,10 @@ pub struct Settings {
     pub display: Option<String>,
     /// Pindah ke layar lain selama layar pilihan tidak terpasang.
     pub switch_display: bool,
+    /// Letak notch di layar, dari 0 sampai 100: dari kiri ke kanan, dan dari atas ke bawah. Notch
+    /// melayang bila tidak menempel di tepi atas.
+    pub notch_x: f64,
+    pub notch_y: f64,
     /// Tinggi notch yang tertutup di layar dengan notch asli, dan di layar lain.
     pub notch_height: Height,
     pub custom_height: f64,
@@ -502,6 +509,8 @@ impl Default for Settings {
             all_displays: false,
             display: None,
             switch_display: true,
+            notch_x: USUAL_SPOT.0,
+            notch_y: USUAL_SPOT.1,
             notch_height: Height::Notch,
             custom_height: 32.0,
             plain_height: Height::MenuBar,
@@ -610,6 +619,16 @@ impl Settings {
     /// Sampul dan visualizer tampil di notch yang tertutup.
     pub fn shows_closed_song(&self) -> bool {
         self.player && self.closed_song
+    }
+
+    /// Letak notch di layar, dari kiri ke kanan dan dari atas ke bawah.
+    pub fn spot(&self) -> (f64, f64) {
+        (self.notch_x, self.notch_y)
+    }
+
+    /// Notch tidak di tempat biasanya, jadi tidak menutupi notch asli.
+    pub fn is_notch_moved(&self) -> bool {
+        self.spot() != USUAL_SPOT
     }
 
     /// Kepekatan latar notch, dari 0 sampai 1.
@@ -1004,6 +1023,8 @@ mod tests {
             all_displays: true,
             display: Some("37D8832A-2D66-02CA-B9F7-8F30A301B230".into()),
             switch_display: false,
+            notch_x: 97.5,
+            notch_y: 100.0,
             notch_height: Height::Custom,
             custom_height: 40.0,
             plain_height: Height::Notch,

@@ -4,9 +4,12 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSScreen;
 use objc2_core_foundation::{CFRetained, CFUUID};
-use objc2_foundation::{NSNumber, NSPoint, NSRect, ns_string};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, ns_string};
 
-use crate::notch::geometry::{Size, closed_size, notch_size, window_frame};
+use crate::notch::geometry::{
+    Point, Rect, Size, Spot, closed_size, largest_size, notch_size, stage_origin, window_frame,
+    window_size,
+};
 use crate::notch::tallest_lyrics;
 use crate::settings::Settings;
 
@@ -25,8 +28,13 @@ pub struct Place {
     pub notch: Size,
     /// Notch yang tertutup, menurut pilihan pengguna.
     pub closed: Size,
+    /// Notch-nya menutupi notch asli.
     pub has_notch: bool,
+    /// Letak notch di layar itu, menurut pilihan pengguna.
+    pub spot: Spot,
     pub window: NSRect,
+    /// Ukuran view yang memuat semua isi notch, dengan notch di tengah atasnya.
+    pub stage: NSSize,
     /// Piksel per poin.
     pub pixels: f64,
 }
@@ -40,7 +48,12 @@ impl Place {
         );
         let top = |rect: NSRect| rect.origin.y + rect.size.height;
         let menu_bar = top(frame) - top(visible);
-        let inset = screen.safeAreaInsets().top;
+        // Di tempat lain, notch-nya sama seperti di layar yang tidak punya notch asli.
+        let inset = if settings.is_notch_moved() {
+            0.0
+        } else {
+            screen.safeAreaInsets().top
+        };
         let has_notch = inset > 0.0;
         let real = notch_size(frame.size.width, sides, inset, menu_bar);
         let height = if has_notch {
@@ -50,17 +63,35 @@ impl Place {
         };
         let closed = closed_size(real, has_notch, menu_bar, height);
         let notch = Size::new(real.width, real.height.max(closed.height));
+        let size = Size::new(frame.size.width, frame.size.height);
+        // Tanpa menu bar dan Dock.
+        let free = Rect::new(
+            visible.origin.x - frame.origin.x - size.width / 2.0,
+            menu_bar,
+            visible.size.width,
+            visible.size.height,
+        );
+        let pixels = screen.backingScaleFactor();
+        let spot = Spot::new(size, free, closed, settings.spot(), pixels);
+        // Ukurannya tetap untuk semua pengaturan lirik, supaya isinya tidak pernah bergeser.
+        let lyrics = tallest_lyrics();
+        let Size { width, height } = window_size(notch, lyrics);
         Self {
             id: uuid(screen).unwrap_or_default(),
             screen: frame,
             notch,
             closed,
             has_notch,
-            // Ukuran jendela tetap untuk semua pengaturan lirik, supaya isinya tidak pernah
-            // bergeser.
-            window: window_frame(frame, notch, tallest_lyrics()),
-            pixels: screen.backingScaleFactor(),
+            spot,
+            window: window_frame(frame, spot.window(largest_size(notch, lyrics))),
+            stage: NSSize::new(width, height),
+            pixels,
         }
+    }
+
+    /// Letak panggungnya di jendela, selama notch-nya di `at`.
+    pub fn stage_origin(&self, at: Point) -> NSPoint {
+        stage_origin(self.screen, self.window, self.stage, at)
     }
 }
 

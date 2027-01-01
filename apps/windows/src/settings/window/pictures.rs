@@ -114,7 +114,7 @@ impl Desk {
         let extent = Extent {
             width: (self.size.width * pixels) as u32,
             height: (self.size.height * pixels) as u32,
-            origin: 0,
+            origin: (0, 0),
             pixels,
         };
         let surface = Surface::new(window.handle, &extent).unwrap();

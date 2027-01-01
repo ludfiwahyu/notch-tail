@@ -92,6 +92,8 @@ pub enum Number {
     PauseDelay,
     CustomHeight,
     CustomPlainHeight,
+    NotchX,
+    NotchY,
     FontSize,
     ClosedFontSize,
     OverlayFontSize,
@@ -378,12 +380,14 @@ pub(super) fn index<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 impl Number {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::HoverDelay,
         Self::GestureDistance,
         Self::PauseDelay,
         Self::CustomHeight,
         Self::CustomPlainHeight,
+        Self::NotchX,
+        Self::NotchY,
         Self::FontSize,
         Self::ClosedFontSize,
         Self::OverlayFontSize,
@@ -402,6 +406,8 @@ impl Number {
             Self::PauseDelay => &mut settings.pause_delay,
             Self::CustomHeight => &mut settings.custom_height,
             Self::CustomPlainHeight => &mut settings.custom_plain_height,
+            Self::NotchX => &mut settings.notch_x,
+            Self::NotchY => &mut settings.notch_y,
             Self::FontSize => &mut settings.font_size,
             Self::ClosedFontSize => &mut settings.closed_font_size,
             Self::OverlayFontSize => &mut settings.overlay_font_size,
@@ -454,6 +460,7 @@ impl Number {
             Self::PauseDelay => PAUSE_DELAYS,
             Self::CustomHeight => (15.0, 45.0, 1.0),
             Self::CustomPlainHeight => (15.0, 40.0, 1.0),
+            Self::NotchX | Self::NotchY => (0.0, 100.0, 0.5),
             Self::FontSize => FONT_SIZES,
             Self::ClosedFontSize => CLOSED_FONT_SIZES,
             Self::OverlayFontSize => (16.0, 48.0, 1.0),
@@ -482,6 +489,8 @@ impl Number {
             Self::OverlayBackdrop | Self::BackdropOpacity | Self::OutlineWidth => {
                 format!("{value:.0}%")
             }
+            // Tanpa desimal bila nilainya bulat.
+            Self::NotchX | Self::NotchY => format!("{value}%"),
             _ => format!("{value:.0} pt"),
         }
     }
