@@ -44,7 +44,12 @@ impl Notch {
             self.mirror.hide();
             self.player.show_message("", "");
             self.open_lyrics.show(&style, &Content::default(), 0.0);
-            return corners(Layout::open(place.notch, Body::Shelf, 0.0));
+            return corners(Layout::open(
+                place.notch,
+                Body::Shelf,
+                settings.player_size,
+                0.0,
+            ));
         }
         let columns = self.show_columns(place, settings, text);
         let song = state.playback();
@@ -90,7 +95,12 @@ impl Notch {
         let body = song.map_or(message, |song| Body::Player {
             playing: song.playing,
         });
-        corners(Layout::open(place.notch, body, height))
+        corners(Layout::open(
+            place.notch,
+            body,
+            columns.player.height,
+            height,
+        ))
     }
 
     /// Kalender dan cermin di samping pemutar.
@@ -102,7 +112,7 @@ impl Notch {
     ) -> Columns {
         let window = place.window.size;
         let mirror = self.mirror.follow(settings.mirror);
-        let columns = Columns::new(place.notch, settings.calendar, mirror);
+        let columns = Columns::new(place.notch, settings.player_size, settings.calendar, mirror);
         if self.columns.replace(Some(columns)) != Some(columns) {
             self.player.place(columns, window);
         }

@@ -267,6 +267,7 @@ pub const ENGLISH: Strings = Strings {
         "Font size",
         "Font size",
         "Background opacity",
+        "Player size",
     ],
     accent: "Accent color",
     accent_choices: ["Match system", "Custom"],

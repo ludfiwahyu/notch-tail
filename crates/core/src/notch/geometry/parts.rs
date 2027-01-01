@@ -169,8 +169,13 @@ pub struct Columns {
 }
 
 impl Columns {
-    pub fn new(notch: Size, calendar: bool, mirror: bool) -> Self {
+    /// `height` adalah tinggi pemutar yang dipilih pengguna. Di samping kalender atau cermin,
+    /// pemutarnya setinggi keduanya.
+    pub fn new(notch: Size, height: f64, calendar: bool, mirror: bool) -> Self {
         let mut player = Header::new(notch).body;
+        if !calendar && !mirror {
+            player.height = height;
+        }
         let (gap, calendar_width, side) = COLUMNS[usize::from(calendar && mirror)];
         let mut take = |shown: bool, width: f64, height: f64| {
             shown.then(|| {
@@ -212,7 +217,8 @@ pub fn shelf(notch: Size) -> [Rect; 2] {
     ]
 }
 
-/// Isi pemutar. Letaknya hanya bergantung pada kolomnya.
+/// Isi pemutar. Letaknya hanya bergantung pada kolomnya. Di kolom yang pendek, tombolnya berada di
+/// samping judul, dan waktunya di samping slider posisi.
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
     pub art: Rect,
@@ -221,43 +227,78 @@ pub struct Player {
     pub scrubber: Rect,
     pub elapsed: Rect,
     pub total: Rect,
-    /// Garis tengah deretan tombol.
-    buttons: Point,
+    /// Tempat deretan tombol.
+    buttons: Rect,
+    compact: bool,
 }
 
 impl Player {
     pub fn new(column: Rect) -> Self {
         let Rect {
-            x, y: top, width, ..
+            x,
+            y: top,
+            width,
+            height,
         } = column;
         let edge = x + width;
-        let left = x + BODY_HEIGHT + COLUMN_GAP;
+        let left = x + height + COLUMN_GAP;
         let width = edge - left;
-        let art = BODY_HEIGHT - 2.0 * ART_INSET;
+        let side = height - 2.0 * ART_INSET;
+        let art = Rect::new(x + ART_INSET, top + ART_INSET, side, side);
+        let buttons = PLAY_BUTTON.height;
+        if height < FULL_PLAYER {
+            // Jarak yang sama di atas, di antara, dan di bawah kedua barisnya.
+            let gap = (height - buttons - SCRUBBER_HEIGHT) / 3.0;
+            let row = top + gap;
+            let title = row + buttons / 2.0 - TITLE_HEIGHT;
+            let low = row + buttons + gap;
+            let words = width - COMPACT_BUTTONS - COLUMN_GAP;
+            let line = |x, width| Rect::new(x, low, width, SCRUBBER_HEIGHT);
+            return Self {
+                art,
+                title: Rect::new(left, title, words, TITLE_HEIGHT),
+                artist: Rect::new(left, title + TITLE_HEIGHT, words, TITLE_HEIGHT),
+                scrubber: line(left + TIME_WIDTH, width - 2.0 * TIME_WIDTH),
+                elapsed: line(left, TIME_WIDTH),
+                total: line(edge - TIME_WIDTH, TIME_WIDTH),
+                buttons: Rect::new(edge - COMPACT_BUTTONS, row, COMPACT_BUTTONS, buttons),
+                compact: true,
+            };
+        }
+        // Yang menyusut hanya jarak di antara isinya.
+        let loose = (height - PACKED_PLAYER) / (BODY_HEIGHT - PACKED_PLAYER);
+        let title = top + 10.0 * loose;
+        let scrubber = title + 2.0 * TITLE_HEIGHT + 9.0 * loose;
+        let times = scrubber + SCRUBBER_HEIGHT + 2.0;
+        let low = top + height - 4.0 * loose - buttons;
         Self {
-            art: Rect::new(x + ART_INSET, top + ART_INSET, art, art),
-            title: Rect::new(left, top + 10.0, width, 17.0),
-            artist: Rect::new(left, top + 27.0, width, 17.0),
-            scrubber: Rect::new(left, top + 53.0, width, 14.0),
-            elapsed: Rect::new(left, top + 69.0, 60.0, 14.0),
-            total: Rect::new(edge - 60.0, top + 69.0, 60.0, 14.0),
-            buttons: Point::new(left + width / 2.0, top + BODY_HEIGHT - 24.0),
+            art,
+            title: Rect::new(left, title, width, TITLE_HEIGHT),
+            artist: Rect::new(left, title + TITLE_HEIGHT, width, TITLE_HEIGHT),
+            scrubber: Rect::new(left, scrubber, width, SCRUBBER_HEIGHT),
+            elapsed: Rect::new(left, times, 60.0, SCRUBBER_HEIGHT),
+            total: Rect::new(edge - 60.0, times, 60.0, SCRUBBER_HEIGHT),
+            buttons: Rect::new(left, low, width, buttons),
+            compact: false,
         }
     }
 
-    /// Apakah deretan tombol dengan ukuran itu muat di kolomnya.
+    /// Apakah deretan tombol dengan ukuran itu muat di tempatnya.
     pub fn fits(self, sizes: &[Size]) -> bool {
         let widths: f64 = sizes.iter().map(|size| size.width + SLOT_GAP).sum();
-        widths - SLOT_GAP <= self.scrubber.width
+        widths - SLOT_GAP <= self.buttons.width
     }
 
-    /// Deretan tombol dengan ukuran masing-masing, di tengah kolomnya.
+    /// Deretan tombol dengan ukuran masing-masing: di tengah kolomnya, atau di tepi kanan pemutar
+    /// yang ringkas.
     pub fn slots<const N: usize>(self, sizes: [Size; N]) -> [Rect; N] {
         let widths: f64 = sizes.iter().map(|size| size.width).sum();
         let total = widths + SLOT_GAP * (N as f64 - 1.0);
-        let mut x = self.buttons.x - total / 2.0;
+        let rest = self.buttons.width - total;
+        let mut x = self.buttons.x + if self.compact { rest } else { rest / 2.0 };
+        let middle = self.buttons.y + self.buttons.height / 2.0;
         sizes.map(|Size { width, height }| {
-            let rect = Rect::new(x, self.buttons.y - height / 2.0, width, height);
+            let rect = Rect::new(x, middle - height / 2.0, width, height);
             x += width + SLOT_GAP;
             rect
         })
@@ -290,6 +331,10 @@ impl Player {
 
 /// Ukuran tombol pemutar yang slider volumenya sedang terbuka.
 pub const OPEN_VOLUME: Size = Size::new(HEADER_BUTTON + VOLUME_WIDTH + SLOT_GAP, HEADER_BUTTON);
+
+/// Lebar lima tombol di samping judul, termasuk slider volume yang terbuka.
+const COMPACT_BUTTONS: f64 =
+    3.0 * BUTTON.width + PLAY_BUTTON.width + OPEN_VOLUME.width + 4.0 * SLOT_GAP;
 
 /// Membagi tempat tombol volume menjadi tombolnya dan slider di kanannya.
 pub fn split_volume(slot: Rect) -> (Rect, Rect) {

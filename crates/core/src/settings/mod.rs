@@ -20,6 +20,8 @@ pub const MAX_NEXT_LINES: usize = 3;
 pub type Range = (f64, f64, f64);
 pub const FONT_SIZES: Range = (16.0, 32.0, 1.0);
 pub const CLOSED_FONT_SIZES: Range = (12.0, 24.0, 1.0);
+/// Tinggi pemutar di notch yang terbuka.
+pub const PLAYER_SIZES: Range = (64.0, 138.0, 2.0);
 pub const HOVER_DELAYS: Range = (0.0, 1.0, 0.1);
 pub const PAUSE_DELAYS: Range = (0.0, 10.0, 1.0);
 
@@ -55,6 +57,9 @@ pub struct Settings {
     pub offset_ms: i64,
     /// Tombol pemutar, dari kiri ke kanan.
     pub controls: [Control; 5],
+    /// Tinggi pemutar dan sampulnya di notch yang terbuka. Semakin kecil, semakin tinggi letak
+    /// liriknya.
+    pub player_size: f64,
     /// Cahaya sewarna sampul di belakangnya.
     pub glow: bool,
     /// Artis dan waktu sewarna sampul.
@@ -338,6 +343,7 @@ impl Default for Settings {
                 Control::Next,
                 Control::Repeat,
             ],
+            player_size: 76.0,
             glow: true,
             tint: true,
             open_on_hover: true,
@@ -648,6 +654,7 @@ mod tests {
         let mut settings = Settings {
             font_size: 400.0,
             closed_font_size: 1.0,
+            player_size: 10.0,
             hover_delay: -1.0,
             pause_delay: 99.0,
             next_lines: 9,
@@ -657,6 +664,7 @@ mod tests {
         settings.clamp();
         assert_eq!(settings.font_size, FONT_SIZES.1);
         assert_eq!(settings.closed_font_size, CLOSED_FONT_SIZES.0);
+        assert_eq!(settings.player_size, PLAYER_SIZES.0);
         assert_eq!(settings.hover_delay, HOVER_DELAYS.0);
         assert_eq!(settings.pause_delay, PAUSE_DELAYS.1);
         assert_eq!(settings.next_lines, MAX_NEXT_LINES);
@@ -692,6 +700,7 @@ mod tests {
             font_size: 18.0,
             offset_ms: -300,
             controls: Control::ALL[5..].try_into().unwrap(),
+            player_size: 120.0,
             glow: false,
             tint: false,
             open_on_hover: false,

@@ -170,7 +170,12 @@ mod tests {
     fn opening_ends_at_the_open_layout() {
         let start = Instant::now();
         let closed = look(Layout::closed(NOTCH, Sides::Song, Below::Nothing));
-        let open = look(Layout::open(NOTCH, Body::Player { playing: true }, 60.0));
+        let open = look(Layout::open(
+            NOTCH,
+            Body::Player { playing: true },
+            138.0,
+            60.0,
+        ));
         let mut motion = Motion::new(closed, start);
         assert!(!motion.is_moving(start), "susunan pertama langsung tampil");
         assert_eq!(motion.home_opacity.at(start), 0.0);
@@ -190,7 +195,7 @@ mod tests {
     fn nothing_moves_without_animation() {
         let start = Instant::now();
         let closed = look(Layout::closed(NOTCH, Sides::Empty, Below::Nothing));
-        let open = look(Layout::open(NOTCH, Body::Message, 0.0));
+        let open = look(Layout::open(NOTCH, Body::Message, 138.0, 0.0));
         let mut motion = Motion::new(closed, start);
         motion.go(open, false, false, start);
         assert!(!motion.is_moving(start));

@@ -197,7 +197,7 @@ pub struct Strings {
     pub youtube_hint: &'static str,
     pub option_choices: [&'static str; 3],
     /// Urutannya sama dengan `Number::ALL`.
-    pub numbers: [&'static str; 9],
+    pub numbers: [&'static str; 10],
     pub accent: &'static str,
     pub accent_choices: [&'static str; 2],
     pub accent_color: &'static str,

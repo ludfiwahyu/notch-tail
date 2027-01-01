@@ -119,7 +119,7 @@ impl Notch {
         if self.mirror.camera().is_none() {
             self.reflection = None;
         }
-        let columns = Columns::new(place.notch, false, mirror);
+        let columns = Columns::new(place.notch, settings.player_size, false, mirror);
         let message = if columns.mirror.is_some() {
             Body::Columns
         } else {
@@ -130,7 +130,7 @@ impl Notch {
         });
         let layout = Layout {
             big_corners: settings.big_corners,
-            ..Layout::open(place.notch, body, height)
+            ..Layout::open(place.notch, body, columns.player.height, height)
         };
         let touch = Touch {
             mouse,
@@ -273,7 +273,7 @@ impl Notch {
         };
         let layout = Layout {
             big_corners: settings.big_corners,
-            ..Layout::open(place.notch, Body::Shelf, 0.0)
+            ..Layout::open(place.notch, Body::Shelf, settings.player_size, 0.0)
         };
         Ok((layout, home))
     }

@@ -250,7 +250,7 @@ mod tests {
     };
 
     fn view(song: &Playback, settings: &Settings, touch: Touch) -> PlayerView {
-        let column = Columns::new(Size::new(185.0, 32.0), false, false).player;
+        let column = Columns::new(Size::new(185.0, 32.0), 138.0, false, false).player;
         let accent = Paint::from(Color(0, 0, 255));
         PlayerView::new(column, settings, song, [1.0; 3], accent, touch)
     }

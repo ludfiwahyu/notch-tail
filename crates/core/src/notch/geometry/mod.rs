@@ -14,7 +14,7 @@ pub use parts::*;
 
 use std::time::Duration;
 
-use crate::settings::Height;
+use crate::settings::{Height, PLAYER_SIZES};
 
 /// Lebar notch di layar yang tidak punya notch asli.
 const DEFAULT_NOTCH_WIDTH: f64 = 185.0;
@@ -31,8 +31,17 @@ const CLOSED_RADII: (f64, f64) = (6.0, 14.0);
 /// Jarak isi dari tepi notch yang terbuka.
 const OPEN_PADDING: f64 = OPEN_RADII.0 + 12.0;
 const HEADER_GAP: f64 = 8.0;
-/// Tinggi pemutar atau rak file. Bersama header dan jaraknya menjadi 190.
-const BODY_HEIGHT: f64 = 138.0;
+/// Tinggi rak file, dan pemutar yang paling besar. Bersama header dan jaraknya menjadi 190.
+const BODY_HEIGHT: f64 = PLAYER_SIZES.1;
+/// Pemutar yang lebih pendek dari ini menjadi ringkas: tombolnya di samping judul.
+const FULL_PLAYER: f64 = 112.0;
+/// Tinggi isi pemutar yang tidak ringkas, tanpa jarak di antaranya.
+const PACKED_PLAYER: f64 = 104.0;
+/// Tinggi judul dan artis, masing-masing.
+const TITLE_HEIGHT: f64 = 17.0;
+const SCRUBBER_HEIGHT: f64 = 14.0;
+/// Lebar waktu di kiri dan kanan slider posisi di pemutar yang ringkas.
+const TIME_WIDTH: f64 = 44.0;
 /// Jarak sampul dari tepi pemutar.
 const ART_INSET: f64 = 5.0;
 /// Tinggi pesan saat pemutar tidak bisa ditampilkan.
@@ -237,7 +246,7 @@ pub enum Tab {
 /// Ukuran jendela yang muat untuk notch terbuka dengan lirik setinggi `lyrics`, dan untuk notch
 /// tertutup dengan lirik di sampingnya. Jendelanya menempel di tengah atas layar.
 pub fn window_size(notch: Size, lyrics: f64) -> Size {
-    let open = Layout::open(notch, Body::Player { playing: true }, lyrics);
+    let open = Layout::open(notch, Body::Player { playing: true }, BODY_HEIGHT, lyrics);
     let lane = Lane {
         width: LANE_WIDTHS.1,
         height: 0.0,

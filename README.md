@@ -69,6 +69,8 @@ Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.t
 
 Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai, Rak File, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
+Di **Pemutar**, **Ukuran pemutar** mengatur tinggi sampul dan pemutar di notch yang terbuka. Semakin kecil, semakin tinggi letak liriknya. Selama cermin tampil, pemutarnya setinggi cerminnya.
+
 Pilihan di **Lirik**:
 
 - **Baris berikutnya**: sampai 3 baris di bawah baris yang sedang dinyanyikan, diatur terpisah untuk notch tertutup dan terbuka. Di samping notch selalu satu baris.
@@ -114,6 +116,8 @@ Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tamp
 ### Pengaturan
 
 Bagiannya dikelompokkan di sidebar: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin). Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
+
+Di **Pemutar**, **Ukuran pemutar** mengatur tinggi sampul dan pemutar di notch yang terbuka. Semakin kecil, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
 
 Pilihan di **Lirik**:
 

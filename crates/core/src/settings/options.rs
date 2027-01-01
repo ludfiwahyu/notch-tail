@@ -94,6 +94,7 @@ pub enum Number {
     ClosedFontSize,
     OverlayFontSize,
     OverlayBackdrop,
+    PlayerSize,
 }
 
 impl Toggle {
@@ -345,7 +346,7 @@ pub(super) fn index<T: PartialEq>(all: &[T], value: T) -> usize {
 }
 
 impl Number {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::HoverDelay,
         Self::GestureDistance,
         Self::PauseDelay,
@@ -355,6 +356,7 @@ impl Number {
         Self::ClosedFontSize,
         Self::OverlayFontSize,
         Self::OverlayBackdrop,
+        Self::PlayerSize,
     ];
 
     pub fn of(self, settings: &mut Settings) -> &mut f64 {
@@ -368,6 +370,7 @@ impl Number {
             Self::ClosedFontSize => &mut settings.closed_font_size,
             Self::OverlayFontSize => &mut settings.overlay_font_size,
             Self::OverlayBackdrop => &mut settings.overlay_backdrop,
+            Self::PlayerSize => &mut settings.player_size,
         }
     }
 
@@ -375,7 +378,7 @@ impl Number {
     pub fn preview(self) -> Option<Preview> {
         match self {
             Self::ClosedFontSize | Self::PauseDelay => Some(Preview::Closed),
-            Self::FontSize => Some(Preview::Open),
+            Self::FontSize | Self::PlayerSize => Some(Preview::Open),
             _ => None,
         }
     }
@@ -389,6 +392,8 @@ impl Number {
             Self::FontSize => !settings.overlay,
             Self::ClosedFontSize => settings.shows_closed_lyrics(),
             Self::OverlayFontSize | Self::OverlayBackdrop => settings.overlay,
+            // Di samping kalender, pemutarnya setinggi kalendernya.
+            Self::PlayerSize => !settings.calendar,
             _ => true,
         }
     }
@@ -405,6 +410,7 @@ impl Number {
             Self::ClosedFontSize => CLOSED_FONT_SIZES,
             Self::OverlayFontSize => (16.0, 48.0, 1.0),
             Self::OverlayBackdrop => (0.0, 100.0, 5.0),
+            Self::PlayerSize => PLAYER_SIZES,
         }
     }
 

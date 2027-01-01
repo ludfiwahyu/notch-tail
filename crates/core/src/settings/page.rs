@@ -599,6 +599,7 @@ impl Builder<'_> {
         self.choice(Choice::PeekStyle);
 
         self.group(text.groups.open_notch);
+        self.number(Number::PlayerSize);
         self.toggles(&[Toggle::Glow, Toggle::Tint]);
 
         self.group(text.groups.buttons);

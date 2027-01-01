@@ -727,6 +727,17 @@ fn save_pictures() {
             save(&mut playing, &name, &settings, false, AWAY);
         }
     }
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut playing = Scenery::new(Some(song(true)), dpi);
+        for player_size in [64.0, 76.0, 88.0, 100.0, 110.0, 112.0, 124.0, 138.0] {
+            let settings = Settings {
+                player_size,
+                ..below.clone()
+            };
+            let name = format!("ukuran-{player_size:03}-{scale}");
+            save(&mut playing, &name, &settings, true, AWAY);
+        }
+    }
     let mut paused = Scenery::new(Some(song(false)), 96);
     save(&mut paused, "jeda-terbuka", &below, true, AWAY);
     let button = paused.notch.home.as_ref().unwrap().header[0].rect;

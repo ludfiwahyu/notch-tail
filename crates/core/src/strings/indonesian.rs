@@ -267,6 +267,7 @@ pub const INDONESIAN: Strings = Strings {
         "Ukuran font",
         "Ukuran font",
         "Kepekatan latar",
+        "Ukuran pemutar",
     ],
     accent: "Warna aksen",
     accent_choices: ["Seperti sistem", "Pilih sendiri"],

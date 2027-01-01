@@ -141,21 +141,26 @@ impl Layout {
         }
     }
 
-    pub fn open(notch: Size, body: Body, lyrics: f64) -> Self {
-        let header = Header::new(notch);
+    /// `player` adalah tinggi pemutarnya. Selama pemutarnya tidak tampil, sampulnya yang tembus
+    /// pandang tetap berada di sana.
+    pub fn open(notch: Size, body: Body, player: f64, lyrics: f64) -> Self {
+        let column = Rect {
+            height: player,
+            ..Header::new(notch).body
+        };
         let (body_height, (art_scale, art_opacity)) = match body {
             Body::Message => (MESSAGE_HEIGHT, (1.0, 0.0)),
             Body::Columns => (BODY_HEIGHT, (1.0, 0.0)),
-            Body::Player { playing: true } => (BODY_HEIGHT, (1.0, 1.0)),
-            Body::Player { playing: false } => (BODY_HEIGHT, PAUSED_ART),
+            Body::Player { playing: true } => (player, (1.0, 1.0)),
+            Body::Player { playing: false } => (player, PAUSED_ART),
             Body::Shelf => (BODY_HEIGHT, (1.0, 0.0)),
         };
-        let bottom = header.body.y + body_height;
+        let bottom = column.y + body_height;
         let mut height = bottom + BOTTOM_PADDING;
         if lyrics > 0.0 {
             height += LYRICS_GAP + lyrics;
         }
-        let art = Player::new(header.body).art.scaled(art_scale);
+        let art = Player::new(column).art.scaled(art_scale);
         let edge = OPEN_WIDTH / 2.0 - OPEN_PADDING;
         Self {
             open: true,
@@ -164,7 +169,7 @@ impl Layout {
             width: OPEN_WIDTH,
             height,
             art,
-            app_icon: app_icon(art, art_scale),
+            app_icon: app_icon(art, art_scale * player / BODY_HEIGHT),
             bars: Self::closed(notch, Sides::Song, Below::Nothing).bars,
             sides: Sides::Empty,
             below: Below::Nothing,
