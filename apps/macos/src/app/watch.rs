@@ -1,16 +1,18 @@
-//! Mengikuti keadaan Mac: layar kunci, pintasan, tombol media, dan layar penuh.
+//! Mengikuti keadaan Mac: layar kunci, pintasan, tombol media, layar penuh, dan permainan.
 
 use std::time::Instant;
 
-use objc2::{DefinedClass, sel};
+use objc2::{DefinedClass, MainThreadOnly, sel};
 use objc2_foundation::{
     NSDistributedNotificationCenter, NSNotificationSuspensionBehavior, NSString,
 };
 
 use super::{Controller, FULLSCREEN_INTERVAL, KEYS_INTERVAL, UNLOCK_DELAY};
 use crate::features::hud::media_keys::{self, MediaKeys};
+use crate::notch::displays;
 use crate::settings::shortcuts;
-use crate::settings::{Fullscreen, Settings, ShortcutAction};
+use crate::settings::{Front, Fullscreen, Settings, ShortcutAction};
+use crate::utils::games;
 use notch_tail_core::features::music::sync;
 
 impl Controller {
@@ -101,18 +103,22 @@ impl Controller {
             return;
         }
         ivars.fullscreen_checked_at.set(Some(now));
-        let settings = ivars.settings.borrow();
-        if let Some(spaces) = &ivars.spaces
-            && (settings.fullscreen != Fullscreen::Never || !settings.fullscreen_clicks)
-        {
+        if let Some(spaces) = &ivars.spaces {
             ivars.fullscreen.replace(spaces.fullscreen());
         }
+        let playing = games::is_playing();
+        let game = playing.then(|| displays::used(self.mtm())).flatten();
+        ivars.game.replace(game);
     }
 
-    /// Layar itu sedang dipenuhi aplikasi.
-    pub(super) fn is_covered(&self, display: &str) -> bool {
-        let fullscreen = self.ivars().fullscreen.borrow();
-        fullscreen.iter().any(|space| space.is_on(display))
+    /// Aplikasi yang sedang dipakai di layar itu.
+    pub(super) fn front(&self, display: &str) -> Front {
+        let ivars = self.ivars();
+        let fullscreen = ivars.fullscreen.borrow();
+        Front {
+            covers: fullscreen.iter().any(|space| space.is_on(display)),
+            game: ivars.game.borrow().as_deref() == Some(display),
+        }
     }
 
     /// Lagu di layar itu disembunyikan, karena layarnya sedang dipenuhi aplikasi.

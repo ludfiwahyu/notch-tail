@@ -34,6 +34,8 @@ pub struct Overlay {
     /// Ada dari tombol mouse ditekan di atasnya sampai dilepas.
     press: Press,
     cover: Cover,
+    /// Tombol untuk meraih yang terkunci sedang ditahan.
+    pub unlocked: bool,
     backdrop: Animated<Rect>,
     /// Kepekatan latarnya, menurut pilihan pengguna.
     darkness: f64,
@@ -55,6 +57,7 @@ impl Overlay {
             floating: Floating::default(),
             press: Press::default(),
             cover: Cover::default(),
+            unlocked: false,
             backdrop: Animated::new(Rect::default(), now),
             darkness: 0.0,
             opacity: Animated::new(0.0, now),
@@ -90,8 +93,8 @@ impl Overlay {
         let visible = self.opacity.target() > 0.0;
         let scale = near(self.floating.top()).scale;
         // Klik tembus ke aplikasi di belakangnya, kecuali diminta atau selama diseret dari notch.
-        let covers =
-            settings.overlay_clickable && visible && self.floating.frame(scale).contains(cursor());
+        let reachable = settings.reaches_overlay(self.cover.front(), self.unlocked);
+        let covers = reachable && visible && self.floating.frame(scale).contains(cursor());
         self.panel
             .set_clickable(covers || self.floating.is_dragged() || self.press.is_held());
         Ok(())

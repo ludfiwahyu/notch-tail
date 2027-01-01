@@ -8,6 +8,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod drawing;
 pub mod files;
+pub mod games;
 pub mod imaging;
 pub mod local;
 pub mod ole;

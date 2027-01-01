@@ -27,7 +27,8 @@ use windows::core::Result;
 use crate::components::frame::{Frame, Sizes};
 use crate::features::music::artwork::Picture;
 use crate::settings::page::{Facts, Request, Section};
-use crate::settings::{Preview, Settings, shortcuts};
+use crate::settings::shortcuts::Stroke;
+use crate::settings::{Preview, Settings};
 use crate::utils::clipboard;
 use crate::utils::theme;
 use crate::utils::window::{self, Handler, WHEEL_STEP, app_icon, is_down};
@@ -177,13 +178,16 @@ impl Preferences {
                 Ok(None)
             }),
             // Kombinasi dengan Alt datang sebagai WM_SYSKEYDOWN.
-            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => {
-                let key = VIRTUAL_KEY(wparam.0 as u16);
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP if self.is_recording() => {
                 let held = [VK_CONTROL, VK_MENU, VK_SHIFT].map(is_down);
                 let windows = is_down(VK_LWIN) || is_down(VK_RWIN);
-                let held = [held[0], held[1], held[2], windows];
-                let recorded = shortcuts::record(key, held, lparam);
-                self.change_view(|view| Ok(view.record(recorded)))
+                let stroke = Stroke {
+                    key: VIRTUAL_KEY(wparam.0 as u16),
+                    down: matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN),
+                    held: [held[0], held[1], held[2], windows],
+                    lparam,
+                };
+                self.change_view(|view| Ok(view.record(stroke)))
             }
             // Tanpa menu di jendelanya, Windows membunyikan peringatan untuk huruf bersama Alt.
             WM_SYSCHAR if char::from_u32(wparam.0 as u32) != Some(' ') => return (handled, None),

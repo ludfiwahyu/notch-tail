@@ -231,6 +231,8 @@ pub enum Control {
     Color(Color, Set<Color>),
     /// Pintasan keyboard, dan tulisannya sekarang.
     Shortcut(ShortcutAction, String),
+    /// Tombol yang ditahan untuk meraih notch yang terkunci, dan tulisannya sekarang.
+    Chord(String),
     /// Tombol yang membuka halaman izinnya.
     Permit(Access, &'static str),
     /// Tulisan yang membuka sebuah alamat.
@@ -349,6 +351,11 @@ impl Row {
         Some(change(move |settings| {
             settings.shortcuts[action as usize] = shortcut;
         }))
+    }
+
+    pub fn held(&self, chord: Chord) -> Option<Request> {
+        let is_chord = matches!(self.control, Control::Chord(_));
+        is_chord.then(|| change(move |settings| settings.unlock = chord))
     }
 }
 
@@ -547,11 +554,7 @@ impl Builder<'_> {
 
         self.group(text.groups.hiding);
         self.choice(Choice::Fullscreen);
-        self.toggles(&[
-            Toggle::FullscreenClicks,
-            Toggle::HideInRecordings,
-            Toggle::LockScreen,
-        ]);
+        self.toggles(&[Toggle::HideInRecordings, Toggle::LockScreen]);
     }
 
     fn behavior(&mut self) {
@@ -560,6 +563,22 @@ impl Builder<'_> {
         self.toggle(Toggle::OpenOnHover);
         self.number(Number::HoverDelay);
         self.toggles(&[Toggle::Haptics, Toggle::RememberTab]);
+
+        self.group(text.groups.locking);
+        self.choice(Choice::Lock);
+        if self.facts.platform.shortcuts {
+            let settings = self.settings;
+            let name = match settings.unlock.name.as_str() {
+                "" => text.no_shortcut,
+                name => name,
+            };
+            // Lirik yang melayang juga tembus klik selama tidak terkunci.
+            let locks = settings.lock != Lock::Never;
+            let floats = settings.overlay && !settings.overlay_clickable;
+            self.add(text.unlock, Control::Chord(name.to_string()))
+                .when(locks || floats);
+            self.hint(text.unlock_hint);
+        }
 
         self.group(text.groups.scrolling);
         self.toggles(&[Toggle::Gestures, Toggle::CloseGesture]);
@@ -1035,6 +1054,16 @@ mod tests {
                         }));
                         assert!(
                             matches!(&now, Control::Shortcut(_, text) if text == "⌃S"),
+                            "{name}"
+                        );
+                    }
+                    Control::Chord(_) => {
+                        let now = after(row.held(Chord {
+                            keys: vec![1, 2],
+                            name: "S+D".into(),
+                        }));
+                        assert!(
+                            matches!(&now, Control::Chord(text) if text == "S+D"),
                             "{name}"
                         );
                     }

@@ -26,7 +26,7 @@ use windows::core::init_mta;
 use super::*;
 use crate::features::battery::Battery;
 use crate::features::{music, shelf};
-use crate::settings::{self, MAX_NEXT_LINES, PeekStyle, Roll, Source, Weight};
+use crate::settings::{self, Lock, MAX_NEXT_LINES, PeekStyle, Roll, Source, Weight};
 
 const SCREEN: RECT = RECT {
     left: 0,
@@ -35,6 +35,15 @@ const SCREEN: RECT = RECT {
     bottom: 1080,
 };
 const LRC: &str = "[00:00.00]今天的天气很好\n[00:20.00]我们一起去海边唱歌\n[00:40.00]繁體字夢想飛翔\n[00:50.00]Selesai";
+
+const GAME: Front = Front {
+    covers: false,
+    game: true,
+};
+const FILM: Front = Front {
+    covers: true,
+    game: false,
+};
 
 /// Satu lagu yang selalu berada di posisi yang sama.
 struct Song(Option<Playback>);
@@ -486,15 +495,77 @@ fn clicks_pass_through_the_notch_over_a_fullscreen_app() {
     for mouse in places {
         assert!(clickable(notch, &settings, mouse), "tanpa layar penuh");
     }
-    notch.cover = Cover::of(notch.panel.window);
+    notch.cover = Cover::over(FILM);
     for mouse in places {
         assert!(!clickable(notch, &settings, mouse));
         assert!(!notch.hover.inside, "tidak membuka notch");
     }
-    settings.fullscreen_clicks = true;
+    notch.unlocked = true;
+    for mouse in places {
+        assert!(clickable(notch, &settings, mouse), "tombolnya ditahan");
+    }
+    notch.unlocked = false;
+    settings.lock = Lock::Never;
     for mouse in places {
         assert!(clickable(notch, &settings, mouse), "diizinkan pengguna");
     }
+}
+
+#[test]
+fn a_notch_opened_by_its_shortcut_can_be_used_in_a_game() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = settings::defaults();
+    scenery.picture(&settings, false, AWAY);
+    let notch = &mut scenery.notch;
+    notch.cover = Cover::over(GAME);
+    let (inside, started) = (Point::new(0.0, 5.0), Instant::now());
+    let follow = |notch: &mut Notch, mouse, seconds| {
+        let now = started + Duration::from_secs(seconds);
+        for _ in 0..2 {
+            notch.follow_mouse(mouse, &settings, false, now);
+        }
+        (notch.hover.open, notch.panel.is_clickable())
+    };
+    notch.toggle_open(started);
+    assert_eq!(follow(notch, inside, 1), (true, true));
+    assert_eq!(
+        follow(notch, inside, 9),
+        (true, true),
+        "kursornya di atasnya"
+    );
+    follow(notch, AWAY, 10);
+    assert_eq!(follow(notch, AWAY, 11), (false, false));
+    assert_eq!(follow(notch, inside, 20), (false, false), "terkunci lagi");
+}
+
+/// Kursor bisa sedang berada di atas notch saat permainannya dibuka.
+#[test]
+fn an_open_notch_closes_when_a_game_starts() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = settings::defaults();
+    scenery.picture(&settings, true, AWAY);
+    let notch = &mut scenery.notch;
+    assert!(notch.hover.open);
+    notch.cover = Cover::over(GAME);
+    notch.follow_mouse(Point::new(0.0, 5.0), &settings, false, Instant::now());
+    assert!(!notch.panel.is_clickable());
+    assert!(!notch.hover.open);
+}
+
+/// Jendela pengaturan yang masih terbuka di belakang permainan meminta notch diperlihatkan terbuka.
+#[test]
+fn a_notch_shown_for_the_settings_window_does_not_catch_clicks_in_a_game() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = settings::defaults();
+    scenery.picture(&settings, false, AWAY);
+    let notch = &mut scenery.notch;
+    notch.cover = Cover::over(GAME);
+    notch.preview = Some(Preview::Open);
+    for _ in 0..3 {
+        notch.follow_mouse(Point::new(0.0, 5.0), &settings, false, Instant::now());
+    }
+    assert!(!notch.panel.is_clickable());
+    assert!(!notch.hover.open, "tidak menutupi permainannya");
 }
 
 #[test]

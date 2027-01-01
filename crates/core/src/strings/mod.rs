@@ -87,7 +87,7 @@ pub struct Strings {
     /// Tombol pemutar ke-1 sampai ke-5.
     pub slot: &'static str,
     /// Urutannya sama dengan `Toggle::ALL`.
-    pub toggles: [&'static str; 50],
+    pub toggles: [&'static str; 49],
 
     // Rak file.
     pub drop_here: &'static str,
@@ -190,7 +190,7 @@ pub struct Strings {
     /// Pilihan layar pertama.
     pub automatic: &'static str,
     /// Urutannya sama dengan `Choice::ALL`.
-    pub choices: [&'static str; 12],
+    pub choices: [&'static str; 13],
     pub height_choices: [&'static str; 3],
     pub fullscreen_choices: [&'static str; 3],
     pub slider_choices: [&'static str; 3],
@@ -201,6 +201,11 @@ pub struct Strings {
     pub weight_choices: [&'static str; 3],
     /// Urutannya sama dengan `Backdrop::ALL`.
     pub backdrop_choices: [&'static str; 3],
+    /// Urutannya sama dengan `Lock::ALL`.
+    pub lock_choices: [&'static str; 4],
+    /// Tombol yang ditahan untuk meraih notch yang terkunci.
+    pub unlock: &'static str,
+    pub unlock_hint: &'static str,
     /// Cara melepas lirik dari notch.
     pub overlay_hint: &'static str,
     /// Pilihan terakhir di `Source::ALL`. Yang lain adalah nama aplikasi.
@@ -264,6 +269,7 @@ pub struct Groups {
     pub closed_size: &'static str,
     pub hiding: &'static str,
     pub opening: &'static str,
+    pub locking: &'static str,
     pub scrolling: &'static str,
     pub shortcuts: &'static str,
     pub colors: &'static str,

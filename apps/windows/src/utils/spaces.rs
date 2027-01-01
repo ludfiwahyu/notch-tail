@@ -1,4 +1,4 @@
-//! Mengenali aplikasi yang sedang memenuhi seluruh layar.
+//! Mengenali aplikasi yang sedang dipakai di sebuah layar: permainan, atau yang memenuhi layarnya.
 
 use std::time::{Duration, Instant};
 
@@ -8,17 +8,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsZoomed, WS_CAPTION,
 };
 
-use super::apps;
-use crate::settings::Fullscreen;
+use super::{apps, games};
+use crate::settings::{Front, Fullscreen};
 
 const INTERVAL: Duration = Duration::from_millis(500);
 /// Jendela desktop, yang ukurannya juga seluas layar.
 const DESKTOP: [&str; 2] = ["Progman", "WorkerW"];
 
-/// Aplikasi yang memenuhi satu layar, yang diperiksa berkala.
+/// Aplikasi yang sedang dipakai di satu layar, yang diperiksa berkala.
 #[derive(Default)]
 pub struct Cover {
     window: Option<HWND>,
+    front: Front,
     checked_at: Option<Instant>,
 }
 
@@ -35,10 +36,10 @@ impl Cover {
     ) -> bool {
         let recent = |checked_at| now - checked_at < INTERVAL;
         if !self.checked_at.is_some_and(recent) {
-            self.window = fullscreen(screen, own);
+            self.check(screen, own);
             self.checked_at = Some(now);
         }
-        let Some(window) = self.window else {
+        let Some(window) = self.window.filter(|_| self.front.covers) else {
             return false;
         };
         match choice {
@@ -48,23 +49,37 @@ impl Cover {
         }
     }
 
-    /// Ada aplikasi layar penuh, menurut pemeriksaan terakhir di `hides`.
-    pub fn is_on(&self) -> bool {
-        self.window.is_some()
+    /// Keadaan aplikasinya, menurut pemeriksaan terakhir di `hides`.
+    pub fn front(&self) -> Front {
+        self.front
     }
 
-    /// Seolah-olah `window` memenuhi layarnya.
+    fn check(&mut self, screen: RECT, own: HWND) {
+        let (used, old) = (used(screen, own), self.window);
+        self.window = used.map(|(window, _)| window);
+        self.front = used.map_or_else(Front::default, |(window, covers)| Front {
+            covers,
+            // Jendela yang sama tetap milik program yang sama.
+            game: if old == Some(window) {
+                self.front.game
+            } else {
+                apps::path(window).is_some_and(|program| games::is_game(&program))
+            },
+        });
+    }
+
+    /// Seolah-olah aplikasi yang dipakai selalu seperti itu.
     #[cfg(test)]
-    pub fn of(window: HWND) -> Self {
+    pub fn over(front: Front) -> Self {
         Self {
-            window: Some(window),
-            checked_at: None,
+            front,
+            ..Self::default()
         }
     }
 }
 
-/// Jendela yang sedang aktif, bila memenuhi seluruh `screen`.
-fn fullscreen(screen: RECT, own: HWND) -> Option<HWND> {
+/// Jendela yang sedang aktif, bila terlihat di `screen`, dan apakah memenuhi seluruh layarnya.
+fn used(screen: RECT, own: HWND) -> Option<(HWND, bool)> {
     let mut frame = RECT::default();
     // SAFETY: handle yang sudah tidak berlaku hanya membuat fungsinya gagal.
     unsafe {
@@ -72,16 +87,23 @@ fn fullscreen(screen: RECT, own: HWND) -> Option<HWND> {
         if window.is_invalid() || window == own || !IsWindowVisible(window).as_bool() {
             return None;
         }
-        if GetWindowRect(window, &mut frame).is_err() || !covers(frame, screen) {
+        if GetWindowRect(window, &mut frame).is_err() || !touches(frame, screen) {
             return None;
         }
         // Dengan taskbar yang tersembunyi, jendela yang dimaksimalkan juga seluas layar.
         let captioned = GetWindowLongW(window, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
-        if captioned && IsZoomed(window).as_bool() {
-            return None;
-        }
-        (!DESKTOP.contains(&class(window).as_str())).then_some(window)
+        let maximized = captioned && IsZoomed(window).as_bool();
+        let used = !DESKTOP.contains(&class(window).as_str());
+        used.then(|| (window, covers(frame, screen) && !maximized))
     }
+}
+
+/// Sebagian jendelanya ada di layar itu.
+fn touches(frame: RECT, screen: RECT) -> bool {
+    frame.left < screen.right
+        && frame.right > screen.left
+        && frame.top < screen.bottom
+        && frame.bottom > screen.top
 }
 
 fn covers(frame: RECT, screen: RECT) -> bool {
@@ -118,5 +140,13 @@ mod tests {
         assert!(covers(rect(-1928, -8, 8, 1088), screen));
         assert!(!covers(rect(-1920, 0, 0, 1032), screen), "ada taskbar");
         assert!(!covers(rect(0, 0, 1920, 1080), screen), "di layar lain");
+    }
+
+    #[test]
+    fn a_window_on_another_screen_is_not_used_here() {
+        let screen = rect(-1920, 0, 0, 1080);
+        assert!(touches(rect(-1500, 200, -700, 900), screen));
+        assert!(touches(rect(-100, 200, 900, 900), screen), "di dua layar");
+        assert!(!touches(rect(0, 0, 1920, 1080), screen));
     }
 }

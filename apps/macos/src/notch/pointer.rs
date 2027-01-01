@@ -64,9 +64,7 @@ impl Notch {
                 look.layout.hover_area()
             }
         });
-        // Di atas permainan, notch hanya dibuka lewat pintasan.
-        let through = settings.clicks_through(tick.covered, hover.open);
-        let inside = !passing && !through && area.is_some_and(|area| area.contains(mouse));
+        let inside = !passing && !tick.locked && area.is_some_and(|area| area.contains(mouse));
         if carrying && inside {
             self.tab.set(Tab::Shelf);
             clicked |= !hover.open;
@@ -94,6 +92,7 @@ impl Notch {
             now,
         );
         self.hover.set(hover);
+        self.summoned.set(self.summoned.get() && hover.open);
         // Lirik di bawah notch yang tertutup tidak membuka notch, tetapi bisa diklik dan diseret. Di
         // luar semua itu, klik tembus ke jendela di belakangnya.
         let on_lyrics = self
@@ -101,7 +100,7 @@ impl Notch {
             .get()
             .is_some_and(|look| look.layout.has_lyrics_at(mouse));
         let held = dragging || self.view.is_pressed();
-        let ignores = !(held || inside || on_lyrics && !through);
+        let ignores = !(held || inside || on_lyrics && !tick.locked);
         if self.ignores_mouse.replace(ignores) != ignores {
             self.panel.setIgnoresMouseEvents(ignores);
         }

@@ -52,7 +52,7 @@ use crate::notch::motion::{Look, Motion};
 use crate::notch::notice::Notice;
 use crate::notch::open::Home;
 pub use crate::notch::open::tallest_lyrics;
-use crate::settings::{Backdrop, Control, FONT_SIZES, Preview, Settings};
+use crate::settings::{Backdrop, Control, FONT_SIZES, Front, Preview, Settings};
 use crate::utils::animation::{Animated, Curve, RESIZING, reduce_motion};
 use crate::utils::drawing::{BLACK, Canvas, Paint, WHITE};
 use crate::utils::spaces::Cover;
@@ -199,6 +199,10 @@ pub struct Notch {
     progress: f64,
     /// Notch yang dibuka lewat pintasan tetap terbuka sebentar.
     held: Brief,
+    /// Dibuka lewat pintasan, jadi bisa dipakai walaupun terkunci, sampai tertutup lagi.
+    summoned: bool,
+    /// Tombol untuk meraih notch yang terkunci sedang ditahan.
+    pub unlocked: bool,
     /// Menunya sedang terbuka, jadi notch yang terbuka tidak ditutup.
     pub menu_open: bool,
     /// Yang diperlihatkan selama jendela pengaturan terbuka.
@@ -260,6 +264,8 @@ impl Notch {
             swipe: Swipe::default(),
             progress: 0.0,
             held: Brief::default(),
+            summoned: false,
+            unlocked: false,
             menu_open: false,
             preview: None,
             playing: Linger::default(),
@@ -423,7 +429,20 @@ impl Notch {
             self.held.stop();
         } else {
             self.held.start(SHORTCUT_DURATION, now);
+            self.summoned = true;
         }
+    }
+
+    /// Mouse tidak bisa meraih notch, misalnya selama main game.
+    fn is_locked(&self, settings: &Settings) -> bool {
+        !self.summoned && settings.is_locked(self.cover.front(), self.unlocked)
+    }
+
+    /// Jendela pengaturan yang tertinggal di belakang permainan atau film tidak membuka notch di
+    /// atasnya.
+    fn shown_preview(&self) -> Option<Preview> {
+        let Front { covers, game } = self.cover.front();
+        self.preview.filter(|_| !covers && !game)
     }
 
     /// Memperlihatkan judul lagu dari awal, setelah tampilannya diatur.
@@ -553,7 +572,7 @@ impl Notch {
             state,
             settings,
             place: &place,
-            preview: self.preview,
+            preview: self.shown_preview(),
             reduce_motion,
             now,
         };
@@ -766,10 +785,9 @@ impl Notch {
         };
         // Kursor di popup yang menutupi notch juga tidak membukanya.
         let covered = self.menu_open && !self.hover.open;
-        // Di atas permainan, notch hanya dibuka lewat pintasan.
-        let through = settings.clicks_through(self.cover.is_on(), self.hover.open);
+        let locked = self.is_locked(settings);
         let inside =
-            !passing && !covered && !through && area.is_some_and(|area| area.contains(mouse));
+            !passing && !covered && !locked && area.is_some_and(|area| area.contains(mouse));
         if carrying && inside {
             self.tab = Tab::Shelf;
             clicked |= !self.hover.open;
@@ -784,7 +802,7 @@ impl Notch {
             Pointer {
                 inside,
                 clicked,
-                hold: self.preview == Some(Preview::Open)
+                hold: self.shown_preview() == Some(Preview::Open)
                     || self.held.is_active(now)
                     || (dragging || self.menu_open) && self.hover.open,
                 delay: (settings.open_on_hover && !busy)
@@ -792,6 +810,7 @@ impl Notch {
             },
             now,
         );
+        self.summoned &= self.hover.open;
         // Lirik di bawah notch yang tertutup tidak membuka notch, tetapi bisa diklik dan diseret. Di
         // luar semua itu, klik tembus ke jendela di belakangnya.
         let on_lyrics = layout.is_some_and(|layout| layout.has_lyrics_at(mouse));
@@ -799,7 +818,7 @@ impl Notch {
         // Windows hanya menawarkan yang sedang dibawa ke jendela yang bisa diklik.
         let receives = settings.shelf && pressed && self.pressed_outside && near;
         self.panel
-            .set_clickable(held || !through && (inside || on_lyrics || receives));
+            .set_clickable(held || !locked && (inside || on_lyrics || receives));
     }
 
     /// Menggulir ke bawah membuka notch, ke atas menutupnya. Mengembalikan `true` atau `false`

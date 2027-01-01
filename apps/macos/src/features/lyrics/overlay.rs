@@ -142,12 +142,12 @@ impl Overlay {
         });
     }
 
-    /// Dipanggil tiap tick. `preview` menampilkannya walaupun tidak ada lagu, dan `hidden`
-    /// menyembunyikannya di layar penuh.
-    pub fn update(&self, state: &State, settings: &Settings, preview: bool, hidden: bool) {
+    /// Dipanggil tiap tick. Isi `looks` menampilkannya walaupun tidak ada lagu, dan menyembunyikannya di
+    /// layar penuh. `reachable` berarti bisa diklik dan digeser.
+    pub fn update(&self, state: &State, settings: &Settings, looks: (bool, bool), reachable: bool) {
         let (now, still) = (Instant::now(), reduce_motion());
         let mut floating = self.floating.borrow_mut();
-        let moment = floating.follow(state, settings, (preview, hidden), still, now);
+        let moment = floating.follow(state, settings, looks, still, now);
         let Moment {
             content, visible, ..
         } = &moment;
@@ -181,7 +181,7 @@ impl Overlay {
         }
         let mouse = flipped(NSEvent::mouseLocation());
         // Klik tembus ke aplikasi di belakangnya, kecuali diminta atau selama diseret dari notch.
-        let covers = settings.overlay_clickable && *visible && floating.frame(1.0).contains(mouse);
+        let covers = reachable && *visible && floating.frame(1.0).contains(mouse);
         let clickable = covers || floating.is_dragged();
         self.panel.setIgnoresMouseEvents(!clickable);
     }

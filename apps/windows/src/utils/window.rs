@@ -106,11 +106,15 @@ pub fn cursor() -> (i32, i32) {
     read.map_or((i32::MIN / 2, i32::MIN / 2), |()| (point.x, point.y))
 }
 
+/// Tombol keyboard atau mouse itu sedang ditahan, di aplikasi mana pun.
+pub fn is_held(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: fungsinya hanya membaca keadaan tombol.
+    unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
+}
+
 /// Salah satu tombol mouse sedang ditekan.
 pub fn is_pressed() -> bool {
-    // SAFETY: fungsinya hanya membaca keadaan tombol.
-    let down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 };
-    down(VK_LBUTTON) || down(VK_RBUTTON)
+    is_held(VK_LBUTTON) || is_held(VK_RBUTTON)
 }
 
 /// Tombolnya sedang ditekan, menurut pesan yang sedang ditangani.

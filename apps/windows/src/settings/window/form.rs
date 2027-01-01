@@ -39,7 +39,7 @@ pub const TEXT_SIZE: f64 = 13.0;
 fn size(control: &Control, text: Option<&Text>) -> (f64, f64) {
     match control {
         Control::Switch(..) | Control::Login(_) => (switch::SIZE.width, switch::SIZE.height),
-        Control::Popup { .. } | Control::Shortcut(..) | Control::Permit(..) => {
+        Control::Popup { .. } | Control::Shortcut(..) | Control::Chord(_) | Control::Permit(..) => {
             (CONTROL_WIDTH, CONTROL_HEIGHT)
         }
         Control::Slider(..) => (SLIDER_WIDTH + PADDING.1 + VALUE_WIDTH, CONTROL_HEIGHT),
@@ -121,7 +121,7 @@ impl Page {
                     Control::Slider(number, value) => {
                         Some(writer.line(&number.describe(*value), TEXT)?)
                     }
-                    Control::Shortcut(_, text) => {
+                    Control::Shortcut(_, text) | Control::Chord(text) => {
                         Some(writer.cut(text, TEXT, CONTROL_WIDTH - 20.0)?)
                     }
                     Control::Permit(_, text) => {
@@ -262,7 +262,7 @@ impl Placed {
                 let arrow = Rect::new(area.x + area.width - 24.0, area.y, 20.0, area.height);
                 tools.icon(icons::DOWN, 9.0, arrow, palette.secondary)?;
             }
-            Control::Shortcut(..) | Control::Permit(..) => {
+            Control::Shortcut(..) | Control::Chord(_) | Control::Permit(..) => {
                 canvas.rounded(area, CONTROL_RADIUS, palette.control);
                 if hovered {
                     canvas.rounded(area, CONTROL_RADIUS, palette.hovered);

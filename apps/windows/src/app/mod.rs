@@ -758,7 +758,9 @@ impl App {
         } else {
             preferences.and_then(Preferences::preview)
         };
+        let unlocked = shortcuts::is_held(&settings.unlock);
         let updated = notches.iter_mut().try_for_each(|notch| {
+            notch.unlocked = unlocked;
             notch.menu_open = popup.is_some();
             notch.preview = preview;
             notch.update(&self.sync.lock().unwrap(), &settings, now)
@@ -766,6 +768,7 @@ impl App {
         let updated = updated.and_then(|()| {
             let (mut overlay, state) = (self.overlay.borrow_mut(), self.sync.lock().unwrap());
             let was_shown = overlay.is_shown();
+            overlay.unlocked = unlocked;
             let updated = overlay.update(&state, &settings, shows_lyrics, now);
             // Liriknya bisa muncul karena pilihan di menu, dan tidak boleh menutupi menu itu.
             if let Some(popup) = popup.filter(|_| overlay.is_shown() && !was_shown) {

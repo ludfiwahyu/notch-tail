@@ -64,7 +64,7 @@ fn app_id(window: HWND) -> Option<String> {
 }
 
 /// Program pemilik jendela itu.
-fn path(window: HWND) -> Option<PathBuf> {
+pub fn path(window: HWND) -> Option<PathBuf> {
     let mut process = 0;
     // SAFETY: `process` hidup selama ditulis.
     unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };

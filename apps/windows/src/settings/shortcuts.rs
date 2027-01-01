@@ -1,12 +1,14 @@
 //! Pintasan keyboard yang berlaku di semua aplikasi, dan kombinasi tombol yang direkam di pengaturan.
 
 use std::cell::{Cell, RefCell};
+use std::mem;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::core::Result;
 
-use crate::settings::{Shortcut, ShortcutAction};
+use crate::settings::{Chord, Shortcut, ShortcutAction};
+use crate::utils::window;
 
 /// Pintasan yang sedang terdaftar di Windows.
 pub struct Shortcuts {
@@ -80,21 +82,39 @@ fn modifiers(shortcut: &Shortcut) -> HOT_KEY_MODIFIERS {
     parts.fold(MOD_NOREPEAT, |all, (_, part)| all | *part)
 }
 
-/// Hasil satu tombol yang ditekan selama pintasannya direkam.
+/// Semua tombolnya sedang ditahan, di aplikasi mana pun.
+pub fn is_held(chord: &Chord) -> bool {
+    let mut keys = chord.keys.iter();
+    !chord.keys.is_empty() && keys.all(|key| window::is_held(VIRTUAL_KEY(*key)))
+}
+
+/// Satu tombol yang ditekan atau dilepas selama direkam.
+#[derive(Clone, Copy, Debug)]
+pub struct Stroke {
+    pub key: VIRTUAL_KEY,
+    pub down: bool,
+    /// Ctrl, Alt, Shift, dan tombol Windows.
+    pub held: [bool; 4],
+    /// Dari pesan tombolnya.
+    pub lparam: LPARAM,
+}
+
+/// Hasil satu tombol yang ditekan atau dilepas selama direkam.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Recorded {
+pub enum Recorded<T> {
     /// Baru tombol seperti Ctrl, atau kombinasi yang tidak bisa dipakai.
     Waiting,
     Cancelled,
     /// Kosong bila pintasannya dihapus.
-    Done(Shortcut),
+    Done(T),
 }
 
-/// `held` adalah Ctrl, Alt, Shift, dan tombol Windows, dan `lparam` dari pesan tombolnya.
-pub fn record(key: VIRTUAL_KEY, held: [bool; 4], lparam: LPARAM) -> Recorded {
-    let [control, option, shift, command] = held;
+pub fn record(stroke: Stroke) -> Recorded<Shortcut> {
+    let Stroke { key, lparam, .. } = stroke;
+    let [control, option, shift, command] = stroke.held;
     let plain = !(control || option || command);
     match key {
+        _ if !stroke.down => Recorded::Waiting,
         VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN => Recorded::Waiting,
         VK_ESCAPE if plain => Recorded::Cancelled,
         VK_BACK | VK_DELETE if plain => Recorded::Done(Shortcut::default()),
@@ -109,6 +129,38 @@ pub fn record(key: VIRTUAL_KEY, held: [bool; 4], lparam: LPARAM) -> Recorded {
             name: name(key, lparam),
         }),
     }
+}
+
+/// Mengumpulkan tombol yang ditekan bersamaan ke dalam `chord`. Selesai begitu salah satunya dilepas.
+pub fn collect(chord: &mut Chord, stroke: Stroke) -> Recorded<Chord> {
+    let Stroke { key, lparam, .. } = stroke;
+    let known = chord.keys.contains(&key.0);
+    match key {
+        _ if !stroke.down && known => Recorded::Done(mem::take(chord)),
+        // Tombol yang memulai rekamannya baru dilepas, atau masih ditahan.
+        _ if !stroke.down || known || repeats(lparam) => Recorded::Waiting,
+        VK_ESCAPE if chord.keys.is_empty() => Recorded::Cancelled,
+        VK_BACK | VK_DELETE if chord.keys.is_empty() => Recorded::Done(Chord::default()),
+        _ => {
+            if !chord.keys.is_empty() {
+                chord.name.push('+');
+            }
+            chord.keys.push(key.0);
+            chord.name.push_str(&match key {
+                VK_CONTROL => "Ctrl".into(),
+                VK_MENU => "Alt".into(),
+                VK_SHIFT => "Shift".into(),
+                VK_LWIN | VK_RWIN => "Win".into(),
+                _ => name(key, lparam),
+            });
+            Recorded::Waiting
+        }
+    }
+}
+
+/// Tombolnya sudah ditekan sebelum pesan ini.
+fn repeats(lparam: LPARAM) -> bool {
+    lparam.0 & 1 << 30 != 0
 }
 
 /// Nama tombolnya menurut susunan keyboard yang sedang dipakai.
@@ -131,9 +183,18 @@ mod tests {
     const NONE: [bool; 4] = [false; 4];
     const CONTROL: [bool; 4] = [true, false, false, false];
 
+    fn stroke(key: VIRTUAL_KEY, down: bool, held: [bool; 4]) -> Stroke {
+        Stroke {
+            key,
+            down,
+            held,
+            lparam: LPARAM(0),
+        }
+    }
+
     #[test]
     fn only_combinations_that_do_not_block_typing_are_recorded() {
-        let press = |key, held| record(key, held, LPARAM(0));
+        let press = |key, held| record(stroke(key, true, held));
         assert_eq!(press(VK_CONTROL, CONTROL), Recorded::Waiting);
         assert_eq!(press(VK_H, NONE), Recorded::Waiting);
         assert_eq!(press(VK_H, [false, false, true, false]), Recorded::Waiting);
@@ -145,6 +206,42 @@ mod tests {
         assert_eq!(shortcut.key, Some(VK_H.0));
         assert!(shortcut.control && shortcut.shift && !shortcut.option);
         assert_eq!(modifiers(&shortcut), MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT);
+    }
+
+    #[test]
+    fn keys_held_together_are_collected_until_one_is_released() {
+        let mut chord = Chord::default();
+        let mut press = |key, down| collect(&mut chord, stroke(key, down, NONE));
+        assert_eq!(press(VK_RETURN, false), Recorded::Waiting, "yang memulai");
+        for key in [VK_CONTROL, VK_F13, VK_CONTROL] {
+            assert_eq!(press(key, true), Recorded::Waiting);
+        }
+        let expected = Chord {
+            keys: vec![VK_CONTROL.0, VK_F13.0],
+            name: "Ctrl+0x7C".into(),
+        };
+        assert_eq!(press(VK_F13, false), Recorded::Done(expected));
+        assert_eq!(press(VK_CONTROL, false), Recorded::Waiting, "mulai lagi");
+        assert_eq!(press(VK_ESCAPE, true), Recorded::Cancelled);
+        assert_eq!(press(VK_DELETE, true), Recorded::Done(Chord::default()));
+
+        let repeated = Stroke {
+            lparam: LPARAM(1 << 30),
+            ..stroke(VK_SPACE, true, NONE)
+        };
+        assert_eq!(collect(&mut chord, repeated), Recorded::Waiting);
+        assert!(chord.keys.is_empty(), "masih ditahan sejak memulai");
+    }
+
+    #[test]
+    fn a_missing_chord_is_never_held() {
+        assert!(!is_held(&Chord::default()));
+        // Tombol yang tidak ada di keyboard mana pun.
+        let chord = Chord {
+            keys: vec![0x07],
+            ..Chord::default()
+        };
+        assert!(!is_held(&chord));
     }
 
     #[test]

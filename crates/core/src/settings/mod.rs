@@ -151,8 +151,10 @@ pub struct Settings {
     pub hide_in_recordings: bool,
     pub lock_screen: bool,
     pub fullscreen: Fullscreen,
-    /// Notch bisa diklik dan dibuka dengan kursor di atas aplikasi layar penuh.
-    pub fullscreen_clicks: bool,
+    /// Kapan mouse tidak bisa meraih notch dan lirik yang melayang.
+    pub lock: Lock,
+    /// Selama semuanya ditahan, mouse bisa meraihnya walaupun terkunci.
+    pub unlock: Chord,
     /// Urutannya sama dengan `ShortcutAction::ALL`.
     pub shortcuts: Vec<Shortcut>,
     /// Tab tampil walaupun rak kosong.
@@ -311,6 +313,37 @@ pub enum Fullscreen {
     Never,
 }
 
+/// Kapan klik selalu tembus ke aplikasi di belakang notch dan lirik yang melayang.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lock {
+    Never,
+    /// Selama sebuah permainan dimainkan, juga di dalam jendela.
+    #[default]
+    Games,
+    /// Selama sebuah permainan atau aplikasi layar penuh dipakai.
+    Fullscreen,
+    Always,
+}
+
+/// Aplikasi yang sedang dipakai di sebuah layar.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Front {
+    /// Memenuhi seluruh layarnya.
+    pub covers: bool,
+    pub game: bool,
+}
+
+/// Tombol-tombol yang ditahan bersamaan.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chord {
+    /// Kode tombol milik sistemnya. Kosong berarti tidak ada.
+    pub keys: Vec<u16>,
+    /// Nama tombol-tombolnya, untuk ditampilkan.
+    pub name: String,
+}
+
 /// Yang terjadi saat tombol volume atau kecerahan ditekan bersama Option.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -425,7 +458,8 @@ impl Default for Settings {
             hide_in_recordings: false,
             lock_screen: false,
             fullscreen: Fullscreen::Player,
-            fullscreen_clicks: true,
+            lock: Lock::default(),
+            unlock: Chord::default(),
             shortcuts: vec![Shortcut::default(); ShortcutAction::ALL.len()],
             always_tabs: true,
             gear: true,
@@ -499,10 +533,21 @@ impl Settings {
         }
     }
 
-    /// Klik di notch tembus ke aplikasi di belakangnya. `covered` berarti aplikasi itu memenuhi
-    /// layarnya. Notch yang sudah terbuka, misalnya lewat pintasan, tetap bisa dipakai.
-    pub fn clicks_through(&self, covered: bool, open: bool) -> bool {
-        covered && !open && !self.fullscreen_clicks
+    /// Mouse tidak bisa meraih notch dan lirik yang melayang selama `front` dipakai. `unlocked`
+    /// berarti semua tombol di `unlock` sedang ditahan.
+    pub fn is_locked(&self, front: Front, unlocked: bool) -> bool {
+        let locks = match self.lock {
+            Lock::Never => false,
+            Lock::Games => front.game,
+            Lock::Fullscreen => front.game || front.covers,
+            Lock::Always => true,
+        };
+        locks && !unlocked
+    }
+
+    /// Lirik yang melayang bisa diklik dan digeser. Arti parameternya sama seperti di `is_locked`.
+    pub fn reaches_overlay(&self, front: Front, unlocked: bool) -> bool {
+        unlocked || self.overlay_clickable && !self.is_locked(front, unlocked)
     }
 
     /// Lirik tampil di notch yang tertutup.
@@ -602,6 +647,10 @@ impl Fullscreen {
     pub const ALL: [Self; 3] = [Self::Always, Self::Player, Self::Never];
 }
 
+impl Lock {
+    pub const ALL: [Self; 4] = [Self::Never, Self::Games, Self::Fullscreen, Self::Always];
+}
+
 impl OptionKey {
     pub const ALL: [Self; 3] = [Self::OpenSettings, Self::ShowHud, Self::Nothing];
 }
@@ -647,19 +696,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clicks_pass_through_only_over_a_fullscreen_app() {
-        let mut settings = Settings {
-            fullscreen_clicks: false,
-            ..Settings::default()
+    fn the_notch_is_locked_until_its_keys_are_held() {
+        let desktop = Front::default();
+        let game = |covers| Front { covers, game: true };
+        let film = Front {
+            covers: true,
+            game: false,
         };
-        assert!(settings.clicks_through(true, false));
-        assert!(!settings.clicks_through(false, false));
-        assert!(
-            !settings.clicks_through(true, true),
-            "dibuka lewat pintasan"
-        );
-        settings.fullscreen_clicks = true;
-        assert!(!settings.clicks_through(true, false));
+        for (lock, locked) in [
+            (Lock::Never, [false; 4]),
+            (Lock::Games, [false, true, true, false]),
+            (Lock::Fullscreen, [false, true, true, true]),
+            (Lock::Always, [true; 4]),
+        ] {
+            let settings = Settings {
+                lock,
+                ..Settings::default()
+            };
+            let fronts = [desktop, game(false), game(true), film];
+            let found = fronts.map(|front| settings.is_locked(front, false));
+            assert_eq!(found, locked, "{lock:?}");
+            assert!(fronts.iter().all(|front| !settings.is_locked(*front, true)));
+        }
+    }
+
+    #[test]
+    fn floating_lyrics_are_reached_when_asked_or_while_the_keys_are_held() {
+        let game = Front {
+            covers: true,
+            game: true,
+        };
+        let reaches = |overlay_clickable, front| {
+            let settings = Settings {
+                overlay_clickable,
+                ..Settings::default()
+            };
+            [false, true].map(|unlocked| settings.reaches_overlay(front, unlocked))
+        };
+        assert_eq!(reaches(false, Front::default()), [false, true]);
+        assert_eq!(reaches(true, Front::default()), [true, true]);
+        assert_eq!(reaches(true, game), [false, true]);
     }
 
     fn temporary(name: &str) -> std::path::PathBuf {
@@ -832,7 +908,11 @@ mod tests {
             hide_in_recordings: true,
             lock_screen: true,
             fullscreen: Fullscreen::Never,
-            fullscreen_clicks: false,
+            lock: Lock::Always,
+            unlock: Chord {
+                keys: vec![122, 123],
+                name: "F11+F12".into(),
+            },
             shortcuts: vec![
                 Shortcut::default(),
                 Shortcut {

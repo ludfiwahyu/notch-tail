@@ -65,7 +65,6 @@ pub enum Toggle {
     Overlay,
     AutoUpdate,
     OverlayClicks,
-    FullscreenClicks,
 }
 
 /// Pengaturan yang dipilih dari daftar tetap.
@@ -83,6 +82,7 @@ pub enum Choice {
     Roll,
     Weight,
     Backdrop,
+    Lock,
 }
 
 /// Pengaturan berupa angka.
@@ -104,7 +104,7 @@ pub enum Number {
 }
 
 impl Toggle {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 49] = [
         Self::ClosedLyrics,
         Self::Pinyin,
         Self::Glow,
@@ -154,7 +154,6 @@ impl Toggle {
         Self::Overlay,
         Self::AutoUpdate,
         Self::OverlayClicks,
-        Self::FullscreenClicks,
     ];
 
     pub fn of(self, settings: &mut Settings) -> &mut bool {
@@ -208,7 +207,6 @@ impl Toggle {
             Self::Overlay => &mut settings.overlay,
             Self::AutoUpdate => &mut settings.auto_update,
             Self::OverlayClicks => &mut settings.overlay_clickable,
-            Self::FullscreenClicks => &mut settings.fullscreen_clicks,
         }
     }
 
@@ -265,8 +263,6 @@ impl Toggle {
             Self::HudOpenPercentage => settings.hud && settings.hud_open,
             Self::ColoredBars => settings.closed_song,
             Self::OverlayClicks => settings.overlay,
-            // Notch yang selalu sembunyi tidak ada di atas aplikasi layar penuh.
-            Self::FullscreenClicks => settings.fullscreen != Fullscreen::Always,
             // Bayangannya akan terlihat di balik latar yang tembus pandang.
             Self::Shadow => settings.backdrop == Backdrop::Black,
             Self::BigCorners => settings.backdrop != Backdrop::Objects,
@@ -276,7 +272,7 @@ impl Toggle {
 }
 
 impl Choice {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::NotchHeight,
         Self::PlainHeight,
         Self::Fullscreen,
@@ -289,6 +285,7 @@ impl Choice {
         Self::Roll,
         Self::Weight,
         Self::Backdrop,
+        Self::Lock,
     ];
 
     /// Letak pilihan sekarang di daftarnya.
@@ -306,6 +303,7 @@ impl Choice {
             Self::Roll => index(&Roll::ALL, settings.roll),
             Self::Weight => index(&Weight::ALL, settings.weight),
             Self::Backdrop => index(&Backdrop::ALL, settings.backdrop),
+            Self::Lock => index(&Lock::ALL, settings.lock),
         }
     }
 
@@ -323,6 +321,7 @@ impl Choice {
             Self::Roll => settings.roll = Roll::ALL[index],
             Self::Weight => settings.weight = Weight::ALL[index],
             Self::Backdrop => settings.backdrop = Backdrop::ALL[index],
+            Self::Lock => settings.lock = Lock::ALL[index],
         }
     }
 
@@ -338,6 +337,7 @@ impl Choice {
             Self::Roll => text.roll_choices.into(),
             Self::Weight => text.weight_choices.into(),
             Self::Backdrop => text.backdrop_choices.into(),
+            Self::Lock => text.lock_choices.into(),
         }
     }
 

@@ -53,7 +53,7 @@ use crate::notch::header::HeaderView;
 use crate::notch::notice::NoticeView;
 use crate::notch::panel::NotchView;
 use crate::settings::{
-    Backdrop, FONT_SIZES, MAX_NEXT_LINES, Preview, Roll, Settings, accent_color,
+    Backdrop, FONT_SIZES, Front, MAX_NEXT_LINES, Preview, Roll, Settings, accent_color,
 };
 use crate::utils::animation::{change, reduce_motion};
 use crate::utils::drawing::{bitmap, symbol};
@@ -77,6 +77,18 @@ const NO_TINT: [f64; 3] = [0.65; 3];
 /// Tingkat jendelanya di atas menu bar.
 const LEVEL: isize = 3;
 
+/// Keadaan di layar notch-nya.
+#[derive(Clone, Copy, Debug)]
+pub struct Around {
+    /// Keadaan notch yang sedang diatur di jendela pengaturan.
+    pub preview: Option<Preview>,
+    /// Lagunya disembunyikan oleh aplikasi layar penuh.
+    pub hidden: bool,
+    pub front: Front,
+    /// Tombol untuk meraih notch yang terkunci sedang ditahan.
+    pub unlocked: bool,
+}
+
 /// Yang berlaku selama satu tick.
 struct Tick<'a> {
     state: &'a State,
@@ -86,8 +98,8 @@ struct Tick<'a> {
     preview: Option<Preview>,
     /// Ada aplikasi layar penuh, jadi notch yang tertutup tidak menampilkan lagu.
     hidden: bool,
-    /// Ada aplikasi layar penuh, apa pun pilihan pengguna untuk itu.
-    covered: bool,
+    /// Mouse tidak bisa meraih notch, misalnya selama main game.
+    locked: bool,
     /// Jarak ikon menu bar dari tengah layar, bila ikonnya tampil.
     icon: Option<f64>,
     reduce_motion: bool,
@@ -161,6 +173,8 @@ pub struct Notch {
     hover: Cell<Hover>,
     /// Sampai kapan notch yang dibuka lewat pintasan tetap terbuka.
     held_until: Cell<Option<Instant>>,
+    /// Dibuka lewat pintasan, jadi bisa dipakai walaupun terkunci, sampai tertutup lagi.
+    summoned: Cell<bool>,
     /// Seberapa jauh gerakan membuka atau menutup yang sedang berjalan.
     progress: Cell<f64>,
     playing: Linger,
@@ -293,6 +307,7 @@ impl Notch {
             look: Cell::default(),
             hover: Cell::new(Hover::new(Instant::now())),
             held_until: Cell::default(),
+            summoned: Cell::default(),
             progress: Cell::default(),
             playing: Linger::default(),
             singing: Linger::default(),
@@ -463,6 +478,7 @@ impl Notch {
         } else {
             self.held_until
                 .set(Some(Instant::now() + SHORTCUT_DURATION));
+            self.summoned.set(true);
         }
     }
 
@@ -511,18 +527,15 @@ impl Notch {
         *heard = (id.to_string(), playing);
     }
 
-    /// Dipanggil tiap tick. `fullscreen` berarti lagunya disembunyikan oleh aplikasi layar penuh, dan
-    /// ada aplikasi layar penuh. `icon` adalah jarak ikon menu bar dari tepi kanan layarnya, yang sama di
+    /// Dipanggil tiap tick. `icon` adalah jarak ikon menu bar dari tepi kanan layarnya, yang sama di
     /// semua layar.
-    pub fn update(
-        &self,
-        state: &State,
-        settings: &Settings,
-        preview: Option<Preview>,
-        fullscreen: (bool, bool),
-        icon: Option<f64>,
-    ) {
-        let (hidden, covered) = fullscreen;
+    pub fn update(&self, state: &State, settings: &Settings, around: Around, icon: Option<f64>) {
+        let Around {
+            preview,
+            hidden,
+            front,
+            unlocked,
+        } = around;
         let Some(place) = self.place.borrow().clone() else {
             return;
         };
@@ -530,9 +543,11 @@ impl Notch {
             state,
             settings,
             place: &place,
-            preview,
+            // Jendela pengaturan yang tertinggal di belakang permainan atau film tidak membuka notch
+            // di atasnya.
+            preview: preview.filter(|_| !front.covers && !front.game),
             hidden,
-            covered,
+            locked: !self.summoned.get() && settings.is_locked(front, unlocked),
             icon: icon.map(|icon| place.screen.size.width / 2.0 - icon),
             reduce_motion: reduce_motion(),
             mouse: from_screen(NSEvent::mouseLocation(), place.screen),

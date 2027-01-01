@@ -37,9 +37,9 @@ use crate::features::shelf::view::{Store, service_names};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Bundle, Status, Updater, Version};
 use crate::notch::geometry::Tab;
-use crate::notch::{Notch, displays};
+use crate::notch::{Around, Notch, displays};
 use crate::settings::page::{Access, Facts, Family, Request, Section};
-use crate::settings::shortcuts::{Recorder, Shortcuts};
+use crate::settings::shortcuts::{self, Recorder, Shortcuts};
 use crate::settings::window::{self, Preferences};
 use crate::settings::{self, Language, PLATFORM, Preview, Sample, Settings, Toggle};
 use crate::utils::drawing::families;
@@ -70,6 +70,8 @@ pub struct Ivars {
     spaces: Option<Spaces>,
     /// Layar yang sedang dipenuhi aplikasi.
     fullscreen: RefCell<Vec<spaces::Fullscreen>>,
+    /// UUID layar tempat sebuah permainan sedang dimainkan.
+    game: RefCell<Option<String>>,
     fullscreen_checked_at: Cell<Option<Instant>>,
     lock_screen: OnceCell<Option<LockScreen>>,
     /// Notch sedang tampil di layar kunci.
@@ -120,27 +122,29 @@ define_class!(
             {
                 let state = ivars.sync.lock().unwrap();
                 let settings = ivars.settings.borrow();
+                let unlocked = shortcuts::is_held(&settings.unlock);
                 for (index, notch) in notches.iter().enumerate() {
-                    let display = notch.display();
-                    let hidden = display
-                        .as_ref()
-                        .is_some_and(|display| self.is_hidden(display, &state, &settings));
-                    let covered = display.is_some_and(|display| self.is_covered(&display));
+                    let display = notch.display().unwrap_or_default();
                     // Lirik yang melayang tidak ada di notch, jadi notch-nya tidak perlu terbuka.
                     let preview = if shows_lyrics && settings.overlay {
                         Some(Preview::Closed)
                     } else {
                         preview
                     };
-                    let preview = preview.filter(|_| index == 0);
-                    notch.update(&state, &settings, preview, (hidden, covered), icon);
+                    let around = Around {
+                        preview: preview.filter(|_| index == 0),
+                        hidden: self.is_hidden(&display, &state, &settings),
+                        front: self.front(&display),
+                        unlocked,
+                    };
+                    notch.update(&state, &settings, around, icon);
                     lists_changed |= settings.calendar && notch.calendar.follow();
                 }
                 let overlay = &ivars.overlay;
-                let hidden = overlay
-                    .display()
-                    .is_some_and(|display| self.is_hidden(&display, &state, &settings));
-                overlay.update(&state, &settings, shows_lyrics, hidden);
+                let display = overlay.display().unwrap_or_default();
+                let hidden = self.is_hidden(&display, &state, &settings);
+                let reachable = settings.reaches_overlay(self.front(&display), unlocked);
+                overlay.update(&state, &settings, (shows_lyrics, hidden), reachable);
             }
             self.follow_editor();
             self.follow_update(now);
@@ -569,6 +573,7 @@ impl Controller {
             keys_checked_at: Cell::default(),
             spaces: Spaces::new(),
             fullscreen: RefCell::default(),
+            game: RefCell::default(),
             fullscreen_checked_at: Cell::default(),
             lock_screen: OnceCell::new(),
             on_lock_screen: Cell::default(),

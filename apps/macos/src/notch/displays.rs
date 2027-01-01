@@ -110,6 +110,11 @@ pub fn at(mtm: MainThreadMarker, NSPoint { x, y }: NSPoint) -> Option<String> {
     screen.and_then(|screen| uuid(&screen))
 }
 
+/// UUID layar yang sedang dipakai, yaitu tempat jendela yang menerima ketikan.
+pub fn used(mtm: MainThreadMarker) -> Option<String> {
+    uuid(&*NSScreen::mainScreen(mtm)?)
+}
+
 fn uuid(screen: &NSScreen) -> Option<String> {
     let number = screen
         .deviceDescription()

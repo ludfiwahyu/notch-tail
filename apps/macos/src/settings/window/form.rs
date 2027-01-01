@@ -17,7 +17,7 @@ use objc2_foundation::{NSAttributedString, NSDictionary, NSRect, NSSize, NSStrin
 
 use super::board::Pad;
 use crate::settings::page::{Control, Form, Item, Request, Row};
-use crate::settings::shortcuts::Recorder;
+use crate::settings::shortcuts::{Recorded, Recorder};
 use crate::settings::{Color, Number, WithAlpha};
 use crate::utils::drawing::font;
 use notch_tail_core::strings::Strings;
@@ -80,7 +80,9 @@ impl Linked {
             (View::Color(well), Control::Color(color, _)) if rgb(&well.color()) != *color => {
                 well.setColor(&color.with_alpha(1.0));
             }
-            (View::Shortcut(recorder), Control::Shortcut(_, name)) => recorder.set_name(name),
+            (View::Shortcut(recorder), Control::Shortcut(_, name) | Control::Chord(name)) => {
+                recorder.set_name(name);
+            }
             _ => {}
         }
         let control: &NSControl = match &self.view {
@@ -111,7 +113,10 @@ impl Linked {
             View::Slider(slider, _) => row.slid(slider.doubleValue()),
             View::Board(pad) => row.sized(pad.take()?),
             View::Color(well) => row.colored(rgb(&well.color())),
-            View::Shortcut(recorder) => row.recorded(recorder.take()?),
+            View::Shortcut(recorder) => match recorder.take()? {
+                Recorded::Shortcut(shortcut) => row.recorded(shortcut),
+                Recorded::Chord(chord) => row.held(chord),
+            },
         }
     }
 }
@@ -197,9 +202,11 @@ impl Builder<'_> {
                     title: Some(title),
                 }
             }
-            Control::Shortcut(_, name) => {
+            Control::Shortcut(_, name) | Control::Chord(name) => {
                 let action = sel!(recordShortcut:);
-                let recorder = Recorder::new(self.mtm, name, self.target, action, self.text);
+                let collects = matches!(row.control, Control::Chord(_));
+                let (target, text) = (self.target, self.text);
+                let recorder = Recorder::new(self.mtm, name, collects, target, action, text);
                 recorder.setTag(self.tag);
                 recorder.setAccessibilityLabel(Some(&NSString::from_str(title)));
                 set_width(&recorder, CONTROL_WIDTH);

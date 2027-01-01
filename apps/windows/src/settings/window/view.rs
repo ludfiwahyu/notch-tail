@@ -19,8 +19,8 @@ use crate::components::button::icons;
 use crate::components::{card, key};
 use crate::settings::board::{Board, Grip};
 use crate::settings::page::{Control, Facts, Form, Request, Section};
-use crate::settings::shortcuts::Recorded;
-use crate::settings::{PLATFORM, Preview, Settings};
+use crate::settings::shortcuts::{self, Recorded, Stroke};
+use crate::settings::{Chord, PLATFORM, Preview, Settings};
 use crate::utils::animation::{Animated, Curve};
 use crate::utils::drawing::{Canvas, Font, Writer};
 use crate::utils::palette::{Palette, Theme};
@@ -99,7 +99,7 @@ pub struct View {
     sliding: Option<(usize, Animated<f64>)>,
     preview: Option<Preview>,
     /// Baris pintasan yang sedang menunggu kombinasi tombol.
-    recording: Option<usize>,
+    recording: Option<(usize, Chord)>,
 }
 
 impl View {
@@ -180,18 +180,28 @@ impl View {
 
     /// Baris pintasan yang sedang menunggu kombinasi tombol.
     pub fn recording(&self) -> Option<usize> {
-        self.recording
+        self.recording.as_ref().map(|(row, _)| *row)
     }
 
-    /// Hasil satu tombol yang ditekan selama pintasannya direkam.
-    pub fn record(&mut self, recorded: Recorded) -> Option<Request> {
-        let shortcut = match recorded {
-            Recorded::Waiting => return None,
-            Recorded::Cancelled => None,
-            Recorded::Done(shortcut) => Some(shortcut),
+    /// Satu tombol ditekan atau dilepas selama pintasannya direkam.
+    pub fn record(&mut self, stroke: Stroke) -> Option<Request> {
+        let (index, chord) = self.recording.as_mut()?;
+        let row = &self.page.rows.get(*index)?.row;
+        let request = if matches!(row.control, Control::Chord(_)) {
+            match shortcuts::collect(chord, stroke) {
+                Recorded::Waiting => return None,
+                Recorded::Cancelled => None,
+                Recorded::Done(chord) => row.held(chord),
+            }
+        } else {
+            match shortcuts::record(stroke) {
+                Recorded::Waiting => return None,
+                Recorded::Cancelled => None,
+                Recorded::Done(shortcut) => row.recorded(shortcut),
+            }
         };
-        let row = &self.page.rows.get(self.recording.take()?)?.row;
-        row.recorded(shortcut?)
+        self.recording = None;
+        request
     }
 
     /// Daerah daftar pilihan atau pemilih warna yang sedang terbuka.
@@ -740,8 +750,8 @@ impl View {
         let row = &self.page.rows.get(index)?.row;
         let request = row.pressed();
         match row.control {
-            Control::Shortcut(..) => {
-                self.recording = Some(index);
+            Control::Shortcut(..) | Control::Chord(_) => {
+                self.recording = Some((index, Chord::default()));
                 return None;
             }
             Control::Popup { .. } => self.open_list(index, None, now),
@@ -810,7 +820,9 @@ impl View {
                         .sliding
                         .as_ref()
                         .map(|(index, knob)| (*index, knob.at(now))),
-                    recording: self.recording.map(|index| (index, self.text().press_keys)),
+                    recording: self
+                        .recording()
+                        .map(|index| (index, self.text().press_keys)),
                     part: self.grip.or(hovered_grip).map(|grip| grip.part),
                 };
                 self.page.draw(tools, touch)

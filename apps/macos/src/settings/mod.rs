@@ -29,6 +29,11 @@ pub fn defaults() -> Settings {
             })
             .into(),
         share_service: "AirDrop".into(),
+        // Control dan Option di sisi kiri. F11 dan F12 sudah dipakai macOS.
+        unlock: Chord {
+            keys: vec![59, 58],
+            name: "⌃⌥".into(),
+        },
         ..Settings::default()
     }
 }
