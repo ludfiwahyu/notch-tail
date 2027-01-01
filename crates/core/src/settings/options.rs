@@ -65,6 +65,7 @@ pub enum Toggle {
     Overlay,
     AutoUpdate,
     OverlayClicks,
+    Player,
 }
 
 /// Pengaturan yang dipilih dari daftar tetap.
@@ -83,6 +84,7 @@ pub enum Choice {
     Weight,
     Backdrop,
     Lock,
+    PlayerStyle,
 }
 
 /// Pengaturan berupa angka.
@@ -104,7 +106,7 @@ pub enum Number {
 }
 
 impl Toggle {
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 50] = [
         Self::ClosedLyrics,
         Self::Pinyin,
         Self::Glow,
@@ -154,6 +156,7 @@ impl Toggle {
         Self::Overlay,
         Self::AutoUpdate,
         Self::OverlayClicks,
+        Self::Player,
     ];
 
     pub fn of(self, settings: &mut Settings) -> &mut bool {
@@ -207,6 +210,7 @@ impl Toggle {
             Self::Overlay => &mut settings.overlay,
             Self::AutoUpdate => &mut settings.auto_update,
             Self::OverlayClicks => &mut settings.overlay_clickable,
+            Self::Player => &mut settings.player,
         }
     }
 
@@ -226,7 +230,8 @@ impl Toggle {
             | Self::Shadow
             | Self::BigCorners
             | Self::HudOpen
-            | Self::HudOpenPercentage => Some(Preview::Open),
+            | Self::HudOpenPercentage
+            | Self::Player => Some(Preview::Open),
             _ => None,
         }
     }
@@ -240,7 +245,7 @@ impl Toggle {
                 settings.next_lines > 0
                     || settings.shows_closed_lyrics()
                         && (settings.closed_next_lines > 0
-                            || settings.closed_place == PeekStyle::Beside)
+                            || settings.closed_place == LyricPlace::Beside)
             }
             Self::BatteryPercentage | Self::PowerIcons => settings.battery,
             Self::OpenShelf
@@ -261,7 +266,9 @@ impl Toggle {
             | Self::HudPercentage
             | Self::HudOpen => settings.hud,
             Self::HudOpenPercentage => settings.hud && settings.hud_open,
-            Self::ColoredBars => settings.closed_song,
+            Self::ClosedSong => settings.player,
+            Self::ColoredBars => settings.shows_closed_song(),
+            Self::Glow => settings.shows_cover(),
             Self::OverlayClicks => settings.overlay,
             // Bayangannya akan terlihat di balik latar yang tembus pandang.
             Self::Shadow => settings.backdrop == Backdrop::Black,
@@ -272,7 +279,7 @@ impl Toggle {
 }
 
 impl Choice {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::NotchHeight,
         Self::PlainHeight,
         Self::Fullscreen,
@@ -286,6 +293,7 @@ impl Choice {
         Self::Weight,
         Self::Backdrop,
         Self::Lock,
+        Self::PlayerStyle,
     ];
 
     /// Letak pilihan sekarang di daftarnya.
@@ -299,11 +307,12 @@ impl Choice {
             Self::Source => index(&Source::ALL, settings.source),
             Self::HudStyle => index(&PeekStyle::ALL, settings.hud_style),
             Self::OptionKey => index(&OptionKey::ALL, settings.option_key),
-            Self::ClosedPlace => index(&PeekStyle::ALL, settings.closed_place),
+            Self::ClosedPlace => index(&LyricPlace::ALL, settings.closed_place),
             Self::Roll => index(&Roll::ALL, settings.roll),
             Self::Weight => index(&Weight::ALL, settings.weight),
             Self::Backdrop => index(&Backdrop::ALL, settings.backdrop),
             Self::Lock => index(&Lock::ALL, settings.lock),
+            Self::PlayerStyle => index(&PlayerStyle::ALL, settings.player_style),
         }
     }
 
@@ -317,11 +326,12 @@ impl Choice {
             Self::Source => settings.source = Source::ALL[index],
             Self::HudStyle => settings.hud_style = PeekStyle::ALL[index],
             Self::OptionKey => settings.option_key = OptionKey::ALL[index],
-            Self::ClosedPlace => settings.closed_place = PeekStyle::ALL[index],
+            Self::ClosedPlace => settings.closed_place = LyricPlace::ALL[index],
             Self::Roll => settings.roll = Roll::ALL[index],
             Self::Weight => settings.weight = Weight::ALL[index],
             Self::Backdrop => settings.backdrop = Backdrop::ALL[index],
             Self::Lock => settings.lock = Lock::ALL[index],
+            Self::PlayerStyle => settings.player_style = PlayerStyle::ALL[index],
         }
     }
 
@@ -331,13 +341,15 @@ impl Choice {
             Self::NotchHeight | Self::PlainHeight => text.height_choices.into(),
             Self::Fullscreen => text.fullscreen_choices.into(),
             Self::SliderColor => text.slider_choices.into(),
-            Self::PeekStyle | Self::HudStyle | Self::ClosedPlace => text.peek_choices.into(),
+            Self::PeekStyle | Self::HudStyle => text.peek_choices.into(),
+            Self::ClosedPlace => text.place_choices.into(),
             Self::Source => SOURCES.into_iter().chain([text.any_app]).collect(),
             Self::OptionKey => text.option_choices.into(),
             Self::Roll => text.roll_choices.into(),
             Self::Weight => text.weight_choices.into(),
             Self::Backdrop => text.backdrop_choices.into(),
             Self::Lock => text.lock_choices.into(),
+            Self::PlayerStyle => text.player_choices.into(),
         }
     }
 
@@ -345,7 +357,7 @@ impl Choice {
     pub fn preview(self) -> Option<Preview> {
         match self {
             Self::ClosedPlace | Self::PeekStyle | Self::HudStyle => Some(Preview::Closed),
-            Self::SliderColor | Self::Backdrop => Some(Preview::Open),
+            Self::SliderColor | Self::Backdrop | Self::PlayerStyle => Some(Preview::Open),
             _ => None,
         }
     }
@@ -355,6 +367,8 @@ impl Choice {
         match self {
             Self::HudStyle | Self::OptionKey => settings.hud,
             Self::ClosedPlace => settings.shows_closed_lyrics(),
+            Self::PlayerStyle => settings.player,
+            Self::SliderColor => settings.shows_titles(),
             _ => true,
         }
     }
@@ -418,12 +432,15 @@ impl Number {
         match self {
             Self::HoverDelay => settings.open_on_hover,
             Self::GestureDistance => settings.gestures,
-            Self::PauseDelay => settings.closed_song || settings.closed_lyrics || settings.overlay,
+            Self::PauseDelay => {
+                settings.shows_closed_song() || settings.closed_lyrics || settings.overlay
+            }
             Self::FontSize => !settings.overlay,
             Self::ClosedFontSize => settings.shows_closed_lyrics(),
             Self::OverlayFontSize | Self::OverlayBackdrop => settings.overlay,
             // Di samping kalender, pemutarnya setinggi kalendernya.
-            Self::CoverSize | Self::PlayerHeight | Self::PlayerWidth => !settings.calendar,
+            Self::CoverSize => !settings.calendar && settings.shows_cover(),
+            Self::PlayerHeight | Self::PlayerWidth => !settings.calendar && settings.shows_titles(),
             Self::BackdropOpacity => settings.backdrop != Backdrop::Black,
             _ => true,
         }

@@ -52,7 +52,7 @@ impl Song {
 pub fn song_sides(settings: &Settings, song: Song) -> Sides {
     if settings.face && !song.active && !song.hidden {
         Sides::Face
-    } else if song.is_shown() && settings.closed_song {
+    } else if song.is_shown() && settings.shows_closed_song() {
         Sides::Song
     } else {
         Sides::Empty

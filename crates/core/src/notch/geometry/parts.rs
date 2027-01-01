@@ -1,7 +1,7 @@
 //! Letak setiap bagian di dalam notch: header, pemutar, kolom, rak, HUD, dan keterangan.
 
 use super::*;
-use crate::settings::Control;
+use crate::settings::{Control, PlayerStyle};
 
 /// Status baterai di kiri dan kanan notch yang tertutup.
 pub fn notice_sides(notch: Size) -> [Rect; 2] {
@@ -165,33 +165,54 @@ impl Header {
     }
 }
 
-/// Ukuran sampul dan pemutarnya di notch yang terbuka, dipilih sendiri-sendiri.
+/// Tampilan pemutar di notch yang terbuka, serta ukuran sampul dan pemutarnya yang dipilih
+/// sendiri-sendiri.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sizes {
+    /// `None` bila pemutarnya disembunyikan.
+    pub style: Option<PlayerStyle>,
     /// Sisi sampulnya.
     pub cover: f64,
     /// Lebar pemutar bersama sampulnya, dan tinggi judul sampai tombolnya.
     pub player: Size,
+    /// Tinggi terkecilnya, karena ada kalender atau cermin di sampingnya.
+    least: f64,
 }
 
 impl Sizes {
     pub const LARGEST: Self = Self {
+        style: Some(PlayerStyle::Full),
         cover: COVER_SIZES.1,
         player: Size::new(PLAYER_WIDTHS.1, PLAYER_HEIGHTS.1),
+        least: 0.0,
     };
 
-    /// Pemutarnya melebar seperlunya, supaya judul dan tombolnya muat di samping sampul.
+    /// Pemutar yang lengkap. Pemutarnya melebar seperlunya, supaya judul dan tombolnya muat di samping
+    /// sampul.
     pub fn new(cover: f64, player: Size) -> Self {
         let width = player.width.max(beside_cover(cover) + MIN_CONTROLS);
         Self {
             cover,
             player: Size { width, ..player },
+            ..Self::LARGEST
         }
     }
 
-    /// Tinggi yang muat untuk keduanya.
+    /// Ukuran yang sama di tampilan lain.
+    pub fn with_style(self, style: Option<PlayerStyle>) -> Self {
+        Self { style, ..self }
+    }
+
+    /// Tinggi yang muat untuk semua isinya.
     pub fn height(self) -> f64 {
-        self.player.height.max(self.cover + 2.0 * ART_INSET)
+        let cover = self.cover + 2.0 * ART_INSET;
+        let height = match self.style {
+            Some(PlayerStyle::Full) => self.player.height.max(cover),
+            Some(PlayerStyle::Buttons) => PLAY_BUTTON.height,
+            Some(PlayerStyle::Around) => STACKED_BUTTONS.height.max(cover),
+            None => 0.0,
+        };
+        height.max(self.least)
     }
 }
 
@@ -214,7 +235,16 @@ impl Columns {
     /// `sizes` dipilih pengguna. Di samping kalender atau cermin, pemutarnya setinggi keduanya.
     pub fn new(notch: Size, sizes: Sizes, calendar: bool, mirror: bool) -> Self {
         let sizes = if calendar || mirror {
-            Sizes::LARGEST
+            let style = sizes.style.map(|style| match style {
+                // Di kolom yang sempit tidak ada tempat untuk lirik yang diapit.
+                PlayerStyle::Around => PlayerStyle::Full,
+                style => style,
+            });
+            Sizes {
+                style,
+                least: BODY_HEIGHT,
+                ..Sizes::LARGEST
+            }
         } else {
             sizes
         };
@@ -245,10 +275,34 @@ impl Columns {
         Player::new(self.player, self.sizes)
     }
 
+    /// Kalender atau cermin tampil di samping pemutarnya.
+    fn is_shared(self) -> bool {
+        self.calendar.is_some() || self.mirror.is_some()
+    }
+
+    /// Tempat lirik di samping isi yang lain, tanpa tingginya. `None` bila liriknya di bawah
+    /// semuanya.
+    pub(super) fn lyrics(self) -> Option<Rect> {
+        match self.sizes.style {
+            Some(PlayerStyle::Around) => Some(self.parts().between),
+            // Menggantikan pemutarnya.
+            None if self.is_shared() => Some(self.player),
+            _ => None,
+        }
+    }
+
+    /// Lebar tempat liriknya.
+    pub fn lyrics_width(self) -> f64 {
+        self.lyrics().map_or(OPEN_LYRICS_WIDTH, |area| area.width)
+    }
+
     /// Tempat pesan pengganti pemutar.
     pub fn message(self) -> Rect {
-        let tall = self.calendar.is_some() || self.mirror.is_some();
-        let height = if tall { BODY_HEIGHT } else { MESSAGE_HEIGHT };
+        let height = if self.is_shared() {
+            BODY_HEIGHT
+        } else {
+            MESSAGE_HEIGHT
+        };
         Rect {
             y: self.player.y + (height - MESSAGE_HEIGHT) / 2.0,
             height: MESSAGE_HEIGHT,
@@ -268,7 +322,7 @@ pub fn shelf(notch: Size) -> [Rect; 2] {
 }
 
 /// Isi pemutar. Letaknya hanya bergantung pada kolom dan ukurannya. Di pemutar yang pendek, tombolnya
-/// berada di samping judul, dan waktunya di samping slider posisi.
+/// berada di samping judul, dan waktunya di samping slider posisi. Yang tidak tampil tempatnya kosong.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Player {
     pub art: Rect,
@@ -279,17 +333,84 @@ pub struct Player {
     pub scrubber: Rect,
     pub elapsed: Rect,
     pub total: Rect,
+    /// Tempat lirik yang diapit sampul dan tombolnya.
+    between: Rect,
     /// Tempat deretan tombol.
     buttons: Rect,
-    compact: bool,
+    arrangement: Arrangement,
+}
+
+/// Susunan tombol pemutar di tempatnya.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Arrangement {
+    /// Satu deret di tengah.
+    #[default]
+    Centered,
+    /// Satu deret di tepi kanan, di samping judul.
+    Right,
+    /// Tiga tombol di tengah, lalu dua tombol paling pinggir di bawahnya.
+    Stacked,
+}
+
+/// Selalu di batas poin, supaya tepi sampulnya tajam.
+fn centered(room: f64, size: f64) -> f64 {
+    ((room - size) / 2.0).floor()
 }
 
 impl Player {
-    /// Di tengah kolomnya, dan sampulnya sejajar dengan tengah pemutarnya.
     pub fn new(column: Rect, sizes: Sizes) -> Self {
-        // Selalu di batas poin, supaya tepi sampulnya tajam.
-        let centered = |room: f64, size: f64| ((room - size) / 2.0).floor();
-        let Sizes { cover, player } = sizes;
+        match sizes.style {
+            Some(PlayerStyle::Full) => Self::full(column, sizes),
+            Some(PlayerStyle::Buttons) => Self::only_buttons(column),
+            Some(PlayerStyle::Around) => Self::around(column, sizes),
+            None => Self::default(),
+        }
+    }
+
+    /// Sederet tombol di tengah kolomnya.
+    fn only_buttons(column: Rect) -> Self {
+        let (width, height) = (COMPACT_BUTTONS.min(column.width), PLAY_BUTTON.height);
+        let row = Rect::new(
+            column.x + centered(column.width, width),
+            column.y + centered(column.height, height),
+            width,
+            height,
+        );
+        Self {
+            beside: row,
+            buttons: row,
+            ..Self::default()
+        }
+    }
+
+    /// Sampul di tepi kiri dan tombol di tepi kanan, dengan tempat untuk lirik di antaranya.
+    fn around(column: Rect, Sizes { cover, .. }: Sizes) -> Self {
+        let Size { width, height } = STACKED_BUTTONS;
+        let (left, edge) = (column.x + beside_cover(cover), column.x + column.width);
+        let beside = Rect::new(
+            edge - width,
+            column.y + centered(column.height, height),
+            width,
+            height,
+        );
+        Self {
+            art: Rect::new(
+                column.x + ART_INSET,
+                column.y + centered(column.height, cover),
+                cover,
+                cover,
+            ),
+            beside,
+            between: Rect::new(left, column.y, beside.x - COLUMN_GAP - left, 0.0),
+            buttons: beside,
+            arrangement: Arrangement::Stacked,
+            ..Self::default()
+        }
+    }
+
+    /// Di tengah kolomnya, dan sampulnya sejajar dengan tengah pemutarnya.
+    fn full(column: Rect, sizes: Sizes) -> Self {
+        let Sizes { cover, player, .. } = sizes;
         let whole = player.width.min(column.width);
         let x = column.x + centered(column.width, whole);
         let edge = x + whole;
@@ -317,7 +438,8 @@ impl Player {
                 elapsed: line(left, TIME_WIDTH),
                 total: line(edge - TIME_WIDTH, TIME_WIDTH),
                 buttons: Rect::new(edge - COMPACT_BUTTONS, row, COMPACT_BUTTONS, buttons),
-                compact: true,
+                arrangement: Arrangement::Right,
+                ..Self::default()
             };
         }
         // Yang menyusut hanya jarak di antara isinya.
@@ -335,13 +457,23 @@ impl Player {
             elapsed: Rect::new(left, times, 60.0, SCRUBBER_HEIGHT),
             total: Rect::new(edge - 60.0, times, 60.0, SCRUBBER_HEIGHT),
             buttons: Rect::new(left, low, width, buttons),
-            compact: false,
+            ..Self::default()
         }
     }
 
-    /// Latar di belakang judul sampai tombolnya, untuk tema yang hanya gelap di belakang objeknya.
-    pub fn pad(self) -> Rect {
-        self.beside.grown(PAD_MARGIN)
+    /// Ada judul, artis, dan slider posisinya.
+    pub fn has_titles(self) -> bool {
+        self.title.width > 0.0
+    }
+
+    /// Latar di belakang judul sampai tombolnya, atau hanya di belakang tombolnya bila tidak ada
+    /// judul, untuk tema yang hanya gelap di belakang objeknya. `controls` adalah hasil `controls`.
+    pub fn pad(self, (controls, places): ([Control; 5], [Rect; 5])) -> Rect {
+        let buttons = controls.into_iter().zip(places);
+        let buttons = buttons.filter(|(control, _)| *control != Control::Empty);
+        let buttons = buttons.map(|(_, place)| place).reduce(Rect::union);
+        let area = buttons.filter(|_| !self.has_titles());
+        area.unwrap_or(self.beside).grown(PAD_MARGIN)
     }
 
     /// Apakah deretan tombol dengan ukuran itu muat di tempatnya.
@@ -356,7 +488,8 @@ impl Player {
         let widths: f64 = sizes.iter().map(|size| size.width).sum();
         let total = widths + SLOT_GAP * (N as f64 - 1.0);
         let rest = self.buttons.width - total;
-        let mut x = self.buttons.x + if self.compact { rest } else { rest / 2.0 };
+        let is_right = self.arrangement == Arrangement::Right;
+        let mut x = self.buttons.x + if is_right { rest } else { rest / 2.0 };
         let middle = self.buttons.y + self.buttons.height / 2.0;
         sizes.map(|Size { width, height }| {
             let rect = Rect::new(x, middle - height / 2.0, width, height);
@@ -379,6 +512,9 @@ impl Player {
             Control::Volume if volume_open => OPEN_VOLUME,
             _ => BUTTON,
         };
+        if self.arrangement == Arrangement::Stacked {
+            return self.stacked(controls, size);
+        }
         if !self.fits(&controls.map(size)) {
             for edge in [0, 4] {
                 if controls[edge] != Control::Volume {
@@ -387,6 +523,41 @@ impl Player {
             }
         }
         (controls, self.slots(controls.map(size)))
+    }
+
+    /// Tiga tombol di tengah, lalu dua tombol paling pinggir di bawahnya. Selama slider volumenya
+    /// terbuka, tombol yang tidak muat di sampingnya menjadi kosong.
+    fn stacked(
+        self,
+        mut controls: [Control; 5],
+        size: impl Fn(Control) -> Size,
+    ) -> ([Control; 5], [Rect; 5]) {
+        let Rect { x, y, width, .. } = self.buttons;
+        let (high, low) = (PLAY_BUTTON.height, BUTTON.height);
+        let sizes = controls.map(size);
+        let total = |slots: &[usize]| {
+            let widths = slots.iter().map(|slot| sizes[*slot].width + SLOT_GAP);
+            widths.sum::<f64>() - SLOT_GAP
+        };
+        let mut rects = [Rect::default(); 5];
+        for (mut slots, top, height) in [
+            (vec![1, 2, 3], y, high),
+            (vec![0, 4], y + high + SLOT_GAP, low),
+        ] {
+            while total(&slots) > width && slots.len() > 1 {
+                // Yang paling jauh dari tombol volumenya.
+                let is_first = controls[slots[0]] == Control::Volume;
+                let extra = if is_first { slots.len() - 1 } else { 0 };
+                controls[slots.remove(extra)] = Control::Empty;
+            }
+            let mut left = x + (width - total(&slots)) / 2.0;
+            for slot in slots {
+                let Size { width, height: own } = sizes[slot];
+                rects[slot] = Rect::new(left, top + (height - own) / 2.0, width, own);
+                left += width + SLOT_GAP;
+            }
+        }
+        (controls, rects)
     }
 }
 
@@ -410,6 +581,12 @@ pub const OPEN_VOLUME: Size = Size::new(HEADER_BUTTON + VOLUME_WIDTH + SLOT_GAP,
 /// Lebar lima tombol di samping judul, termasuk slider volume yang terbuka.
 const COMPACT_BUTTONS: f64 =
     3.0 * BUTTON.width + PLAY_BUTTON.width + OPEN_VOLUME.width + 4.0 * SLOT_GAP;
+
+/// Tempat lima tombol dalam dua deret. Slider volume yang terbuka muat di samping tombol putar.
+const STACKED_BUTTONS: Size = Size::new(
+    OPEN_VOLUME.width + SLOT_GAP + PLAY_BUTTON.width,
+    PLAY_BUTTON.height + SLOT_GAP + BUTTON.height,
+);
 
 /// Membagi tempat tombol volume menjadi tombolnya dan slider di kanannya.
 pub fn split_volume(slot: Rect) -> (Rect, Rect) {

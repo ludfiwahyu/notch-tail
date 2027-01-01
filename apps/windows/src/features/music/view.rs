@@ -46,8 +46,9 @@ impl Touch {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerView {
-    /// Judul dan artis, yang digambar pemiliknya karena bisa bergulir.
-    pub titles: [(Rect, String); 2],
+    /// Judul dan artis, yang digambar pemiliknya karena bisa bergulir. Kosong di tema yang tidak
+    /// menampilkannya, seperti waktu dan slider posisinya.
+    pub titles: Vec<(Rect, String)>,
     /// Sampulnya, yang membuka aplikasi pemutarnya bila diklik.
     pub cover: Rect,
     elapsed: (Rect, String),
@@ -87,30 +88,38 @@ impl PlayerView {
             SliderColor::Artwork => artwork,
             SliderColor::Accent => settings.accent.map_or(accent, Paint::from),
         };
-        let known = duration > 0;
-        let (buttons, volume) = buttons(parts, settings.controls, song, touch);
+        let has_titles = parts.has_titles();
+        let known = duration > 0 && has_titles;
+        let clock = |shown, ms| {
+            if shown {
+                time::clock(ms)
+            } else {
+                String::new()
+            }
+        };
+        let titles = [
+            (parts.title, song.track.name.clone()),
+            (parts.artist, song.track.artist.clone()),
+        ];
+        let volume_open = touch.volume_open && song.volume.is_some();
+        let controls = parts.controls(settings.controls, volume_open);
+        let (buttons, volume) = buttons(controls, song, touch);
         Self {
-            titles: [
-                (parts.title, song.track.name.clone()),
-                (parts.artist, song.track.artist.clone()),
-            ],
+            titles: if has_titles {
+                titles.into()
+            } else {
+                Vec::new()
+            },
             cover: parts.art,
-            elapsed: (parts.elapsed, time::clock(position)),
-            total: (
-                parts.total,
-                if known {
-                    time::clock(duration)
-                } else {
-                    String::new()
-                },
-            ),
+            elapsed: (parts.elapsed, clock(has_titles, position)),
+            total: (parts.total, clock(known, duration)),
             tint: if settings.tint { artwork } else { GRAY },
             scrubber: known
                 .then(|| Scrubber::new(parts.scrubber, position, duration, dragged, slider)),
             seekable: (known && song.supports(Control::Back)).then_some(duration),
             volume,
             buttons,
-            pad: parts.pad(),
+            pad: parts.pad(controls),
         }
     }
 
@@ -146,15 +155,13 @@ fn middle(rect: Rect, text: Size) -> f64 {
     rect.y + (rect.height - text.height) / 2.0
 }
 
-/// Semua tombol, dan slider volume bila sedang terbuka.
+/// Semua tombol di tempatnya, dan slider volume bila sedang terbuka.
 fn buttons(
-    parts: geometry::Player,
-    controls: [Control; 5],
+    (controls, slots): ([Control; 5], [Rect; 5]),
     song: &Playback,
     touch: Touch,
 ) -> (Vec<Button<Action>>, Option<Scrubber>) {
     let volume = song.volume.filter(|_| touch.volume_open);
-    let (controls, slots) = parts.controls(controls, volume.is_some());
     let mut slider = None;
     let button = |(control, mut rect): (Control, Rect)| {
         if let (Control::Volume, Some(volume)) = (control, volume) {
@@ -217,7 +224,7 @@ fn speaker(volume: i64) -> char {
 mod tests {
     use super::*;
     use crate::features::music::Track;
-    use crate::settings::Color;
+    use crate::settings::{Color, PlayerStyle};
     use notch_tail_core::notch::geometry::{Columns, Size, Sizes};
     use std::time::Instant;
 
@@ -252,7 +259,8 @@ mod tests {
     };
 
     fn view(song: &Playback, settings: &Settings, touch: Touch) -> PlayerView {
-        let parts = Columns::new(Size::new(185.0, 32.0), Sizes::LARGEST, false, false).parts();
+        let sizes = Sizes::LARGEST.with_style(Some(settings.player_style));
+        let parts = Columns::new(Size::new(185.0, 32.0), sizes, false, false).parts();
         let accent = Paint::from(Color(0, 0, 255));
         PlayerView::new(parts, settings, song, [1.0; 3], accent, touch)
     }
@@ -267,6 +275,25 @@ mod tests {
         let usual = view(&song(269_000), &settings, AWAY);
         assert!(usual.sliders().next().is_some());
         assert_eq!(usual.total.1, "4:29");
+    }
+
+    #[test]
+    fn a_theme_without_titles_does_not_follow_the_time() {
+        for player_style in [PlayerStyle::Buttons, PlayerStyle::Around] {
+            let settings = Settings {
+                player_style,
+                ..Settings::default()
+            };
+            let earlier = view(&song(269_000), &settings, AWAY);
+            assert_eq!(earlier.sliders().next(), None);
+            assert_eq!(earlier.buttons.len(), 5);
+            let later = Playback {
+                read_ms: 90_000,
+                ..song(269_000)
+            };
+            // Jadi tidak ada yang digambar lagi setiap detik.
+            assert_eq!(view(&later, &settings, AWAY), earlier);
+        }
     }
 
     #[test]

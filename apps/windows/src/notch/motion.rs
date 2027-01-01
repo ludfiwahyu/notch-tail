@@ -211,10 +211,14 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notch_tail_core::notch::geometry::{Below, Body, Size, Sizes};
+    use notch_tail_core::notch::geometry::{Below, Body, Columns, Size, Sizes};
     use std::time::Duration;
 
     const NOTCH: Size = Size::new(185.0, 32.0);
+
+    fn columns() -> Columns {
+        Columns::new(NOTCH, Sizes::LARGEST, false, false)
+    }
 
     fn look(layout: Layout) -> Look {
         Look {
@@ -235,7 +239,7 @@ mod tests {
         let open = look(Layout::open(
             NOTCH,
             Body::Player { playing: true },
-            Sizes::LARGEST,
+            columns(),
             60.0,
         ));
         let mut motion = Motion::new(closed, start);
@@ -288,7 +292,7 @@ mod tests {
     fn nothing_moves_without_animation() {
         let start = Instant::now();
         let closed = look(Layout::closed(NOTCH, Sides::Empty, Below::Nothing));
-        let open = look(Layout::open(NOTCH, Body::Message, Sizes::LARGEST, 0.0));
+        let open = look(Layout::open(NOTCH, Body::Message, columns(), 0.0));
         let mut motion = Motion::new(closed, start);
         motion.go(open, false, false, start);
         assert!(!motion.is_moving(start));

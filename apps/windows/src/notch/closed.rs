@@ -4,15 +4,15 @@ use std::time::Duration;
 
 use notch_tail_core::notch::closed::{News, Song, announce, meter, song_sides, title_place};
 use notch_tail_core::notch::geometry::{
-    Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Sides, closed_lyrics_width, lane_width,
-    notice_sides, widest_lane,
+    Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Sides, closed_lyrics_width, inside_width,
+    lane_width, notice_sides, widest_inside, widest_lane,
 };
 use windows::core::Result;
 
 use super::*;
 use crate::features::lyrics::layout::Style;
 use crate::features::lyrics::{self, Content, split};
-use crate::settings::{PeekStyle, Preview};
+use crate::settings::{LyricPlace, Preview};
 
 impl Notch {
     pub(super) fn show_closed(&mut self, tick: &Tick) -> Result<Layout> {
@@ -83,7 +83,7 @@ impl Notch {
         Ok(())
     }
 
-    /// Lirik di bawah atau di samping notch. `song` adalah isi samping notch tanpa lirik.
+    /// Lirik di bawah, di samping, atau di dalam notch. `song` adalah isi samping notch tanpa lirik.
     fn show_closed_lyrics(&mut self, tick: &Tick, song: Sides) -> Result<(Sides, Below)> {
         let &Tick {
             state,
@@ -93,8 +93,8 @@ impl Notch {
             reduce_motion: still,
             now,
         } = tick;
-        let beside = settings.closed_place == PeekStyle::Beside;
-        let next_lines = if beside {
+        let position = settings.closed_place;
+        let next_lines = if position == LyricPlace::Beside {
             1
         } else {
             settings.closed_next_lines
@@ -109,8 +109,9 @@ impl Notch {
             |width, next_lines| Style::new(settings, size, width, next_lines, still, place.pixels);
         let (writer, current_view, next_view) =
             (&self.writer, &mut self.closed_lyrics, &mut self.closed_next);
-        let (sides, below) = if beside {
-            let song = song == Sides::Song;
+        let has_song = song == Sides::Song;
+        let (sides, below) = if position == LyricPlace::Beside {
+            let song = has_song;
             let room = widest_lane(place.closed, song, None);
             let style = style(room, 0);
             let (current, next) = split(content);
@@ -124,15 +125,30 @@ impl Notch {
             };
             (Sides::Lyrics(lane), Below::Nothing)
         } else {
-            let style = style(CLOSED_LYRICS_WIDTH, next_lines);
+            let is_inside = position == LyricPlace::Inside;
+            let mut style = style(CLOSED_LYRICS_WIDTH, next_lines);
+            let height = style.height(content.pinyin, content.meaning);
+            if is_inside {
+                style.max_width = widest_inside(place.closed, height, has_song, None);
+            }
             let nothing = Content::default();
             self.dirty |= current_view.show(writer, &style, &content, progress, now)?;
             self.dirty |= next_view.show(writer, &style, &nothing, 0.0, now)?;
-            let block = Block {
-                width: closed_lyrics_width(current_view.widest()),
-                height: style.height(content.pinyin, content.meaning),
-            };
-            (song, Below::Lyrics(block))
+            let widest = current_view.widest();
+            if is_inside {
+                let lane = Lane {
+                    width: inside_width(place.closed, widest, style.max_width),
+                    height,
+                    song: has_song,
+                };
+                (Sides::Inside(lane), Below::Nothing)
+            } else {
+                let block = Block {
+                    width: closed_lyrics_width(widest),
+                    height,
+                };
+                (song, Below::Lyrics(block))
+            }
         };
         if self.singing.update(singing, lyrics::GAP_DELAY, now) {
             Ok((sides, below))

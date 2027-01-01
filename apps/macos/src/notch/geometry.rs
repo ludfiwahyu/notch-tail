@@ -90,7 +90,8 @@ mod tests {
         );
         assert_eq!(frame.origin.x + frame.size.width / 2.0, -960.0, "di tengah");
 
-        let layout = Layout::open(notch, Body::Player { playing: true }, Sizes::LARGEST, 120.0);
+        let columns = Columns::new(notch, Sizes::LARGEST, false, false);
+        let layout = Layout::open(notch, Body::Player { playing: true }, columns, 120.0);
         let art = layout.art.in_window(frame.size);
         assert_eq!(
             art.origin.y + art.size.height,

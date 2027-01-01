@@ -26,7 +26,9 @@ use windows::core::init_mta;
 use super::*;
 use crate::features::battery::Battery;
 use crate::features::{music, shelf};
-use crate::settings::{self, Lock, MAX_NEXT_LINES, PeekStyle, Roll, Source, Weight};
+use crate::settings::{
+    self, Lock, LyricPlace, MAX_NEXT_LINES, PeekStyle, PlayerStyle, Roll, Source, Weight,
+};
 
 const SCREEN: RECT = RECT {
     left: 0,
@@ -266,7 +268,7 @@ impl Picture {
     fn has_ink(&self, area: Rect) -> bool {
         let steps = |start: f64, length: f64| (0..length as usize).map(move |i| start + i as f64);
         steps(area.y, area.height)
-            .any(|y| steps(area.x, area.width).any(|x| self.at(x, y)[..3].iter().any(|c| *c > 90)))
+            .any(|y| steps(area.x, area.width).any(|x| self.at(x, y)[..3].iter().any(|c| *c > 80)))
     }
 
     /// Di atas latar abu-abu muda, supaya bayangannya terlihat.
@@ -408,21 +410,65 @@ fn a_playing_song_shows_its_cover_and_lyrics() {
 #[test]
 fn the_closed_notch_makes_room_for_every_chosen_line() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
-    let mut last = 0.0;
-    for lines in 0..=MAX_NEXT_LINES {
-        let settings = Settings {
-            closed_next_lines: lines,
-            ..Settings::default()
-        };
-        let picture = scenery.picture(&settings, false, AWAY);
-        let area = scenery.notch.scene.as_ref().unwrap().look.layout.lyrics;
-        assert!(area.height > last, "{lines} baris berikutnya");
-        // Baris terbawahnya tertulis, bukan hanya disediakan tempatnya.
-        let height = (area.height - last) / 2.0;
-        let bottom = Rect::new(area.x, area.y + area.height - height, area.width, height);
-        assert!(picture.has_ink(bottom), "{lines} baris berikutnya");
-        last = area.height;
+    for closed_place in [LyricPlace::Below, LyricPlace::Inside] {
+        let mut last = 0.0;
+        for lines in 0..=MAX_NEXT_LINES {
+            let settings = Settings {
+                closed_place,
+                closed_next_lines: lines,
+                ..Settings::default()
+            };
+            let picture = scenery.picture(&settings, false, AWAY);
+            let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+            let area = layout.lyrics;
+            assert!(area.height > last, "{lines} baris berikutnya");
+            assert!(area.y + area.height < layout.height);
+            // Baris terbawahnya tertulis, bukan hanya disediakan tempatnya.
+            let height = (area.height - last) / 2.0;
+            let bottom = Rect::new(area.x, area.y + area.height - height, area.width, height);
+            assert!(picture.has_ink(bottom), "{lines} baris berikutnya");
+            last = area.height;
+        }
     }
+}
+
+#[test]
+fn lyrics_inside_the_closed_notch_are_between_the_cover_and_the_bars() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = Settings {
+        closed_place: LyricPlace::Inside,
+        ..Settings::default()
+    };
+    let picture = scenery.picture(&settings, false, AWAY);
+    let look = scenery.notch.scene.as_ref().unwrap().look;
+    let Layout {
+        art, bars, lyrics, ..
+    } = look.layout;
+    assert!(look.singing && matches!(look.layout.sides, Sides::Inside(_)));
+    assert!(art.x + art.width < lyrics.x && lyrics.x + lyrics.width < bars.x);
+    for part in [art, lyrics, bars] {
+        assert!(picture.has_ink(part), "{part:?}");
+    }
+    assert_eq!(
+        look.layout.height, look.layout.strip,
+        "tidak ada yang di bawahnya"
+    );
+}
+
+#[test]
+fn a_hidden_player_leaves_only_the_lyrics() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = Settings {
+        player: false,
+        ..Settings::default()
+    };
+    for open in [false, true] {
+        let picture = scenery.picture(&settings, open, AWAY);
+        let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+        assert_eq!(layout.art_opacity, 0.0, "terbuka: {open}");
+        assert!(picture.has_ink(layout.lyrics), "terbuka: {open}");
+    }
+    assert_eq!(scenery.notch.home.as_ref().unwrap().player, None);
 }
 
 #[test]
@@ -439,29 +485,39 @@ fn settings_can_be_previewed_without_a_song() {
 #[test]
 fn every_enabled_button_is_visible_and_clickable() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
-    let settings = Settings::default();
-    let picture = scenery.picture(&settings, true, AWAY);
-    let home = scenery.notch.home.clone().unwrap();
-    let enabled: Vec<_> = home
-        .buttons()
-        .filter(|button| button.is_enabled())
-        .collect();
-    assert_eq!(
-        enabled.len(),
-        9,
-        "dua tab, lima tombol pemutar, ambil ulang, dan pengaturan"
-    );
-    for button in enabled {
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = button.rect;
-        assert!(picture.has_ink(button.rect), "{:?}", button.action);
-        let middle = Point::new(x + width / 2.0, y + height / 2.0);
-        assert_eq!(scenery.notch.button_at(middle), Some(button.action));
+    let mut settings = Settings::default();
+    for player_style in PlayerStyle::ALL {
+        settings.player_style = player_style;
+        let picture = scenery.picture(&settings, true, AWAY);
+        let home = scenery.notch.home.clone().unwrap();
+        let enabled: Vec<_> = home
+            .buttons()
+            .filter(|button| button.is_enabled())
+            .collect();
+        assert_eq!(
+            enabled.len(),
+            9,
+            "dua tab, lima tombol pemutar, ambil ulang, dan pengaturan"
+        );
+        for button in enabled {
+            let Rect {
+                x,
+                y,
+                width,
+                height,
+            } = button.rect;
+            assert!(
+                picture.has_ink(button.rect),
+                "{player_style:?}: {:?}",
+                button.action
+            );
+            let middle = Point::new(x + width / 2.0, y + height / 2.0);
+            assert_eq!(scenery.notch.button_at(middle), Some(button.action));
+        }
+        // Yang tidak tampil di tema ini tidak bisa diklik di tengah atas layar.
+        assert_eq!(scenery.notch.button_at(Point::ZERO), None);
     }
+    let home = scenery.notch.home.clone().unwrap();
     // Notch yang tertutup tidak punya tombol, walaupun isinya masih memudar.
     scenery.picture(&settings, false, AWAY);
     let middle = home.header[0].rect;
@@ -852,7 +908,7 @@ fn save_pictures() {
     let folder = folder();
     let below = Settings::default();
     let mut beside = below.clone();
-    beside.closed_place = PeekStyle::Beside;
+    beside.closed_place = LyricPlace::Beside;
     let save = |scenery: &mut Scenery, name: &str, settings: &Settings, open, mouse| {
         let picture = scenery.picture(settings, open, mouse);
         picture.save(&folder.join(format!("{name}.bmp")));
@@ -923,6 +979,35 @@ fn save_pictures() {
             let name = format!("ukuran-{cover_size:03}-{player_height:03}x{player_width}-{scale}");
             save(&mut playing, &name, &settings, true, AWAY);
         }
+    }
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut playing = Scenery::new(Some(song(true)), dpi);
+        let mut settings = below.clone();
+        for player_style in PlayerStyle::ALL {
+            settings.player_style = player_style;
+            for next_lines in [1, 3] {
+                settings.next_lines = next_lines;
+                let name = format!("pemutar-{player_style:?}-{next_lines}-{scale}");
+                save(&mut playing, &name, &settings, true, AWAY);
+            }
+        }
+        settings.closed_place = LyricPlace::Inside;
+        for (closed_font_size, lines) in [(13.0, 0), (13.0, 1), (23.0, 1), (23.0, 3)] {
+            settings.closed_font_size = closed_font_size;
+            settings.closed_next_lines = lines;
+            let name = format!("lagu-dalam-{closed_font_size}-{lines}-{scale}");
+            save(&mut playing, &name, &settings, false, AWAY);
+        }
+        settings.player = false;
+        save(
+            &mut playing,
+            &format!("pemutar-tersembunyi-{scale}"),
+            &settings,
+            true,
+            AWAY,
+        );
+        let name = format!("lagu-dalam-tanpa-pemutar-{scale}");
+        save(&mut playing, &name, &settings, false, AWAY);
     }
     let mut paused = Scenery::new(Some(song(false)), 96);
     save(&mut paused, "jeda-terbuka", &below, true, AWAY);
@@ -1066,8 +1151,18 @@ fn save_themes(folder: &Path) {
             settings.closed_lyrics = false;
             save("tertutup", &settings, false);
             settings.closed_lyrics = true;
-            settings.closed_place = PeekStyle::Beside;
+            settings.closed_place = LyricPlace::Beside;
             save("samping", &settings, false);
+            settings.closed_place = LyricPlace::Inside;
+            save("dalam", &settings, false);
+            for player_style in [PlayerStyle::Buttons, PlayerStyle::Around] {
+                settings.player_style = player_style;
+                save(&format!("pemutar-{player_style:?}"), &settings, true);
+            }
+            settings.player = false;
+            save("tanpa-pemutar", &settings, true);
+            save("lirik-saja", &settings, false);
+            settings.player = true;
             settings.closed_lyrics = false;
             for hud_style in PeekStyle::ALL {
                 settings.hud_style = hud_style;

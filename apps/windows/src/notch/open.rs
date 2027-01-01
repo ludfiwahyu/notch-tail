@@ -43,8 +43,9 @@ impl Home {
         self.tabs.iter().chain(&self.header).chain(player)
     }
 
-    /// Judul dan artis beserta tempatnya. Kosong bila tidak ada lagu.
-    fn titles(&self) -> &[(Rect, String)] {
+    /// Judul dan artis beserta tempatnya. Kosong bila tidak ada lagu, atau tidak ada di tema
+    /// pemutarnya.
+    pub fn titles(&self) -> &[(Rect, String)] {
         self.player.as_ref().map_or(&[], |player| &player.titles)
     }
 
@@ -112,7 +113,17 @@ impl Notch {
             return self.show_shelf(tick, mouse, tabs);
         }
         let song = state.playback();
-        let style = open_style(settings, reduce_motion, place.pixels);
+        let mirror = self.mirror.follow(settings.mirror);
+        if self.mirror.camera().is_none() {
+            self.reflection = None;
+        }
+        let columns = Columns::new(place.notch, settings.sizes(), false, mirror);
+        let style = open_style(
+            settings,
+            columns.lyrics_width(),
+            reduce_motion,
+            place.pixels,
+        );
         let next_lines = settings.next_lines;
         let (mut content, progress) = lyrics::now(state, settings, next_lines, reduce_motion);
         let mut has_lyrics = song.is_some() && matches!(state.lyrics, Lyrics::Found(_));
@@ -134,11 +145,6 @@ impl Notch {
         self.dirty |= self
             .open_lyrics
             .show(&self.writer, &style, &content, progress, now)?;
-        let mirror = self.mirror.follow(settings.mirror);
-        if self.mirror.camera().is_none() {
-            self.reflection = None;
-        }
-        let columns = Columns::new(place.notch, settings.sizes(), false, mirror);
         let message = if columns.mirror.is_some() {
             Body::Columns
         } else {
@@ -149,7 +155,7 @@ impl Notch {
         });
         let layout = Layout {
             big_corners: settings.big_corners,
-            ..Layout::open(place.notch, body, columns.sizes, height)
+            ..Layout::open(place.notch, body, columns, height)
         };
         let touch = Touch {
             mouse,
@@ -165,6 +171,7 @@ impl Notch {
         let (tint, accent) = (self.tint, self.accent);
         let home = Home {
             player: song
+                .filter(|_| columns.sizes.style.is_some())
                 .map(|song| PlayerView::new(columns.parts(), settings, song, tint, accent, touch)),
             tabs,
             shelf: None,
@@ -249,7 +256,13 @@ impl Notch {
         } = tick;
         self.mirror.stop();
         self.reflection = None;
-        let style = open_style(settings, reduce_motion, place.pixels);
+        let columns = Columns::new(place.notch, settings.sizes(), false, false);
+        let style = open_style(
+            settings,
+            columns.lyrics_width(),
+            reduce_motion,
+            place.pixels,
+        );
         self.dirty |= self
             .open_lyrics
             .show(&self.writer, &style, &Content::default(), 0.0, now)?;
@@ -292,7 +305,7 @@ impl Notch {
         };
         let layout = Layout {
             big_corners: settings.big_corners,
-            ..Layout::open(place.notch, Body::Shelf, settings.sizes(), 0.0)
+            ..Layout::open(place.notch, Body::Shelf, columns, 0.0)
         };
         Ok((layout, home))
     }
@@ -331,9 +344,9 @@ fn header(
         .collect()
 }
 
-fn open_style(settings: &Settings, still: bool, pixels: f64) -> Style {
+fn open_style(settings: &Settings, width: f64, still: bool, pixels: f64) -> Style {
     let (size, next_lines) = (settings.font_size, settings.next_lines);
-    Style::new(settings, size, OPEN_LYRICS_WIDTH, next_lines, still, pixels)
+    Style::new(settings, size, width, next_lines, still, pixels)
 }
 
 /// Tinggi lirik paling banyak yang bisa dipilih di pengaturan.
@@ -345,5 +358,5 @@ pub fn tallest_lyrics() -> f64 {
         smaller_next: false,
         ..Settings::default()
     };
-    open_style(&settings, false, 1.0).height(true, true)
+    open_style(&settings, OPEN_LYRICS_WIDTH, false, 1.0).height(true, true)
 }

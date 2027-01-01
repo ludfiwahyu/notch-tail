@@ -3,7 +3,8 @@
 //! menggambar `shapes` dan meneruskan mouse.
 
 use crate::notch::geometry::{
-    BODY_WIDTH, BUTTON, Body, Header, Layout, PLAY_BUTTON, Player, Point, Rect, Size, Sizes,
+    BODY_WIDTH, BUTTON, Body, Columns, Header, Layout, PLAY_BUTTON, Player, Point, Rect, Size,
+    Sizes,
 };
 use crate::settings::{COVER_SIZES, PLAYER_HEIGHTS, PLAYER_WIDTHS, Range};
 use crate::utils::drawing::{BLACK, Paint, WHITE};
@@ -114,7 +115,7 @@ impl Board {
 
     /// Ukuran yang sudutnya paling dekat dengan kursor, dalam kelipatan satu poin.
     pub fn dragged(&self, grip: Grip, point: Point) -> Sizes {
-        let Sizes { cover, player } = self.sizes;
+        let Sizes { cover, player, .. } = self.sizes;
         let x = (point.x - grip.offset.x - self.origin.x) / self.scale;
         let y = (point.y - grip.offset.y - self.origin.y) / self.scale;
         match grip.part {
@@ -123,7 +124,7 @@ impl Board {
                     let corner = corner(parts(Sizes::new(cover, player)).art);
                     (corner.x - x).hypot(corner.y - y)
                 });
-                Sizes { cover, player }
+                Sizes::new(cover, player)
             }
             Part::Player => {
                 let at = |size| corner(parts(Sizes::new(cover, size)).beside);
@@ -148,7 +149,8 @@ impl Board {
         let mut add = |rect: Rect, radius: f64, paint: Paint| {
             shapes.push(Shape::filled(self.placed(rect), radius * self.scale, paint));
         };
-        let layout = Layout::open(NOTCH, Body::Player { playing: true }, self.sizes, 1.0);
+        let columns = Columns::new(NOTCH, self.sizes, false, false);
+        let layout = Layout::open(NOTCH, Body::Player { playing: true }, columns, 1.0);
         let art_radius = layout.art_radius();
         add(player.art, art_radius, accent.faded(0.45));
         add(player.beside, 6.0, WHITE.faded(0.07));

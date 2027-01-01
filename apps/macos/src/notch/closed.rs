@@ -4,10 +4,10 @@ use super::*;
 use crate::features::lyrics::layout::Style;
 use crate::features::lyrics::{self, Content, split};
 use crate::notch::geometry::{
-    Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Sides, Size, closed_lyrics_width, lane_width,
-    widest_lane,
+    Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Sides, Size, closed_lyrics_width,
+    inside_width, lane_width, widest_inside, widest_lane,
 };
-use crate::settings::{PeekStyle, Preview};
+use crate::settings::{LyricPlace, Preview};
 use notch_tail_core::notch::closed::{News, Song, announce, meter, song_sides, title_place};
 
 impl Notch {
@@ -45,7 +45,7 @@ impl Notch {
         (Layout::closed(closed, sides, below), closed)
     }
 
-    /// Lirik di bawah atau di samping notch. `song` adalah isi samping notch tanpa lirik.
+    /// Lirik di bawah, di samping, atau di dalam notch. `song` adalah isi samping notch tanpa lirik.
     fn show_closed_lyrics(&self, tick: &Tick, song: Sides) -> (Sides, Below) {
         let &Tick {
             state,
@@ -55,8 +55,8 @@ impl Notch {
             now,
             ..
         } = tick;
-        let beside = settings.closed_place == PeekStyle::Beside;
-        let next_lines = if beside {
+        let position = settings.closed_place.on(place.has_notch);
+        let next_lines = if position == LyricPlace::Beside {
             1
         } else {
             settings.closed_next_lines
@@ -69,8 +69,9 @@ impl Notch {
         let size = settings.closed_font_size;
         let style =
             |width, next_lines| Style::new(settings, size, width, next_lines, still, place.pixels);
-        let (sides, below) = if beside {
-            let song = song == Sides::Song;
+        let has_song = song == Sides::Song;
+        let (sides, below) = if position == LyricPlace::Beside {
+            let song = has_song;
             let room = widest_lane(place.closed, song, tick.icon);
             let style = style(room, 0);
             let (current, next) = split(content);
@@ -84,14 +85,29 @@ impl Notch {
             };
             (Sides::Lyrics(lane), Below::Nothing)
         } else {
-            let style = style(CLOSED_LYRICS_WIDTH, next_lines);
+            let is_inside = position == LyricPlace::Inside;
+            let mut style = style(CLOSED_LYRICS_WIDTH, next_lines);
+            let height = style.height(content.pinyin, content.meaning);
+            if is_inside {
+                style.max_width = widest_inside(place.closed, height, has_song, tick.icon);
+            }
             self.closed_lyrics.show(&style, &content, progress);
             self.closed_next.show(&style, &Content::default(), 0.0);
-            let block = Block {
-                width: closed_lyrics_width(self.closed_lyrics.widest()),
-                height: style.height(content.pinyin, content.meaning),
-            };
-            (song, Below::Lyrics(block))
+            let widest = self.closed_lyrics.widest();
+            if is_inside {
+                let lane = Lane {
+                    width: inside_width(place.closed, widest, style.max_width),
+                    height,
+                    song: has_song,
+                };
+                (Sides::Inside(lane), Below::Nothing)
+            } else {
+                let block = Block {
+                    width: closed_lyrics_width(widest),
+                    height,
+                };
+                (song, Below::Lyrics(block))
+            }
         };
         if self.singing.update(singing, lyrics::GAP_DELAY, now) {
             (sides, below)

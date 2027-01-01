@@ -20,7 +20,7 @@ use notch_tail_core::features::lyrics::overlay::SHADOW as CONTENT_SHADOW;
 use notch_tail_core::features::music::sync::State;
 use notch_tail_core::features::shelf::strip::{Target, next_tab};
 use notch_tail_core::notch::geometry::{
-    Below, Hover, Layout, PAD_RADII, Point, Pointer, Rect, Sides, Tab,
+    Hover, Layout, PAD_RADII, Point, Pointer, Rect, Sides, Tab,
 };
 use notch_tail_core::notch::gesture::Swipe;
 use notch_tail_core::utils::time::{Brief, Linger};
@@ -649,9 +649,12 @@ impl Notch {
                 raised: settings.shadow
                     && settings.backdrop == Backdrop::Black
                     && (open || self.hover.inside),
-                glowing: settings.glow && playing && open && self.tab == Tab::Player,
-                singing: matches!(layout.sides, Sides::Lyrics(_))
-                    || matches!(layout.below, Below::Lyrics(_)),
+                glowing: settings.glow
+                    && playing
+                    && open
+                    && self.tab == Tab::Player
+                    && layout.art_opacity > 0.0,
+                singing: layout.has_closed_lyrics(),
             },
             bars: Bars::new(playing && !open, tick.reduce_motion),
             bars_paint: Paint::new(color, 1.0),
@@ -1030,11 +1033,10 @@ impl Notch {
                 face::rest(now - self.started)
             }
         });
-        let titles = self.titles.iter();
-        let titles =
-            titles.filter(|_| scene.look.layout.open && scene.look.layout.art_opacity > 0.0);
+        let home = self.home.as_ref().filter(|_| scene.look.layout.open);
+        let titles = self.titles.iter().zip(home.map_or(&[][..], Home::titles));
         titles
-            .filter_map(|title| title.next_frame(now))
+            .filter_map(|(title, _)| title.next_frame(now))
             .chain(bars)
             .chain(face)
             .chain(self.peek.next_frame(now))
@@ -1158,7 +1160,9 @@ impl Notch {
                             self.shelf
                                 .draw(scene, canvas, &self.writer, self.accent, now)?;
                         }
-                        if let Some(player) = &home.player {
+                        if let Some(player) = &home.player
+                            && !player.titles.is_empty()
+                        {
                             let [title, artist] = &self.titles;
                             title.draw(canvas, WHITE, now)?;
                             artist.draw(canvas, player.tint, now)?;

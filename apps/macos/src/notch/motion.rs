@@ -6,7 +6,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSValue, ns_string};
 use objc2_quartz_core::{CATransform3D, CATransform3DIdentity, NSValueCATransform3DAdditions};
 
 use super::*;
-use crate::notch::geometry::{Below, Layout, PAD_RADII, Rect, Sides};
+use crate::notch::geometry::{Layout, PAD_RADII, Rect, Sides};
 use crate::utils::animation::{CLOSING, OPENING, RESIZING, SMOOTH, Spring, animate, change, fade};
 use crate::utils::drawing::rounded;
 
@@ -151,14 +151,14 @@ impl Notch {
             let spring = spring.filter(|_| old.is_some_and(|old| old.open));
             self.open_lyrics.place(areas[0], spring);
             change(None, || self.player.place_note(layout.note(), window));
-        } else if has_closed_lyrics(layout) {
-            let spring = spring.filter(|_| old.is_some_and(has_closed_lyrics));
+        } else if layout.has_closed_lyrics() {
+            let spring = spring.filter(|_| old.is_some_and(Layout::has_closed_lyrics));
             self.closed_lyrics.place(areas[0], spring);
             if layout.next != Rect::default() {
                 self.closed_next.place(areas[1], spring);
             }
         }
-        let visible = has_closed_lyrics(layout);
+        let visible = layout.has_closed_lyrics();
         fade(&self.closed_words, visible, spring.is_some(), || {
             self.closed_words
                 .setOpacity(if visible { 1.0 } else { 0.0 });
@@ -200,11 +200,6 @@ impl Notch {
         }
         layer.addAnimation_forKey(&animation, Some(ns_string!("transform")));
     }
-}
-
-fn has_closed_lyrics(layout: Layout) -> bool {
-    !layout.open
-        && (matches!(layout.sides, Sides::Lyrics(_)) || matches!(layout.below, Below::Lyrics(_)))
 }
 
 fn center(rect: NSRect) -> NSPoint {

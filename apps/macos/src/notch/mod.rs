@@ -605,7 +605,11 @@ impl Notch {
             raised: settings.shadow
                 && settings.backdrop == Backdrop::Black
                 && (hover.open || hover.inside),
-            glowing: settings.glow && playing && hover.open && self.tab.get() == Tab::Player,
+            glowing: settings.glow
+                && playing
+                && hover.open
+                && self.tab.get() == Tab::Player
+                && layout.art_opacity > 0.0,
             invisible: hidden
                 && !place.has_notch
                 && !hover.open
@@ -704,12 +708,12 @@ pub fn tallest_lyrics() -> f64 {
         smaller_next: false,
         ..Settings::default()
     };
-    open_style(&tallest, false, 1.0).height(true, true)
+    open_style(&tallest, OPEN_LYRICS_WIDTH, false, 1.0).height(true, true)
 }
 
-fn open_style(settings: &Settings, still: bool, pixels: f64) -> Style {
+fn open_style(settings: &Settings, width: f64, still: bool, pixels: f64) -> Style {
     let (size, next_lines) = (settings.font_size, settings.next_lines);
-    Style::new(settings, size, OPEN_LYRICS_WIDTH, next_lines, still, pixels)
+    Style::new(settings, size, width, next_lines, still, pixels)
 }
 
 /// Pengganti sampul: not musik di kotak abu-abu.

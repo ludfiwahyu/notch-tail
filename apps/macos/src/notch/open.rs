@@ -40,21 +40,26 @@ impl Notch {
         };
         let target = self.view.ivars().target.get();
         self.shelf.show(tab == Tab::Shelf, text, target);
-        let style = open_style(settings, reduce_motion, place.pixels);
+        let style = |columns: Columns| {
+            open_style(
+                settings,
+                columns.lyrics_width(),
+                reduce_motion,
+                place.pixels,
+            )
+        };
         if tab == Tab::Shelf {
+            let columns = Columns::new(place.notch, settings.sizes(), false, false);
             self.calendar.hide();
             self.mirror.hide();
             self.player.show_message("", "");
-            self.open_lyrics.show(&style, &Content::default(), 0.0);
+            self.open_lyrics
+                .show(&style(columns), &Content::default(), 0.0);
             self.show_pads(place, settings, shelf(place.notch).map(Some));
-            return corners(Layout::open(
-                place.notch,
-                Body::Shelf,
-                settings.sizes(),
-                0.0,
-            ));
+            return corners(Layout::open(place.notch, Body::Shelf, columns, 0.0));
         }
         let columns = self.show_columns(place, settings, text);
+        let style = style(columns);
         let song = state.playback();
         let next_lines = settings.next_lines;
         let (mut content, progress) = lyrics::now(state, settings, next_lines, reduce_motion);
@@ -78,8 +83,12 @@ impl Notch {
 
         self.player.set_tint(settings.tint);
         if let Some(song) = song {
-            self.player
-                .show(text, settings, song, note, reduce_motion, mouse);
+            if columns.sizes.style.is_some() {
+                self.player
+                    .show(text, settings, song, note, reduce_motion, mouse);
+            } else {
+                self.player.show_message("", note);
+            }
         } else {
             let message = if state.is_permitted() {
                 text.nothing_playing
@@ -99,7 +108,7 @@ impl Notch {
         let body = song.map_or(message, |song| Body::Player {
             playing: song.playing,
         });
-        corners(Layout::open(place.notch, body, columns.sizes, height))
+        corners(Layout::open(place.notch, body, columns, height))
     }
 
     /// Latar di belakang setiap objek, di tema yang hanya gelap di belakangnya. `body` adalah latar

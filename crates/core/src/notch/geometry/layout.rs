@@ -18,9 +18,11 @@ pub enum Sides {
     Title,
     /// Baris yang sedang dinyanyikan di kiri, dan baris berikutnya di kanan.
     Lyrics(Lane),
+    /// Lirik di dalam notch-nya, diapit sampul dan visualizer.
+    Inside(Lane),
 }
 
-/// Tempat lirik di samping notch. Lebarnya sama di kiri dan kanan.
+/// Tempat lirik di samping notch, yang sama lebarnya di kiri dan kanan, atau di dalamnya.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lane {
     pub width: f64,
@@ -40,7 +42,7 @@ impl Sides {
     fn has_song(self) -> bool {
         match self {
             Self::Song | Self::Title => true,
-            Self::Lyrics(lane) => lane.song,
+            Self::Lyrics(lane) | Self::Inside(lane) => lane.song,
             Self::Empty | Self::Face | Self::Notice | Self::Hud => false,
         }
     }
@@ -83,11 +85,18 @@ pub struct Layout {
 
 impl Layout {
     pub fn closed(notch: Size, sides: Sides, below: Below) -> Self {
-        let side = (notch.height - CLOSED_INSET).max(0.0);
-        // Lirik di samping notch bisa lebih tinggi daripada notch-nya.
+        // Lirik di samping atau di dalam notch bisa lebih tinggi daripada notch-nya.
         let strip = match sides {
-            Sides::Lyrics(lane) => notch.height.max(lane.height + 2.0 * LANE_PADDING),
+            Sides::Lyrics(lane) | Sides::Inside(lane) => {
+                notch.height.max(lane.height + 2.0 * LANE_PADDING)
+            }
             _ => notch.height,
+        };
+        let small = (notch.height - CLOSED_INSET).max(0.0);
+        let side = match sides {
+            // Mengikuti tinggi liriknya.
+            Sides::Inside(_) => (strip - CLOSED_INSET).min(INSIDE_COVER).max(small),
+            _ => small,
         };
         let (flare, padding) = CLOSED_RADII;
         let mut width = notch.width
@@ -102,6 +111,15 @@ impl Layout {
                         let song = if lane.song { LANE_GAP + side } else { 0.0 };
                         LANE_GAP + lane.width + song + padding
                     }
+                    Sides::Inside(lane) => {
+                        let wider = (lane.width - notch.width) / 2.0;
+                        let beside = if lane.song {
+                            LANE_GAP + side + padding
+                        } else {
+                            CLOSED_LYRICS_MARGIN
+                        };
+                        (wider + beside).max(flare)
+                    }
                 };
         let mut height = strip;
         let (mut lyrics, mut next) = (Rect::default(), Rect::default());
@@ -110,6 +128,10 @@ impl Layout {
             let y = (strip - lane.height) / 2.0;
             let at = |x| Rect::new(x, y, lane.width, lane.height);
             (lyrics, next) = (at(-inner - lane.width), at(inner));
+        }
+        if let Sides::Inside(lane) = sides {
+            let y = (strip - lane.height) / 2.0;
+            lyrics = Rect::new(-lane.width / 2.0, y, lane.width, lane.height);
         }
         match below {
             Below::Nothing => {}
@@ -124,6 +146,8 @@ impl Layout {
         let edge = width / 2.0 - padding;
         let top = (strip - side) / 2.0;
         let art = Rect::new(-edge, top, side, side);
+        // Visualizer tidak ikut membesar, jadi berada di tengah tempatnya.
+        let inset = (side - small) / 2.0;
         Self {
             open: false,
             big_corners: true,
@@ -132,7 +156,7 @@ impl Layout {
             height,
             art,
             app_icon: app_icon(art, side / BODY_HEIGHT),
-            bars: Rect::new(edge - side, top, side, side),
+            bars: Rect::new(edge - side + inset, top + inset, small, small),
             sides,
             below,
             strip,
@@ -142,12 +166,10 @@ impl Layout {
     }
 
     /// Selama pemutarnya tidak tampil, sampulnya yang tembus pandang tetap berada di tempatnya.
-    pub fn open(notch: Size, body: Body, sizes: Sizes, lyrics: f64) -> Self {
+    /// `lyrics` adalah tinggi liriknya.
+    pub fn open(notch: Size, body: Body, columns: Columns, lyrics: f64) -> Self {
+        let sizes = columns.sizes;
         let player = sizes.height();
-        let column = Rect {
-            height: player,
-            ..Header::new(notch).body
-        };
         let (body_height, (art_scale, art_opacity)) = match body {
             Body::Message => (MESSAGE_HEIGHT, (1.0, 0.0)),
             Body::Columns => (BODY_HEIGHT, (1.0, 0.0)),
@@ -155,27 +177,54 @@ impl Layout {
             Body::Player { playing: false } => (player, PAUSED_ART),
             Body::Shelf => (BODY_HEIGHT, (1.0, 0.0)),
         };
-        let bottom = column.y + body_height;
-        let mut height = bottom + BOTTOM_PADDING;
-        if lyrics > 0.0 {
-            height += LYRICS_GAP + lyrics;
-        }
-        let art = Player::new(column, sizes).art.scaled(art_scale);
+        let top = Header::new(notch).body.y;
+        let beside = match body {
+            Body::Player { .. } => columns.lyrics(),
+            _ => None,
+        };
+        let (lyrics, bottom) = if let Some(area) = beside {
+            // Lirik yang lebih pendek berada di tengah isi di sampingnya.
+            let height = body_height.max(lyrics);
+            let y = top + ((height - lyrics) / 2.0).floor();
+            let area = Rect {
+                y,
+                height: lyrics,
+                ..area
+            };
+            (area, top + height)
+        } else {
+            let gap = if body_height > 0.0 { LYRICS_GAP } else { 0.0 };
+            let y = top + body_height + gap;
+            let edge = OPEN_WIDTH / 2.0 - OPEN_PADDING;
+            let bottom = if lyrics > 0.0 {
+                y + lyrics
+            } else {
+                top + body_height
+            };
+            (Rect::new(-edge, y, 2.0 * edge, lyrics), bottom)
+        };
+        let closed = Self::closed(notch, Sides::Song, Below::Nothing);
+        let art = columns.parts().art;
+        // Tanpa sampul, yang dari notch tertutup memudar di tempatnya.
+        let (art, art_opacity) = if art.width > 0.0 {
+            (art.scaled(art_scale), art_opacity)
+        } else {
+            (closed.art, 0.0)
+        };
         let icon_scale = (sizes.cover / Sizes::LARGEST.cover).max(APP_ICON_SCALE);
-        let edge = OPEN_WIDTH / 2.0 - OPEN_PADDING;
         Self {
             open: true,
             big_corners: true,
             art_opacity,
             width: OPEN_WIDTH,
-            height,
+            height: bottom + BOTTOM_PADDING,
             art,
             app_icon: app_icon(art, art_scale * icon_scale),
-            bars: Self::closed(notch, Sides::Song, Below::Nothing).bars,
+            bars: closed.bars,
             sides: Sides::Empty,
             below: Below::Nothing,
             strip: notch.height,
-            lyrics: Rect::new(-edge, bottom + LYRICS_GAP, 2.0 * edge, lyrics),
+            lyrics,
             next: Rect::default(),
         }
     }
@@ -183,10 +232,10 @@ impl Layout {
     /// Lengkungan sudut sampulnya.
     pub fn art_radius(self) -> f64 {
         let (open, closed) = ART_RADII;
-        if self.open {
-            open.min(ART_ROUNDNESS * self.art.width)
-        } else {
-            closed
+        match self.sides {
+            _ if self.open => open.min(ART_ROUNDNESS * self.art.width),
+            Sides::Inside(_) => INSIDE_ROUNDNESS * self.art.width,
+            _ => closed,
         }
     }
 
@@ -228,6 +277,12 @@ impl Layout {
         }
     }
 
+    /// Ada lirik di notch yang tertutup.
+    pub fn has_closed_lyrics(self) -> bool {
+        matches!(self.sides, Sides::Lyrics(_) | Sides::Inside(_))
+            || matches!(self.below, Below::Lyrics(_))
+    }
+
     /// Daerah lirik, yang bisa diseret keluar dari notch.
     pub fn has_lyrics_at(self, point: Point) -> bool {
         [self.lyrics, self.next]
@@ -249,12 +304,16 @@ impl Layout {
             sides if sides.has_song() => [Some(self.art), Some(self.bars)],
             _ => [None; 2],
         };
-        // Semuanya setinggi latar sampul.
+        // Yang setinggi notch-nya disamakan dengan latar sampul.
         let side = |object: Option<Rect>| {
-            object.map(|object| Rect {
-                y: self.art.y - PAD_MARGIN,
-                height: self.art.height + 2.0 * PAD_MARGIN,
-                ..object.grown(PAD_MARGIN)
+            object.map(|object| {
+                let height = object.height.min(self.art.height);
+                let object = Rect {
+                    y: (self.strip - height) / 2.0,
+                    height,
+                    ..object
+                };
+                object.grown(PAD_MARGIN)
             })
         };
         let edge = self.width / 2.0 - CLOSED_RADII.1;
@@ -322,6 +381,31 @@ pub fn widest_lane(notch: Size, song: bool, icon: Option<f64>) -> f64 {
 /// Lebar lirik di setiap sisi notch yang tertutup, paling banyak `widest`.
 pub fn lane_width(text: f64, widest: f64) -> f64 {
     even(text, (LANE_WIDTHS.0, widest))
+}
+
+/// Lebar lirik setinggi `height` paling banyak di dalam notch yang tertutup. Arti `song` dan `icon`
+/// sama seperti di `widest_lane`.
+pub fn widest_inside(notch: Size, height: f64, song: bool, icon: Option<f64>) -> f64 {
+    let (min, max) = (narrowest_inside(notch), CLOSED_LYRICS_WIDTH);
+    let lane = Lane {
+        width: min,
+        height,
+        song,
+    };
+    let rest = Layout::closed(notch, Sides::Inside(lane), Below::Nothing).width - min;
+    let room = icon.map_or(max, |icon| 2.0 * (icon - ICON_GAP) - rest);
+    ((room / 2.0).floor() * 2.0).clamp(min, max)
+}
+
+/// Lebar lirik di dalam notch yang tertutup, paling banyak `widest`.
+pub fn inside_width(notch: Size, text: f64, widest: f64) -> f64 {
+    even(text, (narrowest_inside(notch), widest))
+}
+
+/// Notch-nya tidak menyempit saat liriknya tampil.
+fn narrowest_inside(notch: Size) -> f64 {
+    let width = notch.width - 2.0 * (LANE_GAP - CLOSED_GAP);
+    (width / 2.0).ceil() * 2.0
 }
 
 /// Lebar genap, supaya tengahnya tepat di batas piksel.

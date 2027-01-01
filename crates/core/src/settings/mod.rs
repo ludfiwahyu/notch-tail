@@ -39,7 +39,7 @@ pub struct Settings {
     pub auto_update: bool,
     /// Lirik juga tampil di notch yang tertutup.
     pub closed_lyrics: bool,
-    pub closed_place: PeekStyle,
+    pub closed_place: LyricPlace,
     /// Baris berikutnya yang ikut tampil di bawah notch yang tertutup. Di samping notch selalu satu.
     pub closed_next_lines: usize,
     pub closed_font_size: f64,
@@ -61,6 +61,9 @@ pub struct Settings {
     pub font_size: f64,
     /// Positif membuat lirik muncul lebih cepat, sama seperti tag `[offset:]` di LRC.
     pub offset_ms: i64,
+    /// Mati berarti hanya liriknya yang tampil, juga di notch yang tertutup.
+    pub player: bool,
+    pub player_style: PlayerStyle,
     /// Tombol pemutar, dari kiri ke kanan.
     pub controls: [Control; 5],
     /// Sisi sampul di notch yang terbuka.
@@ -225,6 +228,31 @@ pub enum PeekStyle {
     Beside,
 }
 
+/// Letak lirik di notch yang tertutup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricPlace {
+    #[default]
+    Below,
+    /// Baris yang sedang dinyanyikan di kiri notch, dan baris berikutnya di kanannya.
+    Beside,
+    /// Menempel di tepi atas layar, diapit sampul dan visualizer. Notch asli menutupi tempat ini.
+    Inside,
+}
+
+/// Tampilan pemutar di notch yang terbuka.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerStyle {
+    /// Sampul, judul, slider posisi, dan tombol.
+    #[default]
+    Full,
+    /// Hanya deretan tombolnya.
+    Buttons,
+    /// Sampul di kiri dan tombol di kanan, dengan lirik di antaranya.
+    Around,
+}
+
 /// Tema latar notch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -383,7 +411,7 @@ impl Default for Settings {
             language: Language::Indonesian,
             auto_update: true,
             closed_lyrics: true,
-            closed_place: PeekStyle::Below,
+            closed_place: LyricPlace::default(),
             closed_next_lines: 1,
             closed_font_size: 16.0,
             font: None,
@@ -398,6 +426,8 @@ impl Default for Settings {
             meaning_color: Color(255, 224, 138),
             font_size: 22.0,
             offset_ms: 0,
+            player: true,
+            player_style: PlayerStyle::default(),
             controls: [
                 Control::Shuffle,
                 Control::Previous,
@@ -519,10 +549,40 @@ impl Settings {
         self.shortcuts.resize(actions, Shortcut::default());
     }
 
-    /// Ukuran sampul dan pemutar di notch yang terbuka.
+    /// Tampilan dan ukuran pemutar di notch yang terbuka.
     pub fn sizes(&self) -> Sizes {
+        self.full_sizes().with_style(self.shown_player())
+    }
+
+    /// Ukuran sampul dan pemutar yang dipilih, di tampilan yang lengkap.
+    pub fn full_sizes(&self) -> Sizes {
         let player = Size::new(self.player_width, self.player_height);
         Sizes::new(self.cover_size, player)
+    }
+
+    /// Tampilan pemutarnya, atau `None` bila disembunyikan.
+    fn shown_player(&self) -> Option<PlayerStyle> {
+        let style = match self.player_style {
+            // Lirik yang melayang tidak bisa diapit.
+            PlayerStyle::Around if self.overlay => PlayerStyle::Full,
+            style => style,
+        };
+        self.player.then_some(style)
+    }
+
+    /// Sampulnya tampil di notch yang terbuka.
+    pub fn shows_cover(&self) -> bool {
+        !matches!(self.shown_player(), None | Some(PlayerStyle::Buttons))
+    }
+
+    /// Judul, artis, dan slider posisinya tampil di notch yang terbuka.
+    pub fn shows_titles(&self) -> bool {
+        self.shown_player() == Some(PlayerStyle::Full)
+    }
+
+    /// Sampul dan visualizer tampil di notch yang tertutup.
+    pub fn shows_closed_song(&self) -> bool {
+        self.player && self.closed_song
     }
 
     /// Kepekatan latar notch, dari 0 sampai 1.
@@ -603,6 +663,22 @@ impl SliderColor {
 
 impl PeekStyle {
     pub const ALL: [Self; 2] = [Self::Below, Self::Beside];
+}
+
+impl LyricPlace {
+    pub const ALL: [Self; 3] = [Self::Below, Self::Beside, Self::Inside];
+
+    /// Letaknya di layar yang punya notch asli bila `real`.
+    pub fn on(self, real: bool) -> Self {
+        match self {
+            Self::Inside if real => Self::Below,
+            place => place,
+        }
+    }
+}
+
+impl PlayerStyle {
+    pub const ALL: [Self; 3] = [Self::Full, Self::Buttons, Self::Around];
 }
 
 impl Backdrop {
@@ -839,7 +915,7 @@ mod tests {
             auto_update: false,
             language: Language::English,
             closed_lyrics: false,
-            closed_place: PeekStyle::Beside,
+            closed_place: LyricPlace::Inside,
             closed_next_lines: 2,
             font: Some("KaiTi".into()),
             weight: Weight::Bold,
@@ -854,6 +930,8 @@ mod tests {
             meaning_color: Color(255, 255, 255),
             font_size: 18.0,
             offset_ms: -300,
+            player: false,
+            player_style: PlayerStyle::Around,
             controls: Control::ALL[5..].try_into().unwrap(),
             cover_size: 120.0,
             player_height: 60.0,
@@ -1010,6 +1088,38 @@ mod tests {
             choice.set(&mut settings, 1);
             assert_eq!(choice.get(&settings), 1, "{choice:?}");
         }
+    }
+
+    #[test]
+    fn the_theme_decides_what_the_player_shows() {
+        let mut settings = Settings::default();
+        let shown = |settings: &Settings| {
+            [
+                settings.shows_closed_song(),
+                settings.shows_cover(),
+                settings.shows_titles(),
+            ]
+        };
+        assert_eq!(shown(&settings), [true, true, true]);
+        settings.player_style = PlayerStyle::Buttons;
+        assert_eq!(shown(&settings), [true, false, false]);
+        settings.player_style = PlayerStyle::Around;
+        assert_eq!(shown(&settings), [true, true, false]);
+        // Lirik yang melayang tidak bisa diapit.
+        settings.overlay = true;
+        assert_eq!(settings.sizes().style, Some(PlayerStyle::Full));
+        settings.player = false;
+        assert_eq!(settings.sizes().style, None);
+        assert_eq!(shown(&settings), [false, false, false]);
+    }
+
+    #[test]
+    fn lyrics_are_never_behind_a_real_notch() {
+        for place in LyricPlace::ALL {
+            assert_eq!(place.on(false), place);
+        }
+        assert_eq!(LyricPlace::Inside.on(true), LyricPlace::Below);
+        assert_eq!(LyricPlace::Beside.on(true), LyricPlace::Beside);
     }
 
     #[test]

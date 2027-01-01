@@ -52,6 +52,8 @@ const MIN_CONTROLS: f64 = 340.0;
 /// sebagian ini dari sisinya.
 const ART_RADII: (f64, f64) = (13.0, 4.0);
 const ART_ROUNDNESS: f64 = 0.25;
+/// Sudut sampul di dalam notch yang tertutup, sebagai bagian dari sisinya.
+const INSIDE_ROUNDNESS: f64 = 0.2;
 /// Tinggi pesan saat pemutar tidak bisa ditampilkan.
 const MESSAGE_HEIGHT: f64 = 18.0;
 const COLUMN_GAP: f64 = 13.0;
@@ -105,6 +107,8 @@ const HUD_HEIGHT: f64 = 28.0;
 
 /// Selisih tinggi notch dengan sampul dan visualizer di sampingnya.
 const CLOSED_INSET: f64 = 12.0;
+/// Sisi sampul paling besar di samping lirik yang berada di dalam notch.
+const INSIDE_COVER: f64 = 44.0;
 /// Jarak sampul dan visualizer dari notch asli.
 const CLOSED_GAP: f64 = 7.0;
 /// Lebar lirik di bawah notch yang tertutup, paling sedikit dan paling banyak.
@@ -221,8 +225,11 @@ impl Rect {
         Self::new(x, y, right - x, bottom - y)
     }
 
+    /// Kotak yang kosong tidak memuat titik apa pun.
     pub fn contains(self, point: Point) -> bool {
-        (self.x..=self.x + self.width).contains(&point.x)
+        self.width > 0.0
+            && self.height > 0.0
+            && (self.x..=self.x + self.width).contains(&point.x)
             && (self.y..=self.y + self.height).contains(&point.y)
     }
 }
@@ -280,7 +287,7 @@ pub fn window_size(notch: Size, lyrics: f64) -> Size {
     let open = Layout::open(
         notch,
         Body::Player { playing: true },
-        Sizes::LARGEST,
+        Columns::new(notch, Sizes::LARGEST, false, false),
         lyrics,
     );
     let lane = Lane {

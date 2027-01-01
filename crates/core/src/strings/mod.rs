@@ -87,7 +87,7 @@ pub struct Strings {
     /// Tombol pemutar ke-1 sampai ke-5.
     pub slot: &'static str,
     /// Urutannya sama dengan `Toggle::ALL`.
-    pub toggles: [&'static str; 49],
+    pub toggles: [&'static str; 50],
 
     // Rak file.
     pub drop_here: &'static str,
@@ -190,11 +190,18 @@ pub struct Strings {
     /// Pilihan layar pertama.
     pub automatic: &'static str,
     /// Urutannya sama dengan `Choice::ALL`.
-    pub choices: [&'static str; 13],
+    pub choices: [&'static str; 14],
     pub height_choices: [&'static str; 3],
     pub fullscreen_choices: [&'static str; 3],
     pub slider_choices: [&'static str; 3],
     pub peek_choices: [&'static str; 2],
+    /// Urutannya sama dengan `LyricPlace::ALL`.
+    pub place_choices: [&'static str; 3],
+    /// Lirik di dalam notch tidak bisa tampil di balik notch asli.
+    pub inside_hint: &'static str,
+    /// Urutannya sama dengan `PlayerStyle::ALL`.
+    pub player_choices: [&'static str; 3],
+    pub player_hint: &'static str,
     /// Urutannya sama dengan `Roll::ALL`.
     pub roll_choices: [&'static str; 2],
     /// Urutannya sama dengan `Weight::ALL`.

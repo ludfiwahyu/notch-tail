@@ -33,6 +33,8 @@ type Slots = ([Control; 5], bool, [Rect; 5]);
 pub struct PlayerView {
     /// Judul, slider, dan tombol. Disembunyikan bila tidak ada lagu.
     controls: Retained<NSView>,
+    /// Judul, slider posisi, dan waktunya. Disembunyikan di tema yang tidak menampilkannya.
+    titles: Retained<NSView>,
     /// Tombol tak terlihat di atas sampul, untuk membuka aplikasi pemutarnya.
     cover: Retained<IconButton>,
     title: Marquee,
@@ -53,13 +55,17 @@ pub struct PlayerView {
     tinted: Cell<Option<bool>>,
     /// Kosong bila tombolnya harus ditata ulang.
     slots: Cell<Option<Slots>>,
+    /// Latarnya, di tema yang hanya gelap di belakang objek.
+    pad: Cell<Rect>,
 }
 
 impl PlayerView {
     pub fn new(parent: &NSView) -> Self {
         let mtm: MainThreadMarker = parent.mtm();
-        let controls = NSView::new(mtm);
+        let (controls, titles) = (NSView::new(mtm), NSView::new(mtm));
         parent.addSubview(&controls);
+        // Di bawah tombol-tombolnya, karena seluas jendelanya.
+        controls.addSubview(&titles);
         let white = NSColor::whiteColor();
         let gray = gray();
         let (left, center) = (NSTextAlignment::Left, NSTextAlignment::Center);
@@ -69,11 +75,11 @@ impl PlayerView {
         let bold = NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold });
         Self {
             cover: IconButton::new(&controls, sel!(openPlayer:)),
-            title: Marquee::new(&controls, &bold, &white),
-            artist: Marquee::new(&controls, &text, &gray),
-            scrubber: Scrubber::new(&controls, sel!(seek:), STEP_MS, false),
-            elapsed: Label::new(&controls, &digits, left, &gray),
-            total: Label::new(&controls, &digits, NSTextAlignment::Right, &gray),
+            title: Marquee::new(&titles, &bold, &white),
+            artist: Marquee::new(&titles, &text, &gray),
+            scrubber: Scrubber::new(&titles, sel!(seek:), STEP_MS, false),
+            elapsed: Label::new(&titles, &digits, left, &gray),
+            total: Label::new(&titles, &digits, NSTextAlignment::Right, &gray),
             buttons: [(); 5].map(|()| IconButton::new(&controls, sel!(playPause:))),
             volume: Scrubber::new(&controls, sel!(changeVolume:), VOLUME_STEP, true),
             volume_open: Cell::default(),
@@ -84,7 +90,9 @@ impl PlayerView {
             color: RefCell::new(gray.clone()),
             tinted: Cell::default(),
             slots: Cell::default(),
+            pad: Cell::default(),
             controls,
+            titles,
         }
     }
 
@@ -94,7 +102,11 @@ impl PlayerView {
         self.parts.set(parts);
         self.window.set(window);
         self.slots.take();
-        self.controls.setFrame(NSRect::new(NSPoint::ZERO, window));
+        for view in [&self.controls, &self.titles] {
+            view.setFrame(NSRect::new(NSPoint::ZERO, window));
+        }
+        self.titles.setHidden(!parts.has_titles());
+        self.cover.setHidden(parts.art.width == 0.0);
         self.cover.setFrame(parts.art.in_window(window));
         self.title.place(parts.title.in_window(window));
         self.artist.place(parts.artist.in_window(window));
@@ -147,7 +159,7 @@ impl PlayerView {
 
     /// Latar di belakangnya, di tema yang hanya gelap di belakang objek. `None` bila tidak ada lagu.
     pub fn pad(&self) -> Option<Rect> {
-        (!self.controls.isHidden()).then(|| self.parts.get().pad())
+        (!self.controls.isHidden()).then(|| self.pad.get())
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -179,7 +191,27 @@ impl PlayerView {
         self.message.set("");
         self.note.set(note);
         self.cover.set_label_once(text.open_player);
+        if self.parts.get().has_titles() {
+            self.show_titles(text, settings, song, reduce_motion);
+        }
 
+        self.volume.show(song.volume.unwrap_or(0), 100);
+        let rects = self.arrange_slots(settings.controls, song.volume.is_some(), text);
+        for ((button, control), rect) in self.buttons.iter().zip(settings.controls).zip(rects) {
+            if let Some(look) = look(control, song, text) {
+                button.show(look, rect.contains(mouse) && !self.is_dragging());
+            }
+        }
+    }
+
+    /// Judul, artis, dan posisi lagunya.
+    fn show_titles(
+        &self,
+        text: &'static Strings,
+        settings: &Settings,
+        song: &Playback,
+        reduce_motion: bool,
+    ) {
         self.title.set(&song.track.name, reduce_motion);
         self.artist.set(&song.track.artist, reduce_motion);
         let duration = song.track.duration_ms;
@@ -193,14 +225,6 @@ impl PlayerView {
             // SAFETY: nilai aksesibilitas boleh berupa NSString.
             unsafe { self.scrubber.setAccessibilityValue(Some(&value)) };
         }
-
-        self.volume.show(song.volume.unwrap_or(0), 100);
-        let rects = self.arrange_slots(settings.controls, song.volume.is_some(), text);
-        for ((button, control), rect) in self.buttons.iter().zip(settings.controls).zip(rects) {
-            if let Some(look) = look(control, song, text) {
-                button.show(look, rect.contains(mouse) && !self.is_dragging());
-            }
-        }
     }
 
     /// Memasang tombol pilihan pengguna, bila belum terpasang.
@@ -213,6 +237,7 @@ impl PlayerView {
         }
         let (window, parts) = (self.window.get(), self.parts.get());
         let (fitting, mut rects) = parts.controls(controls, open);
+        self.pad.set(parts.pad((fitting, rects)));
         self.volume.setHidden(!open);
         for ((button, control), rect) in self.buttons.iter().zip(fitting).zip(&mut rects) {
             if control == Control::Volume {

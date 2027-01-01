@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::settings::Range;
+use crate::settings::{Control, PlayerStyle, Range};
 
 /// MacBook Pro 14 inci.
 const NOTCH: Size = Size::new(185.0, 32.0);
@@ -28,6 +28,12 @@ fn player_sizes() -> impl Iterator<Item = Sizes> {
             .step_by(2)
             .flat_map(move |height| widths.map(|width| Sizes::new(cover, Size::new(width, height))))
     })
+}
+
+/// Notch yang terbuka tanpa kalender dan cermin.
+fn opened(notch: Size, body: Body, sizes: Sizes, lyrics: f64) -> Layout {
+    let columns = Columns::new(notch, sizes, false, false);
+    Layout::open(notch, body, columns, lyrics)
 }
 
 fn right(rect: Rect) -> f64 {
@@ -160,7 +166,7 @@ fn open_content_is_inside_and_does_not_overlap() {
         .flat_map(|notch| player_sizes().map(move |size| (notch, size)))
     {
         let player = Columns::new(notch, size, false, false).parts();
-        let layout = Layout::open(notch, PLAYING, size, 60.0);
+        let layout = opened(notch, PLAYING, size, 60.0);
         assert_eq!(player.art, layout.art);
         assert_eq!(player.art.width, size.cover);
         assert_eq!(player.beside.height, size.player.height);
@@ -214,11 +220,11 @@ fn open_content_is_inside_and_does_not_overlap() {
 
 #[test]
 fn only_the_player_follows_its_size() {
-    let largest = Layout::open(NOTCH, PLAYING, Sizes::LARGEST, 60.0);
+    let largest = opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0);
     for size in player_sizes() {
-        let shelf = Layout::open(NOTCH, Body::Shelf, size, 0.0);
+        let shelf = opened(NOTCH, Body::Shelf, size, 0.0);
         assert_eq!(shelf.height, 190.0);
-        let layout = Layout::open(NOTCH, PLAYING, size, 60.0);
+        let layout = opened(NOTCH, PLAYING, size, 60.0);
         // Sampulnya tidak ikut membesar saat rak file dibuka.
         assert_eq!(shelf.art, layout.art);
         // Liriknya naik setinggi yang dikurangi dari sampul dan pemutarnya.
@@ -291,11 +297,202 @@ fn cover_and_player_have_their_own_size() {
     assert_eq!(wide.beside.width, MIN_CONTROLS);
 }
 
+/// Isi notch yang terbuka di tema pemutar yang lain, dengan sampul terkecil sampai terbesar.
+fn styled(style: Option<PlayerStyle>) -> impl Iterator<Item = Columns> {
+    player_sizes().step_by(5).map(move |sizes| {
+        let sizes = sizes.with_style(style);
+        Columns::new(NOTCH, sizes, false, false)
+    })
+}
+
+#[test]
+fn a_player_of_only_buttons_is_one_low_row() {
+    use crate::settings::Control::*;
+    let chosen = [Shuffle, Previous, PlayPause, Next, Volume];
+    for columns in styled(Some(PlayerStyle::Buttons)) {
+        let player = columns.parts();
+        assert!(!player.has_titles() && player.art.width == 0.0);
+        let layout = Layout::open(NOTCH, PLAYING, columns, 60.0);
+        assert_eq!(layout.art_opacity, 0.0, "sampulnya tidak tampil");
+        for volume_open in [false, true] {
+            let (shown, places) = player.controls(chosen, volume_open);
+            assert_eq!(shown, chosen);
+            for (index, place) in places.into_iter().enumerate() {
+                assert!(place.y > NOTCH.height && bottom(place) < layout.lyrics.y);
+                assert!(places[..index].iter().all(|&other| !overlap(place, other)));
+            }
+            let middle = (places[0].x + right(places[4])) / 2.0;
+            assert!(middle.abs() <= 1.0, "di tengah notch");
+        }
+        let full = opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0);
+        assert!(layout.lyrics.y < full.lyrics.y && layout.height < full.height);
+    }
+}
+
+#[test]
+fn lyrics_fit_between_the_cover_and_the_buttons() {
+    use crate::settings::Control::*;
+    let chosen = [Shuffle, Previous, PlayPause, Next, Volume];
+    for (columns, lyrics) in
+        styled(Some(PlayerStyle::Around)).flat_map(|columns| [30.0, 240.0].map(|it| (columns, it)))
+    {
+        let player = columns.parts();
+        let layout = Layout::open(NOTCH, PLAYING, columns, lyrics);
+        assert_eq!(layout.art, player.art);
+        assert_eq!(layout.art_opacity, 1.0);
+        assert_eq!(layout.lyrics.width, columns.lyrics_width());
+        assert!(layout.lyrics.width >= 280.0, "liriknya tetap terbaca");
+        for volume_open in [false, true] {
+            let (shown, places) = player.controls(chosen, volume_open);
+            assert_eq!(shown, chosen);
+            let parts = [&places[..], &[player.art, layout.lyrics]].concat();
+            for (index, &part) in parts.iter().enumerate() {
+                assert!(part.y > NOTCH.height && bottom(part) < layout.height);
+                assert!(right(part).max(-part.x) <= layout.width / 2.0 - OPEN_PADDING);
+                assert!(parts[..index].iter().all(|&other| !overlap(part, other)));
+            }
+        }
+        // Yang lebih pendek berada di tengah yang lebih tinggi.
+        let middle = |rect: Rect| rect.y + rect.height / 2.0;
+        if lyrics < columns.player.height {
+            assert!((middle(layout.lyrics) - middle(player.art)).abs() <= 1.0);
+        } else {
+            assert_eq!(layout.lyrics.y, columns.player.y);
+        }
+    }
+}
+
+#[test]
+fn an_open_volume_slider_keeps_the_play_button_beside_it() {
+    use crate::settings::Control::*;
+    let sizes = Sizes::LARGEST.with_style(Some(PlayerStyle::Around));
+    let player = Columns::new(NOTCH, sizes, false, false).parts();
+    for (chosen, left) in [
+        (
+            [Empty, Volume, PlayPause, Next, Empty],
+            [Empty, Volume, PlayPause, Empty, Empty],
+        ),
+        (
+            [Empty, Previous, PlayPause, Volume, Empty],
+            [Empty, Empty, PlayPause, Volume, Empty],
+        ),
+        ([Volume; 5], [Volume, Volume, Empty, Empty, Empty]),
+    ] {
+        assert_eq!(player.controls(chosen, false).0, chosen);
+        let (shown, places) = player.controls(chosen, true);
+        assert_eq!(shown, left);
+        for (control, place) in shown.into_iter().zip(places) {
+            let fits = place.x >= player.beside.x && right(place) <= right(player.beside);
+            assert!(control == Empty || fits, "{control:?}");
+        }
+    }
+}
+
+#[test]
+fn lyrics_take_the_place_of_a_hidden_player() {
+    let body = Header::new(NOTCH).body;
+    for columns in styled(None) {
+        let layout = Layout::open(NOTCH, PLAYING, columns, 60.0);
+        assert_eq!(layout.art_opacity, 0.0);
+        assert_eq!((layout.lyrics.y, layout.lyrics.width), (body.y, body.width));
+        assert_eq!(layout.height, bottom(layout.lyrics) + BOTTOM_PADDING);
+    }
+    // Di samping kalender atau cermin, liriknya di kolom pemutarnya.
+    for (calendar, mirror) in [(true, false), (false, true), (true, true)] {
+        let sizes = Sizes::LARGEST.with_style(None);
+        let columns = Columns::new(NOTCH, sizes, calendar, mirror);
+        for lyrics in [30.0, 240.0] {
+            let layout = Layout::open(NOTCH, PLAYING, columns, lyrics);
+            let place = layout.lyrics;
+            assert_eq!(place.width, columns.lyrics_width());
+            assert_eq!(
+                (place.x, place.width),
+                (columns.player.x, columns.player.width)
+            );
+            assert!(place.y >= body.y && bottom(place) < layout.height);
+            assert!(layout.height > bottom(body));
+        }
+        // Di sana tidak ada tempat untuk lirik yang diapit.
+        let sizes = Sizes::LARGEST.with_style(Some(PlayerStyle::Around));
+        let columns = Columns::new(NOTCH, sizes, calendar, mirror);
+        assert!(columns.parts().has_titles());
+        assert_eq!(columns.lyrics_width(), OPEN_LYRICS_WIDTH);
+    }
+}
+
+#[test]
+fn lyrics_inside_the_closed_notch_are_between_the_cover_and_the_bars() {
+    for (notch, song) in [(PLAIN, true), (PLAIN, false), (WIDE, true)] {
+        let widest = widest_inside(notch, 0.0, song, None);
+        let still = if song { Sides::Song } else { Sides::Empty };
+        let still = Layout::closed(notch, still, Below::Nothing);
+        for (text, height) in [(0.0, 20.0), (300.0, 20.0), (900.0, 90.0)] {
+            let lane = Lane {
+                width: inside_width(notch, text, widest),
+                height,
+                song,
+            };
+            let layout = Layout::closed(notch, Sides::Inside(lane), Below::Nothing);
+            assert!(layout.width >= still.width, "notch-nya tidak menyempit");
+            assert!(layout.has_closed_lyrics() && !still.has_closed_lyrics());
+            assert_eq!(
+                (layout.lyrics.width, layout.lyrics.height),
+                (lane.width, height)
+            );
+            assert_eq!(layout.lyrics.x, -right(layout.lyrics));
+            assert!(layout.lyrics.y >= LANE_PADDING);
+            assert!(bottom(layout.lyrics) + LANE_PADDING <= layout.height);
+            assert!(layout.hover_area().contains(Point::new(0.0, 0.0)));
+            if song {
+                let side = layout.art.width;
+                assert!(side >= still.art.width && side <= INSIDE_COVER.max(still.art.width));
+                assert!(layout.art.y >= LANE_PADDING && bottom(layout.art) < layout.height);
+                assert!(right(layout.art) < layout.lyrics.x);
+                assert!(right(layout.lyrics) < layout.bars.x);
+                assert_eq!(layout.bars.width, still.bars.width);
+                assert_eq!(layout.art_opacity, 1.0);
+                let middle = |rect: Rect| rect.x + rect.width / 2.0;
+                assert_eq!(middle(layout.art), -middle(layout.bars), "sama jauhnya");
+                let pads = layout.pads(notch);
+                for (pad, object) in pads.into_iter().flatten().zip([layout.art, layout.bars]) {
+                    assert_eq!(pad, object.grown(PAD_MARGIN));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lyrics_inside_the_notch_leave_room_for_menu_bar_icons() {
+    for (song, height) in [(true, 20.0), (false, 20.0), (true, 90.0)] {
+        for icon in [200.0, 260.0, 301.0] {
+            let lane = Lane {
+                width: widest_inside(PLAIN, height, song, Some(icon)),
+                height,
+                song,
+            };
+            let layout = Layout::closed(PLAIN, Sides::Inside(lane), Below::Nothing);
+            assert!(layout.width / 2.0 < icon, "ikon di {icon} tertutup");
+        }
+        let widest = |icon| widest_inside(PLAIN, height, song, icon);
+        assert_eq!(widest(Some(900.0)), CLOSED_LYRICS_WIDTH);
+        assert_eq!(widest(None), CLOSED_LYRICS_WIDTH);
+        // Ikon yang menempel di notch tidak membuat liriknya hilang.
+        assert_eq!(widest(Some(50.0)), inside_width(PLAIN, 0.0, 900.0));
+    }
+}
+
+#[test]
+fn an_empty_rect_has_no_points() {
+    assert!(!Rect::default().contains(Point::ZERO));
+    assert!(Rect::new(0.0, 0.0, 1.0, 1.0).contains(Point::ZERO));
+}
+
 #[test]
 fn small_covers_have_smaller_corners() {
     let radius = |cover| {
         let sizes = Sizes::new(cover, Sizes::LARGEST.player);
-        Layout::open(NOTCH, PLAYING, sizes, 0.0).art_radius()
+        opened(NOTCH, PLAYING, sizes, 0.0).art_radius()
     };
     assert_eq!(radius(128.0), 13.0);
     assert_eq!(radius(66.0), 13.0);
@@ -362,7 +559,7 @@ fn the_middle_of_the_notch_stays_empty_between_the_pads() {
         };
         assert!(inside(behind, row.row()));
         assert!(behind.y > notch.height && bottom(behind) < row.height);
-        let open = Layout::open(notch, PLAYING, Sizes::LARGEST, 60.0);
+        let open = opened(notch, PLAYING, Sizes::LARGEST, 60.0);
         assert_eq!(open.pads(notch), [None; 3], "isinya berlatar sendiri");
     }
 }
@@ -386,7 +583,7 @@ fn a_row_of_buttons_shares_one_pad() {
 fn the_pad_of_the_player_touches_nothing_else() {
     for sizes in player_sizes().step_by(7) {
         let player = Columns::new(NOTCH, sizes, false, false).parts();
-        let area = player.pad();
+        let area = player.pad(player.controls([Control::Next; 5], false));
         for part in [
             player.title,
             player.artist,
@@ -399,8 +596,27 @@ fn the_pad_of_the_player_touches_nothing_else() {
         }
         let header = pad(Header::new(NOTCH).tabs).expect("ada tabnya");
         assert!(!overlap(area, header) && !overlap(area, player.art));
-        let open = Layout::open(NOTCH, PLAYING, sizes, 60.0);
+        let open = opened(NOTCH, PLAYING, sizes, 60.0);
         assert!(!overlap(area, open.lyrics) && right(area) < open.width / 2.0);
+    }
+}
+
+#[test]
+fn the_pad_of_a_player_without_titles_hugs_its_buttons() {
+    use crate::settings::Control::*;
+    let inner = [Previous, PlayPause, Next];
+    let [a, b, c] = inner;
+    for style in [PlayerStyle::Buttons, PlayerStyle::Around] {
+        for columns in styled(Some(style)) {
+            let player = columns.parts();
+            let (controls, places) = player.controls([Empty, a, b, c, Empty], false);
+            let area = player.pad((controls, places));
+            assert!((area.x - places[1].x + PAD_MARGIN).abs() < 1e-9);
+            assert!((right(area) - right(places[3]) - PAD_MARGIN).abs() < 1e-9);
+            assert!(!overlap(area, player.art));
+            let layout = Layout::open(NOTCH, PLAYING, columns, 60.0);
+            assert!(!overlap(area, layout.lyrics) && bottom(area) < layout.height);
+        }
     }
 }
 
@@ -423,7 +639,7 @@ fn hud_fits_everywhere_and_does_not_overlap() {
     ] {
         let layout = Layout::closed(NOTCH, sides, Below::Row);
         let beside = Layout::closed(NOTCH, Sides::Hud, Below::Nothing);
-        let open = Layout::open(NOTCH, PLAYING, Sizes::LARGEST, 0.0);
+        let open = opened(NOTCH, PLAYING, Sizes::LARGEST, 0.0);
         for (meter, layout) in [
             (Meter::below(layout.row(), percentage), layout),
             (Meter::beside(NOTCH, percentage), beside),
@@ -459,12 +675,12 @@ fn title_is_between_the_artwork_and_the_real_notch() {
 
 #[test]
 fn message_replaces_the_player() {
-    let layout = Layout::open(NOTCH, Body::Message, Sizes::LARGEST, 0.0);
+    let layout = opened(NOTCH, Body::Message, Sizes::LARGEST, 0.0);
     let message = Columns::new(NOTCH, Sizes::LARGEST, false, false).message();
     assert_eq!(layout.art_opacity, 0.0);
     assert!(message.y > NOTCH.height && bottom(message) < layout.height);
-    assert!(layout.height < Layout::open(NOTCH, PLAYING, Sizes::LARGEST, 0.0).height);
-    let with_lyrics = Layout::open(NOTCH, Body::Message, Sizes::LARGEST, 60.0);
+    assert!(layout.height < opened(NOTCH, PLAYING, Sizes::LARGEST, 0.0).height);
+    let with_lyrics = opened(NOTCH, Body::Message, Sizes::LARGEST, 60.0);
     assert!(bottom(message) < with_lyrics.lyrics.y);
 }
 
@@ -491,7 +707,7 @@ fn columns_share_the_open_notch() {
         assert_eq!(player.art, Player::new(body, Sizes::LARGEST).art);
         let sizes = [30.0, 40.0, 30.0].map(|side| Size::new(side, side));
         assert!(player.fits(&sizes));
-        let layout = Layout::open(NOTCH, Body::Columns, Sizes::LARGEST, 0.0);
+        let layout = opened(NOTCH, Body::Columns, Sizes::LARGEST, 0.0);
         assert!(bottom(columns.message()) < layout.height);
         assert!(columns.message().y > body.y + 40.0);
     }
@@ -515,7 +731,7 @@ fn an_open_volume_slider_pushes_out_the_edges_of_a_narrow_player() {
 
 #[test]
 fn artwork_shrinks_in_place_while_paused() {
-    let art = |playing| Layout::open(NOTCH, Body::Player { playing }, Sizes::LARGEST, 0.0).art;
+    let art = |playing| opened(NOTCH, Body::Player { playing }, Sizes::LARGEST, 0.0).art;
     let (playing, paused) = (art(true), art(false));
     assert!(paused.width < playing.width);
     for (before, after, size) in [
@@ -529,7 +745,7 @@ fn artwork_shrinks_in_place_while_paused() {
 #[test]
 fn window_fits_the_open_notch() {
     let window = window_size(NOTCH, 120.0);
-    let layout = Layout::open(NOTCH, PLAYING, Sizes::LARGEST, 120.0);
+    let layout = opened(NOTCH, PLAYING, Sizes::LARGEST, 120.0);
     assert!(window.width > layout.width && window.height > layout.height);
 }
 
@@ -544,7 +760,7 @@ fn outline_always_has_the_same_segments() {
     };
     let closed = Layout::closed(NOTCH, Sides::Empty, Below::Nothing);
     let singing = Layout::closed(NOTCH, Sides::Song, Below::Lyrics(LYRICS));
-    let open = Layout::open(NOTCH, PLAYING, Sizes::LARGEST, 60.0);
+    let open = opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0);
     assert_eq!(kinds(closed), kinds(singing));
     assert_eq!(kinds(closed), kinds(open));
 }
@@ -553,7 +769,7 @@ fn outline_always_has_the_same_segments() {
 fn outline_touches_every_edge_of_the_layout() {
     for layout in [
         Layout::closed(NOTCH, Sides::Song, Below::Lyrics(LYRICS)),
-        Layout::open(NOTCH, PLAYING, Sizes::LARGEST, 60.0),
+        opened(NOTCH, PLAYING, Sizes::LARGEST, 60.0),
     ] {
         let points = layout.outline().map(Segment::end);
         let most = |value: fn(&Point) -> f64| points.iter().map(value).fold(f64::MIN, f64::max);
@@ -575,7 +791,7 @@ fn lyrics_below_a_closed_notch_can_be_dragged_but_do_not_open_it() {
     assert!(!layout.has_lyrics_at(Point::new(100.0, 0.0)));
     let empty = Layout::closed(NOTCH, Sides::Song, Below::Nothing);
     assert!(!empty.has_lyrics_at(Point::ZERO));
-    let open = Layout::open(NOTCH, PLAYING, Sizes::LARGEST, 40.0);
+    let open = opened(NOTCH, PLAYING, Sizes::LARGEST, 40.0);
     let lowest = Point::new(0.0, open.height);
     assert!(open.hover_area().contains(lowest));
 }

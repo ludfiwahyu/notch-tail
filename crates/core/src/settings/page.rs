@@ -464,7 +464,7 @@ impl Builder<'_> {
         }
         let value = match number {
             // Sampul yang besar melebarkan pemutarnya.
-            Number::PlayerWidth => self.settings.sizes().player.width,
+            Number::PlayerWidth => self.settings.full_sizes().player.width,
             _ => *number.of(&mut self.settings.clone()),
         };
         let applies = number.applies(self.settings);
@@ -640,6 +640,11 @@ impl Builder<'_> {
 
     fn player(&mut self) {
         let (text, settings) = (self.text, self.settings);
+        self.group(text.appearance);
+        self.toggle(Toggle::Player);
+        self.hint(text.player_hint);
+        self.choice(Choice::PlayerStyle);
+
         self.group(text.groups.source);
         self.source();
 
@@ -650,8 +655,8 @@ impl Builder<'_> {
         self.choice(Choice::PeekStyle);
 
         self.group(text.groups.open_notch);
-        self.add(text.sizes, Control::Board(settings.sizes()))
-            .when(Number::CoverSize.applies(settings))
+        self.add(text.sizes, Control::Board(settings.full_sizes()))
+            .when(Number::PlayerHeight.applies(settings))
             .shown(Number::CoverSize.preview());
         for number in [Number::CoverSize, Number::PlayerHeight, Number::PlayerWidth] {
             self.number(number);
@@ -672,6 +677,7 @@ impl Builder<'_> {
             self.popup(title, items, selected, move |settings, index| {
                 settings.controls[slot] = controls[index];
             })
+            .when(settings.player)
             .shown(Some(Preview::Open));
         }
     }
@@ -701,12 +707,21 @@ impl Builder<'_> {
         self.group(text.groups.closed_notch);
         self.toggle(Toggle::ClosedLyrics);
         self.choice(Choice::ClosedPlace);
+        // Hanya layar Mac yang punya notch asli.
+        let is_real = !self
+            .facts
+            .platform
+            .no_choices
+            .contains(&Choice::NotchHeight);
+        if is_real && settings.closed_place == LyricPlace::Inside {
+            self.hint(text.inside_hint);
+        }
         // Di samping notch selalu ada satu baris berikutnya.
-        let below = settings.closed_place == PeekStyle::Below;
+        let chooses = settings.closed_place != LyricPlace::Beside;
         self.lines(settings.closed_next_lines, |settings, lines| {
             settings.closed_next_lines = lines;
         })
-        .when(settings.shows_closed_lyrics() && below)
+        .when(settings.shows_closed_lyrics() && chooses)
         .shown(Some(Preview::Closed));
         self.number(Number::ClosedFontSize);
 
@@ -1178,11 +1193,47 @@ mod tests {
         };
         let mut settings = Settings::default();
         assert!(applies(&settings, text.next_lines));
-        settings.closed_place = PeekStyle::Beside;
+        settings.closed_place = LyricPlace::Beside;
         assert!(!applies(&settings, text.next_lines), "selalu satu baris");
+        settings.closed_place = LyricPlace::Inside;
+        assert!(applies(&settings, text.next_lines));
         assert!(applies(&settings, text.pinyin_color));
         settings.pinyin = false;
         assert!(!applies(&settings, text.pinyin_color));
+    }
+
+    #[test]
+    fn a_hidden_player_has_nothing_to_arrange() {
+        let (text, facts) = (Language::Indonesian.strings(), facts());
+        let toggle = |toggle: Toggle| text.toggles[toggle as usize];
+        let arranged = [
+            toggle(Toggle::ClosedSong),
+            toggle(Toggle::Glow),
+            text.choices[Choice::PlayerStyle as usize],
+            text.sizes,
+            text.numbers[Number::CoverSize as usize],
+            text.numbers[Number::PlayerWidth as usize],
+            &format!("{} 1", text.slot),
+        ];
+        for player in [true, false] {
+            let settings = Settings {
+                player,
+                ..Settings::default()
+            };
+            let rows = rows(Section::Player, &settings, &facts);
+            for title in arranged {
+                assert_eq!(named(&rows, title).applies, player, "{title}");
+            }
+            assert!(named(&rows, toggle(Toggle::Player)).applies);
+        }
+        // Yang tidak ada di tema ini tidak bisa diatur.
+        let settings = Settings {
+            player_style: PlayerStyle::Buttons,
+            ..Settings::default()
+        };
+        let rows = rows(Section::Player, &settings, &facts);
+        let applies = arranged.map(|title| named(&rows, title).applies);
+        assert_eq!(applies, [true, false, true, false, false, false, true]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Notch Tail
 
-Aplikasi yang menjadikan notch sebagai pemutar musik dan tempat lirik, untuk macOS dan Windows. Baris yang sedang dinyanyikan tampil di bawah notch atau di sampingnya, lengkap dengan pinyin untuk lagu Mandarin.
+Aplikasi yang menjadikan notch sebagai pemutar musik dan tempat lirik, untuk macOS dan Windows. Baris yang sedang dinyanyikan tampil di bawah, di samping, atau di dalam notch, lengkap dengan pinyin untuk lagu Mandarin.
 
 | | macOS | Windows |
 | --- | --- | --- |
@@ -72,12 +72,15 @@ Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.t
 
 Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai, Rak File, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
-Di **Pemutar**, ukuran sampul dan pemutar di notch yang terbuka diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama cermin tampil, pemutarnya setinggi cerminnya.
+Di **Pemutar**, **Tampilkan pemutar** menyembunyikan sampul, visualizer, dan tombolnya, jadi hanya liriknya yang tampil. **Tema pemutar** memilih isi notch yang terbuka: **Lengkap**, **Hanya tombol**, atau **Mengapit lirik**, dengan sampul di kiri, tombol di kanan, dan lirik di antaranya.
+
+Ukuran sampul dan pemutar yang lengkap diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama cermin tampil, pemutarnya setinggi cerminnya.
 
 Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
 
 Pilihan di **Lirik**:
 
+- **Letak lirik**: di bawah notch, di sampingnya, atau di dalamnya. Di samping notch, baris yang sedang dinyanyikan ada di kiri dan baris berikutnya di kanan. Di dalam notch, liriknya menempel di tepi atas layar, di antara sampul dan visualizer.
 - **Baris berikutnya**: sampai 3 baris di bawah baris yang sedang dinyanyikan, diatur terpisah untuk notch tertutup dan terbuka. Di samping notch selalu satu baris.
 - **Arah gulir**: dari bawah ke atas, atau dari kanan ke kiri dengan baris berikutnya di sebelah kanan.
 - **Ukuran font**: terpisah untuk notch tertutup dan terbuka.
@@ -124,13 +127,15 @@ Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tamp
 
 Bagiannya dikelompokkan di sidebar: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin). Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
 
-Di **Pemutar**, ukuran sampul dan pemutar di notch yang terbuka diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
+Di **Pemutar**, **Tampilkan pemutar** menyembunyikan sampul, visualizer, dan tombolnya, jadi hanya liriknya yang tampil. **Tema pemutar** memilih isi notch yang terbuka: **Lengkap**, **Hanya tombol**, atau **Mengapit lirik**, dengan sampul di kiri, tombol di kanan, dan lirik di antaranya.
+
+Ukuran sampul dan pemutar yang lengkap diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
 
 Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
 
 Pilihan di **Lirik**:
 
-- **Letak lirik**: di bawah notch, atau di sampingnya. Di samping notch, baris yang sedang dinyanyikan ada di kiri dan baris berikutnya di kanan.
+- **Letak lirik**: di bawah notch, di sampingnya, atau di dalamnya. Di samping notch, baris yang sedang dinyanyikan ada di kiri dan baris berikutnya di kanan. Di dalam notch, liriknya menempel di tepi atas layar, di antara sampul dan visualizer. Di layar yang punya notch asli, pilihan terakhir ini tetap di bawah notch.
 - **Baris berikutnya**: sampai 3 baris di bawah baris yang sedang dinyanyikan, diatur terpisah untuk notch tertutup dan terbuka.
 - **Arah gulir**: dari bawah ke atas, atau dari kanan ke kiri dengan baris berikutnya di sebelah kanan.
 - **Perkecil baris berikutnya**: mati sejak awal, jadi semua baris memakai ukuran font yang sama. Baris yang terlalu panjang tetap mengecil supaya muat saat bergulir ke atas, atau bergeser sendiri saat bergulir ke kiri.
