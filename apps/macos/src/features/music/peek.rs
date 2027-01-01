@@ -11,22 +11,13 @@ use crate::components::container::Fader;
 use crate::components::label::Label;
 use crate::components::marquee::Marquee;
 use crate::features::music::Track;
-use crate::notch::geometry::{InWindow, Rect, Size, title_sides};
+use crate::notch::geometry::InWindow;
 use crate::utils::drawing::medium;
 use crate::utils::drawing::symbol;
+use notch_tail_core::notch::closed::TitlePlace;
+use notch_tail_core::utils::time::Brief;
 
 const DURATION: Duration = Duration::from_secs(3);
-const ICON: f64 = 16.0;
-const LINE: f64 = 16.0;
-
-/// Tempat judulnya.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Place {
-    /// Satu baris di bawah notch.
-    Below(Rect),
-    /// Judul di kiri dan artis di kanan notch berukuran ini.
-    Beside(Size),
-}
 
 pub struct Peek {
     below: Fader,
@@ -35,8 +26,8 @@ pub struct Peek {
     beside: Fader,
     title: Marquee,
     artist: Label,
-    until: Cell<Option<Instant>>,
-    placed: Cell<Option<Place>>,
+    active: Brief,
+    placed: Cell<Option<TitlePlace>>,
 }
 
 impl Peek {
@@ -54,21 +45,21 @@ impl Peek {
             artist: Label::new(&beside.view, &font, NSTextAlignment::Right, &gray),
             below,
             beside,
-            until: Cell::default(),
+            active: Brief::default(),
             placed: Cell::default(),
         }
     }
 
     pub fn start(&self, now: Instant) {
-        self.until.set(Some(now + DURATION));
+        self.active.start(DURATION, now);
     }
 
     pub fn stop(&self) {
-        self.until.take();
+        self.active.stop();
     }
 
     pub fn is_active(&self, now: Instant) -> bool {
-        self.until.get().is_some_and(|until| now < until)
+        self.active.is_active(now)
     }
 
     pub fn set_color(&self, color: &NSColor) {
@@ -80,13 +71,13 @@ impl Peek {
     /// Dipanggil tiap tick. Tanpa `place` judulnya menghilang.
     pub fn arrange(
         &self,
-        place: Option<Place>,
+        place: Option<TitlePlace>,
         song: Option<&Track>,
         window: NSSize,
         animated: bool,
         now: Instant,
     ) {
-        let is_below = matches!(place, Some(Place::Below(_)));
+        let is_below = matches!(place, Some(TitlePlace::Below { .. }));
         self.below.show(is_below, animated, now);
         self.beside
             .show(place.is_some() && !is_below, animated, now);
@@ -95,10 +86,10 @@ impl Peek {
         };
         let still = !animated;
         match place {
-            Place::Below(_) => self
+            TitlePlace::Below { .. } => self
                 .line
                 .set(&format!("{} - {}", song.name, song.artist), still),
-            Place::Beside(_) => {
+            TitlePlace::Beside { .. } => {
                 self.title.set(&song.name, still);
                 self.artist.set(&song.artist);
             }
@@ -107,23 +98,11 @@ impl Peek {
             return;
         }
         match place {
-            Place::Below(row) => {
-                let icon = Rect { width: ICON, ..row };
-                let line = Rect {
-                    x: row.x + ICON + 6.0,
-                    width: row.width - ICON - 6.0,
-                    ..row
-                };
+            TitlePlace::Below { icon, line } => {
                 self.icon.setFrame(icon.in_window(window));
                 self.line.place(line.in_window(window));
             }
-            Place::Beside(notch) => {
-                let line = |side: Rect| Rect {
-                    y: side.y + (side.height - LINE) / 2.0,
-                    height: LINE,
-                    ..side
-                };
-                let [title, artist] = title_sides(notch).map(line);
+            TitlePlace::Beside { title, artist } => {
                 self.title.place(title.in_window(window));
                 self.artist.field.setFrame(artist.in_window(window));
             }

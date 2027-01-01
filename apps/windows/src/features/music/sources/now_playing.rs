@@ -22,6 +22,7 @@ use windows::core::{Result, init_mta};
 use crate::features::music::artwork::Artwork;
 use crate::features::music::{Command, Error, Playback, Player, Repeat, Track, track_id};
 use crate::settings::Control;
+use crate::utils::audio;
 
 /// Satuan waktu Windows adalah 100 nanodetik.
 const TICKS_PER_MS: i64 = 10_000;
@@ -95,6 +96,7 @@ impl Player for NowPlaying {
             return Ok(None);
         };
         self.playing.set(playback.playing);
+        playback.volume = audio::volume(&playback.app);
         let previous = previous.filter(|previous| previous.track.id == playback.track.id);
         let artwork = self.artwork(&playback.track.id, previous, &session);
         let old = previous.and_then(|previous| previous.artwork.clone());
@@ -123,8 +125,12 @@ impl Player for NowPlaying {
                     Repeat::All => RepeatMode::List,
                     Repeat::One => RepeatMode::Track,
                 })?,
-                // Sesi media tidak punya volume atau daftar favorit.
-                Command::Volume(_) | Command::Favorite(_) => return Ok(true),
+                // Sesi media tidak punya volume, jadi yang diubah volume suara aplikasinya.
+                Command::Volume(percent) => {
+                    let app = session.SourceAppUserModelId()?.to_string_lossy();
+                    return audio::set_volume(&app, percent).map(|()| true);
+                }
+                Command::Favorite(_) => return Ok(true),
             }
             .join()
         };

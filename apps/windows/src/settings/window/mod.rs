@@ -23,14 +23,14 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_SHIFT,
+    ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Result, w};
 
 use crate::features::music::artwork::Picture;
 use crate::settings::page::{Facts, Request};
-use crate::settings::{Preview, Settings};
+use crate::settings::{Preview, Settings, shortcuts};
 use crate::utils::clipboard;
 use crate::utils::surface::{Extent, Surface};
 use crate::utils::theme::{self, Theme};
@@ -90,6 +90,13 @@ impl Preferences {
     pub fn preview(&self) -> Option<Preview> {
         let preview = self.view.borrow().preview();
         preview.filter(|_| self.is_open())
+    }
+
+    /// Kombinasi tombol berikutnya menjadi pintasan.
+    pub fn is_recording(&self) -> bool {
+        self.view
+            .try_borrow()
+            .is_ok_and(|view| view.recording().is_some())
     }
 
     /// `notch` berisi layar notch dan batas bawahnya, supaya jendelanya tidak tertutup notch yang ikut
@@ -219,6 +226,17 @@ impl Preferences {
                 view.wheel(-window::notches(wparam) * WHEEL_STEP, now);
                 Ok(None)
             }),
+            // Kombinasi dengan Alt datang sebagai WM_SYSKEYDOWN.
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.is_recording() => {
+                let key = VIRTUAL_KEY(wparam.0 as u16);
+                let held = [VK_CONTROL, VK_MENU, VK_SHIFT].map(is_down);
+                let windows = is_down(VK_LWIN) || is_down(VK_RWIN);
+                let held = [held[0], held[1], held[2], windows];
+                let recorded = shortcuts::record(key, held, lparam);
+                self.change_view(|view| Ok(view.record(recorded)))
+            }
+            // Tanpa menu di jendelanya, Windows membunyikan peringatan untuk huruf bersama Alt.
+            WM_SYSCHAR if char::from_u32(wparam.0 as u32) != Some(' ') => return (handled, None),
             WM_KEYDOWN => {
                 let key = VIRTUAL_KEY(wparam.0 as u16);
                 self.change_view(|view| view.key(key, is_down(VK_SHIFT), now))

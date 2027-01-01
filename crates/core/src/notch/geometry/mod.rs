@@ -49,6 +49,9 @@ const HEADER_BUTTON_GAP: f64 = 4.0;
 /// Persentase dan gambar baterai.
 const BATTERY_WIDTH: f64 = 74.0;
 const SLOT_GAP: f64 = 6.0;
+/// Tombol pemutar biasa, dan tombol putar yang lebih besar.
+const BUTTON: Size = Size::new(30.0, 30.0);
+const PLAY_BUTTON: Size = Size::new(40.0, 40.0);
 const SHELF_GAP: f64 = 12.0;
 /// Jarak antar kolom, lebar kalender, dan sisi cermin: bila hanya salah satunya yang tampil, dan
 /// bila keduanya tampil.

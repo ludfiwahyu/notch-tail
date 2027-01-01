@@ -32,7 +32,7 @@ use crate::components::panel::{floating_panel, hide_in_recordings};
 use crate::features::battery::{self, Battery};
 use crate::features::calendar::view::CalendarView;
 use crate::features::hud::Hud;
-use crate::features::hud::levels::Kind;
+use crate::features::hud::Kind;
 use crate::features::lyrics;
 use crate::features::lyrics::layout::{NEXT_OPACITY, Style};
 use crate::features::lyrics::view::LyricView;

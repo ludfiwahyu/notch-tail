@@ -76,6 +76,8 @@ pub struct Touch {
     pub focused: Option<usize>,
     /// Saklar yang sedang bergerak, dan letak kenopnya dari 0 sampai 1.
     pub sliding: Option<(usize, f64)>,
+    /// Pintasan yang menunggu kombinasi tombol, dan tulisannya selama itu.
+    pub recording: Option<(usize, &'static str)>,
 }
 
 /// Form yang sudah disusun di dalam lebar jendelanya. Titik asalnya di kiri atas jendela.
@@ -249,7 +251,12 @@ impl Placed {
                 if hovered {
                     canvas.rounded(area, CONTROL_RADIUS, palette.hovered);
                 }
-                if let Some(text) = &self.value {
+                let recording = touch.recording.filter(|(row, _)| *row == index);
+                if let Some((_, text)) = recording {
+                    canvas.bordered(area, CONTROL_RADIUS, 2.0, palette.accent);
+                    let text = tools.writer.line(text, TEXT)?;
+                    canvas.write_centered(&text, area, palette.secondary);
+                } else if let Some(text) = &self.value {
                     canvas.write_centered(text, area, palette.label);
                 }
             }

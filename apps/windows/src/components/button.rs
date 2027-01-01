@@ -16,10 +16,15 @@ pub mod icons {
     pub const NEXT: char = '\u{e893}';
     pub const REPEAT: char = '\u{e8ee}';
     pub const REPEAT_ONE: char = '\u{e8ed}';
-    pub const VOLUME: char = '\u{e767}';
+    // Volume dari bisu sampai keras.
+    pub const MUTED: char = '\u{e74f}';
+    pub const QUIET: char = '\u{e993}';
+    pub const MEDIUM: char = '\u{e994}';
+    pub const LOUD: char = '\u{e995}';
     pub const BACK: char = '\u{eb9e}';
     pub const FORWARD: char = '\u{eb9d}';
     pub const HEART: char = '\u{eb51}';
+    pub const FULL_HEART: char = '\u{eb52}';
     pub const REFRESH: char = '\u{e72c}';
     pub const SETTINGS: char = '\u{e713}';
     pub const MUSIC: char = '\u{ec4f}';

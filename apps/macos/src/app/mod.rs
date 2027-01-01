@@ -28,7 +28,7 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::components::scrubber::Scrubber;
 use crate::features::calendar;
-use crate::features::hud::levels::Kind;
+use crate::features::hud::Kind;
 use crate::features::hud::media_keys::{self, MediaKeys};
 use crate::features::lyrics::editor::Editor;
 use crate::features::lyrics::overlay::Overlay;

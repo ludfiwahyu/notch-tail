@@ -15,6 +15,7 @@ use objc2_core_audio::{
 };
 use objc2_core_graphics::CGMainDisplayID;
 
+use super::Kind;
 use crate::utils::private;
 
 /// Volume setelah dibunyikan lagi, bila volume sebelumnya tidak diketahui.
@@ -27,14 +28,6 @@ const CORE_BRIGHTNESS: &std::ffi::CStr =
     c"/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness";
 /// Keyboard bawaan.
 const KEYBOARD: u64 = 1;
-
-/// Urutannya sama dengan `Strings::levels`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Kind {
-    Volume,
-    Brightness,
-    Keyboard,
-}
 
 /// Semua nilai antara 0 dan 1.
 pub struct Levels {

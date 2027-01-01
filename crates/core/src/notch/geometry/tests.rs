@@ -287,6 +287,22 @@ fn columns_share_the_open_notch() {
 }
 
 #[test]
+fn an_open_volume_slider_pushes_out_the_edges_of_a_narrow_player() {
+    use crate::settings::Control::*;
+    let chosen = [Shuffle, Previous, PlayPause, Next, Volume];
+    let player = |calendar, mirror| Player::new(Columns::new(NOTCH, calendar, mirror).player);
+    let wide = player(false, false).controls(chosen, true);
+    assert_eq!(wide.0, chosen);
+    // Di samping kalender, kelima tombolnya hanya muat selama slidernya tertutup.
+    let (shown, places) = player(true, false).controls(chosen, true);
+    assert_eq!(shown, [Empty, Previous, PlayPause, Next, Volume]);
+    let (button, slider) = split_volume(places[4]);
+    assert!(button.x + button.width <= slider.x);
+    assert!(places[3].x + places[3].width <= button.x);
+    assert_eq!(player(true, false).controls(chosen, false).0, chosen);
+}
+
+#[test]
 fn artwork_shrinks_in_place_while_paused() {
     let art = |playing| Layout::open(NOTCH, Body::Player { playing }, 0.0).art;
     let (playing, paused) = (art(true), art(false));

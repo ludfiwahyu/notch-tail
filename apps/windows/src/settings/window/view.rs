@@ -15,6 +15,7 @@ use super::list::{List, Released};
 use crate::components::button::icons;
 use crate::components::{card, key};
 use crate::settings::page::{Control, Facts, Form, Request, Section};
+use crate::settings::shortcuts::Recorded;
 use crate::settings::{PLATFORM, Preview, Settings};
 use crate::utils::animation::{Animated, Curve};
 use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
@@ -98,6 +99,8 @@ pub struct View {
     /// Saklar yang baru diubah, dan letak kenopnya.
     sliding: Option<(usize, Animated<f64>)>,
     preview: Option<Preview>,
+    /// Baris pintasan yang sedang menunggu kombinasi tombol.
+    recording: Option<usize>,
 }
 
 impl View {
@@ -120,6 +123,7 @@ impl View {
             colors: None,
             sliding: None,
             preview: None,
+            recording: None,
         })
     }
 
@@ -165,6 +169,23 @@ impl View {
     fn close_popups(&mut self) {
         self.list = None;
         self.colors = None;
+        self.recording = None;
+    }
+
+    /// Baris pintasan yang sedang menunggu kombinasi tombol.
+    pub fn recording(&self) -> Option<usize> {
+        self.recording
+    }
+
+    /// Hasil satu tombol yang ditekan selama pintasannya direkam.
+    pub fn record(&mut self, recorded: Recorded) -> Option<Request> {
+        let shortcut = match recorded {
+            Recorded::Waiting => return None,
+            Recorded::Cancelled => None,
+            Recorded::Done(shortcut) => Some(shortcut),
+        };
+        let row = &self.page.rows.get(self.recording.take()?)?.row;
+        row.recorded(shortcut?)
     }
 
     /// Daerah daftar pilihan atau pemilih warna yang sedang terbuka.
@@ -347,6 +368,7 @@ impl View {
             }
             return Ok(self.pick_color(|picker, local| picker.press(local), point));
         }
+        self.recording = None;
         self.held = self.target_at(point, now);
         match self.held {
             Some(Target::Section(section)) => {
@@ -691,6 +713,10 @@ impl View {
         let row = &self.page.rows.get(index)?.row;
         let request = row.pressed();
         match row.control {
+            Control::Shortcut(..) => {
+                self.recording = Some(index);
+                return None;
+            }
             Control::Popup { .. } => self.open_list(index, None, now),
             Control::Color(..) => self.open_colors(index, now),
             _ if request.is_none() => return None,
@@ -753,6 +779,7 @@ impl View {
                         .sliding
                         .as_ref()
                         .map(|(index, knob)| (*index, knob.at(now))),
+                    recording: self.recording.map(|index| (index, self.text().press_keys)),
                 };
                 self.page.draw(tools, touch)
             })
@@ -857,7 +884,7 @@ fn glyph(section: Section) -> char {
         Section::Appearance => icons::PALETTE,
         Section::Player => icons::PLAYER,
         Section::Lyrics => icons::LYRICS,
-        Section::Hud => icons::VOLUME,
+        Section::Hud => icons::LOUD,
         Section::Battery => icons::BATTERY,
         Section::Shelf => icons::SHELF,
         Section::Calendar => icons::CALENDAR,

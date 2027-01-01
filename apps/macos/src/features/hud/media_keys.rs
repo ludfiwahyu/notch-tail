@@ -17,7 +17,8 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSString, NSURL, NSUserDefaults, ns_string};
 
-use crate::features::hud::levels::{Kind, Levels};
+use crate::features::hud::Kind;
+use crate::features::hud::levels::Levels;
 use crate::settings::OptionKey;
 
 /// NSEventTypeSystemDefined, dan subtype tombol medianya.

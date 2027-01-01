@@ -3,6 +3,8 @@
 pub use notch_tail_core::utils::palette;
 
 pub mod animation;
+pub mod apps;
+pub mod audio;
 pub mod clipboard;
 pub mod drawing;
 pub mod spaces;

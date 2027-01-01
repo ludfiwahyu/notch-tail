@@ -1,5 +1,7 @@
 //! Ikon di tray.
 
+use std::cell::Cell;
+
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
@@ -19,12 +21,13 @@ const KEY_SELECT: u32 = NIN_SELECT | 1;
 pub struct Tray {
     window: HWND,
     icon: HICON,
+    visible: Cell<bool>,
     /// Dikirim Windows setelah taskbar dibuat, juga setelah Explorer dibuka ulang.
     pub taskbar_created: u32,
 }
 
 impl Tray {
-    pub fn new(window: HWND) -> Self {
+    pub fn new(window: HWND, visible: bool) -> Self {
         // SAFETY: tanpa syarat. Tanpa ikon sendiri, dipakai ikon bawaan Windows.
         let (icon, taskbar_created) = unsafe {
             let (width, height) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
@@ -38,13 +41,37 @@ impl Tray {
         let tray = Self {
             window,
             icon,
+            visible: Cell::default(),
             taskbar_created,
         };
-        tray.show();
+        tray.show(visible);
         tray
     }
 
-    pub fn show(&self) {
+    pub fn show(&self, visible: bool) {
+        if self.visible.replace(visible) == visible {
+            return;
+        }
+        if visible {
+            self.add();
+        } else {
+            self.remove();
+        }
+    }
+
+    /// Taskbar yang baru dibuat belum punya ikonnya.
+    pub fn restore(&self) {
+        if self.visible.get() {
+            self.add();
+        }
+    }
+
+    fn remove(&self) {
+        // SAFETY: gagal berarti ikonnya memang sudah tidak ada.
+        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
+    }
+
+    fn add(&self) {
         let mut data = self.data();
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = CALLBACK;
@@ -74,8 +101,7 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        // SAFETY: gagal berarti ikonnya memang sudah tidak ada.
-        let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
+        self.remove();
     }
 }
 

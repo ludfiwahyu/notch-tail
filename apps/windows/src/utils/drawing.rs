@@ -348,6 +348,33 @@ impl Canvas {
         unsafe { self.context.FillGeometry(path, self.ink(paint), None) };
     }
 
+    /// Garis lengkung dari titik pertama ke titik terakhir, dengan ujung yang bulat. Titik tengahnya
+    /// menarik lengkungannya.
+    pub fn curve(&self, [start, control, end]: [Point; 3], width: f64, paint: Paint) -> Result<()> {
+        let round = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            ..Default::default()
+        };
+        // SAFETY: gambarnya ditutup sebelum sink-nya ditutup, dan semuanya milik factory ini.
+        unsafe {
+            let path = self.factory.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.BeginFigure(vector(start), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                point1: vector(control),
+                point2: vector(end),
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            let factory: &ID2D1Factory = &self.factory;
+            let style = factory.CreateStrokeStyle(&round, None)?;
+            self.context
+                .DrawGeometry(&path, self.ink(paint), width as f32, &style);
+        }
+        Ok(())
+    }
+
     pub fn rounded(&self, rect: Rect, radius: f64, paint: Paint) {
         // SAFETY: kuasnya milik konteks ini.
         unsafe {
@@ -476,15 +503,17 @@ impl Canvas {
             .iter()
             .flat_map(|value| value.to_ne_bytes())
             .collect();
-        // SAFETY: target lama dipasang lagi, dan ukuran setiap nilai sesuai dengan jenisnya.
+        // SAFETY: target dan letak lama dipasang lagi, dan ukuran setiap nilai sesuai dengan jenisnya.
         unsafe {
+            let mut place = Matrix3x2::identity();
+            self.context.GetTransform(&mut place);
             let list = self.context.CreateCommandList()?;
             let target = self.context.GetTarget()?;
             self.context.SetTarget(&list);
             self.context.SetTransform(&Matrix3x2::identity());
             draw(self);
             self.context.SetTarget(&target);
-            self.context.SetTransform(&self.base);
+            self.context.SetTransform(&place);
             list.Close()?;
             let shadow = self.context.CreateEffect(&CLSID_D2D1Shadow)?;
             shadow.SetInput(0, &list, true);

@@ -3,12 +3,12 @@
 use super::*;
 use crate::features::lyrics::layout::Style;
 use crate::features::lyrics::{self, Content, split};
-use crate::features::music::peek;
 use crate::notch::geometry::{
-    Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Meter, Sides, Size, closed_lyrics_width,
-    lane_width, widest_lane,
+    Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Sides, Size, closed_lyrics_width, lane_width,
+    widest_lane,
 };
 use crate::settings::{PeekStyle, Preview};
+use notch_tail_core::notch::closed::{News, Song, announce, meter, song_sides, title_place};
 
 impl Notch {
     /// Mengembalikan juga ukuran notch yang tertutup, yang lebih tinggi bila ada isi di bawahnya.
@@ -21,36 +21,21 @@ impl Notch {
             ..
         } = tick;
         let sampled = tick.preview == Some(Preview::Closed);
-        let (playing, active) = (active, active || sampled);
-        let song = if settings.face && !playing && !tick.hidden {
-            Sides::Face
-        } else if active && settings.closed_song {
-            Sides::Song
-        } else {
-            Sides::Empty
+        let song = Song {
+            active,
+            sampled,
+            hidden: tick.hidden,
         };
-        let (sides, below) = if active && settings.shows_closed_lyrics() {
+        let lyrics = song.is_shown() && settings.shows_closed_lyrics();
+        let song = song_sides(settings, song);
+        let shown = if lyrics {
             self.show_closed_lyrics(tick, song)
         } else {
             (song, Below::Nothing)
         };
         let title = self.peek.is_active(now) && state.playback().is_some() && !tick.hidden;
-        let (sides, below) = if self.notice.is_active(now) {
-            (Sides::Notice, below)
-        } else if self.hud.is_active(now) {
-            match settings.hud_style {
-                PeekStyle::Below => (sides, Below::Row),
-                PeekStyle::Beside => (Sides::Hud, below),
-            }
-        } else if title {
-            match settings.peek_style {
-                PeekStyle::Below => (sides, Below::Row),
-                PeekStyle::Beside if song == Sides::Song => (Sides::Title, below),
-                PeekStyle::Beside => (sides, below),
-            }
-        } else {
-            (sides, below)
-        };
+        let news = News::first(self.notice.is_active(now), self.hud.is_active(now), title);
+        let (sides, below) = announce(news, settings, song, shown);
         // Isi di bawah notch tidak boleh tertutup notch asli yang lebih tinggi.
         let closed = if below != Below::Nothing && place.has_notch {
             place.notch
@@ -128,30 +113,13 @@ impl Notch {
         let (window, animated) = (place.window.size, !tick.reduce_motion);
         let text = settings.language.strings();
         let hud = self.hud.is_active(now);
-        let meter = if !hud {
-            None
-        } else if layout.open {
-            let percentage = settings.hud_open_percentage;
-            settings
-                .hud_open
-                .then(|| Meter::in_header(place.notch, percentage))
-        } else if layout.sides == Sides::Hud {
-            Some(Meter::beside(closed, settings.hud_percentage))
-        } else if layout.below == Below::Row {
-            Some(Meter::below(layout.row(), settings.hud_percentage))
-        } else {
-            None
-        };
+        let meter = hud.then(|| meter(settings, layout, closed, place.notch));
         self.hud
-            .arrange(meter, window, settings, text, animated, now);
-        let title = if layout.open || hud {
+            .arrange(meter.flatten(), window, settings, text, animated, now);
+        let title = if hud {
             None
-        } else if layout.sides == Sides::Title {
-            Some(peek::Place::Beside(closed))
-        } else if layout.below == Below::Row {
-            Some(peek::Place::Below(layout.row()))
         } else {
-            None
+            title_place(layout, closed)
         };
         let song = state.playback().map(|song| &song.track);
         self.peek.arrange(title, song, window, animated, now);

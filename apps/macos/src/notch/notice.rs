@@ -12,6 +12,7 @@ use crate::notch::geometry::{InWindow, Size, notice_sides};
 use crate::utils::animation::{change, fade};
 use crate::utils::drawing::medium;
 use crate::utils::drawing::{draw_text, image, text_size};
+use notch_tail_core::utils::time::Brief;
 
 const DURATION: Duration = Duration::from_secs(3);
 const FONT_SIZE: f64 = 12.0;
@@ -20,7 +21,7 @@ pub struct NoticeView {
     left: Retained<CALayer>,
     right: Retained<CALayer>,
     sizes: Cell<[NSSize; 2]>,
-    until: Cell<Option<Instant>>,
+    active: Brief,
 }
 
 impl NoticeView {
@@ -35,7 +36,7 @@ impl NoticeView {
             left,
             right,
             sizes: Cell::default(),
-            until: Cell::default(),
+            active: Brief::default(),
         }
     }
 
@@ -51,11 +52,11 @@ impl NoticeView {
                 unsafe { layer.setContents(Some(image)) };
             }
         });
-        self.until.set(Some(now + DURATION));
+        self.active.start(DURATION, now);
     }
 
     pub fn is_active(&self, now: Instant) -> bool {
-        self.until.get().is_some_and(|until| now < until)
+        self.active.is_active(now)
     }
 
     /// Teks rata kiri di sisi kiri, gambar rata kanan di sisi kanan.

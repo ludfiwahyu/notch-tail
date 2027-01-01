@@ -6,7 +6,7 @@ use objc2::DefinedClass;
 use objc2_app_kit::{NSEvent, NSPasteboard, NSPasteboardNameDrag};
 use objc2_foundation::NSArray;
 
-use notch_tail_core::notch::gesture;
+use notch_tail_core::notch::gesture::{self, Turn};
 
 use super::motion::scaled;
 use super::*;
@@ -115,29 +115,15 @@ impl Notch {
     ) -> Option<bool> {
         let view = self.view.ivars();
         let mut swipe = view.swipe.get();
-        let mut distance = swipe.distance(now);
-        let wanted = if open {
-            settings.gestures && settings.close_gesture && distance < 0.0
-        } else {
-            settings.gestures && distance > 0.0
-        };
-        if !wanted {
-            distance = 0.0;
+        let Turn { opens, progress } = swipe.follow(open, settings, now);
+        view.swipe.set(swipe);
+        if opens.is_some() && settings.haptics {
+            vibrate();
         }
-        let done = distance.abs() > settings.gesture_distance;
-        if done {
-            swipe.end();
-            view.swipe.set(swipe);
-            distance = 0.0;
-            if settings.haptics {
-                vibrate();
-            }
-        }
-        let progress = gesture::progress(distance, settings.gesture_distance);
         if self.progress.replace(progress) != progress {
             self.show_progress(progress, open);
         }
-        done.then_some(!open)
+        opens
     }
 
     /// Notch sedikit mengikuti gerakan yang belum selesai.

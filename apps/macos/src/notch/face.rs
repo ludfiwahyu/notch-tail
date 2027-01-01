@@ -8,50 +8,46 @@ use objc2_quartz_core::{
     CAKeyframeAnimation, CALayer, CAMediaTiming, CAShapeLayer, kCALineCapRound,
 };
 
-const SIZE: NSSize = NSSize::new(24.0, 20.0);
-const EYE: f64 = 4.0;
-/// Jarak mata dari tengah wajah.
-const EYE_DISTANCE: f64 = 7.0;
-const NOSE: NSSize = NSSize::new(3.0, 4.0);
-const MOUTH: NSSize = NSSize::new(14.0, 6.0);
-const BLINK_INTERVAL: f64 = 3.0;
-const BLINK_SECONDS: f64 = 0.2;
+use notch_tail_core::notch::face::{
+    BLINK_DURATION, BLINK_HEIGHT, BLINK_INTERVAL, MOUTH_STROKE, SIZE, eyes, mouth, nose,
+};
+
+use crate::notch::geometry::{Point, Rect};
 
 pub fn new() -> Retained<CALayer> {
     let face = CALayer::new();
-    face.setBounds(NSRect::new(NSPoint::ZERO, SIZE));
+    let size = NSSize::new(SIZE.width, SIZE.height);
+    face.setBounds(NSRect::new(NSPoint::ZERO, size));
     let white = NSColor::whiteColor().CGColor();
-    let middle = SIZE.width / 2.0;
-    let part = |center: NSPoint, size: NSSize| {
-        let part = CALayer::new();
+    let part = |rect: Rect| {
+        let (part, size) = (CALayer::new(), NSSize::new(rect.width, rect.height));
         part.setBounds(NSRect::new(NSPoint::ZERO, size));
-        part.setPosition(center);
+        let center = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        part.setPosition(in_face(center));
         part.setCornerRadius(size.width.min(size.height) / 2.0);
         part.setBackgroundColor(Some(&white));
         face.addSublayer(&part);
         part
     };
-    for side in [-1.0, 1.0] {
-        let center = NSPoint::new(middle + side * EYE_DISTANCE, SIZE.height - 4.0);
-        let eye = part(center, NSSize::new(EYE, EYE));
+    for eye in eyes().map(&part) {
         eye.addAnimation_forKey(&blinking(), Some(ns_string!("blink")));
     }
-    part(NSPoint::new(middle, SIZE.height - 9.0), NOSE);
+    part(nose());
 
+    let [start, control, end] = mouth().map(in_face);
     let mouth = CAShapeLayer::new();
     let path = CGMutablePath::new();
     let shape = Some(&*path);
-    let (left, right, top) = (middle - MOUTH.width / 2.0, middle + MOUTH.width / 2.0, 7.0);
     // SAFETY: transform kosong diperbolehkan.
     unsafe {
         let none = std::ptr::null();
-        CGMutablePath::move_to_point(shape, none, left, top);
-        CGMutablePath::add_quad_curve_to_point(shape, none, middle, top - MOUTH.height, right, top);
+        CGMutablePath::move_to_point(shape, none, start.x, start.y);
+        CGMutablePath::add_quad_curve_to_point(shape, none, control.x, control.y, end.x, end.y);
     }
     mouth.setPath(Some(&path));
     mouth.setFillColor(None);
     mouth.setStrokeColor(Some(&white));
-    mouth.setLineWidth(2.0);
+    mouth.setLineWidth(MOUTH_STROKE);
     // SAFETY: konstanta Core Animation.
     mouth.setLineCap(unsafe { kCALineCapRound });
     face.addSublayer(&mouth);
@@ -59,16 +55,22 @@ pub fn new() -> Retained<CALayer> {
     face
 }
 
+/// Titik di wajah, yang y-nya bertambah ke atas di layer ini.
+fn in_face(point: Point) -> NSPoint {
+    NSPoint::new(SIZE.width / 2.0 + point.x, SIZE.height / 2.0 - point.y)
+}
+
 fn blinking() -> Retained<CAKeyframeAnimation> {
     let animation =
         CAKeyframeAnimation::animationWithKeyPath(Some(ns_string!("transform.scale.y")));
     let numbers = |values: [f64; 4]| NSArray::from_retained_slice(&values.map(NSNumber::new_f64));
-    let start = 1.0 - BLINK_SECONDS / BLINK_INTERVAL;
-    let values = numbers([1.0, 1.0, 0.25, 1.0]);
+    let interval = BLINK_INTERVAL.as_secs_f64();
+    let start = 1.0 - BLINK_DURATION.as_secs_f64() / interval;
+    let values = numbers([1.0, 1.0, BLINK_HEIGHT, 1.0]);
     // SAFETY: `transform.scale.y` memang berupa angka.
     unsafe { animation.setValues(Some(values.cast_unchecked())) };
     animation.setKeyTimes(Some(&numbers([0.0, start, (1.0 + start) / 2.0, 1.0])));
-    animation.setDuration(BLINK_INTERVAL);
+    animation.setDuration(interval);
     animation.setRepeatCount(f32::INFINITY);
     animation.setRemovedOnCompletion(false);
     animation

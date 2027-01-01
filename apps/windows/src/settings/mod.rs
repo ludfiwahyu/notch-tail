@@ -1,5 +1,6 @@
 //! Pengaturan di Windows: letak filenya, bawaannya, dan yang belum ada di sini.
 
+pub mod shortcuts;
 pub mod window;
 
 pub use notch_tail_core::settings::*;
@@ -8,6 +9,7 @@ use std::env;
 use std::path::PathBuf;
 
 use page::{Platform, Section};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_H, VK_I};
 
 const FOLDER: &str = "notch-tail";
 
@@ -20,40 +22,26 @@ pub static PLATFORM: Platform = Platform {
         Section::Mirror,
     ],
     no_toggles: &[
-        Toggle::MenuIcon,
-        Toggle::AllDisplays,
-        Toggle::SwitchDisplay,
-        Toggle::HideInRecordings,
         // Aplikasi tidak bisa tampil di layar kunci Windows.
         Toggle::LockScreen,
         // Windows tidak punya API untuk menggetarkan trackpad.
         Toggle::Haptics,
         Toggle::RememberTab,
-        Toggle::Gestures,
-        Toggle::CloseGesture,
         Toggle::AlwaysTabs,
-        Toggle::Gear,
-        Toggle::Face,
-        Toggle::Peek,
         Toggle::Overlay,
     ],
     no_choices: &[
         // Tidak ada layar Windows yang bernotch, dan tidak ada menu bar.
         Choice::NotchHeight,
         Choice::PlainHeight,
-        Choice::PeekStyle,
     ],
-    no_numbers: &[
-        Number::CustomHeight,
-        Number::CustomPlainHeight,
-        Number::GestureDistance,
-    ],
+    no_numbers: &[Number::CustomHeight],
     // Keduanya terbaca lewat sesi media Windows, seperti pemutar lain.
     no_sources: &[Source::Spotify, Source::AppleMusic],
-    no_controls: &[Control::Volume, Control::Favorite],
+    no_controls: &[],
     // Windows tidak punya penerjemah yang bekerja tanpa internet.
     translates: false,
-    shortcuts: false,
+    shortcuts: true,
     modifiers: ["Ctrl+", "Alt+", "Shift+", "Win+"],
 };
 
@@ -64,6 +52,17 @@ pub fn defaults() -> Settings {
         // Notch tidak menutupi permainan dan film.
         fullscreen: Fullscreen::Always,
         plain_height: Height::Custom,
+        // Ctrl+Alt+Shift+H dan Ctrl+Alt+Shift+I, yang hampir tidak pernah dipakai aplikasi lain.
+        shortcuts: [(VK_H, "H"), (VK_I, "I")]
+            .map(|(key, name)| Shortcut {
+                key: Some(key.0),
+                control: true,
+                option: true,
+                shift: true,
+                name: name.into(),
+                ..Shortcut::default()
+            })
+            .into(),
         ..Settings::default()
     }
 }
@@ -101,6 +100,17 @@ mod tests {
         assert!(cache_dir().ends_with(r"notch-tail\cache"));
     }
 
+    #[test]
+    fn default_shortcuts_are_written_like_in_a_menu() {
+        let names: Vec<_> = defaults()
+            .shortcuts
+            .iter()
+            .map(|shortcut| shortcut.describe(PLATFORM.modifiers))
+            .collect();
+        let expected = ["Ctrl+Alt+Shift+H", "Ctrl+Alt+Shift+I"];
+        assert_eq!(names, expected.map(|name| Some(name.to_string())));
+    }
+
     /// Yang tidak tampil di pengaturan tidak bisa dimatikan pengguna.
     #[test]
     fn what_is_missing_is_off() {
@@ -109,13 +119,7 @@ mod tests {
             let harmless = matches!(
                 toggle,
                 // Tidak ada yang membacanya di Windows.
-                Toggle::MenuIcon
-                    | Toggle::SwitchDisplay
-                    | Toggle::Haptics
-                    | Toggle::Gestures
-                    | Toggle::CloseGesture
-                    | Toggle::AlwaysTabs
-                    | Toggle::Gear
+                Toggle::Haptics | Toggle::AlwaysTabs
             );
             assert!(harmless || !*toggle.of(&mut settings), "{toggle:?}");
         }

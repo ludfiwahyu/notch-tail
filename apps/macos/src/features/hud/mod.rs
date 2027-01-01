@@ -4,7 +4,7 @@ pub mod levels;
 pub mod media_keys;
 
 use std::cell::Cell;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::{MainThreadOnly, sel};
@@ -17,15 +17,16 @@ use objc2_quartz_core::CALayer;
 use crate::components::container::Fader;
 use crate::components::label::Label;
 use crate::components::scrubber::Scrubber;
-use crate::features::hud::levels::Kind;
 use crate::notch::geometry::{InWindow, Meter};
 use crate::settings::{Settings, accent_color};
 use crate::utils::animation::change;
 use crate::utils::drawing::medium;
 use crate::utils::drawing::symbol;
 use notch_tail_core::strings::Strings;
+use notch_tail_core::utils::time::Brief;
 
-const DURATION: Duration = Duration::from_millis(1500);
+pub use notch_tail_core::features::hud::*;
+
 /// Pergeseran slider lewat VoiceOver, dalam persen.
 const STEP: i64 = 6;
 
@@ -40,7 +41,7 @@ pub struct Hud {
     value: Label,
     /// Dalam persen.
     level: Cell<Option<(Kind, i64)>>,
-    until: Cell<Option<Instant>>,
+    active: Brief,
     placed: Cell<Option<Meter>>,
 }
 
@@ -71,7 +72,7 @@ impl Hud {
             bar: Scrubber::new(&fader.view, sel!(changeLevel:), STEP, true),
             value: Label::new(&fader.view, &digits, NSTextAlignment::Right, &gray),
             level: Cell::default(),
-            until: Cell::default(),
+            active: Brief::default(),
             placed: Cell::default(),
             fader,
         }
@@ -80,11 +81,11 @@ impl Hud {
     /// `level` antara 0 dan 1.
     pub fn show(&self, kind: Kind, level: f32, now: Instant) {
         self.level.set(Some((kind, (level * 100.0).round() as i64)));
-        self.until.set(Some(now + DURATION));
+        self.active.start(DURATION, now);
     }
 
     pub fn is_active(&self, now: Instant) -> bool {
-        self.is_dragging() || self.until.get().is_some_and(|until| now < until)
+        self.is_dragging() || self.active.is_active(now)
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -124,7 +125,7 @@ impl Hud {
         self.bar
             .set_style(&color, settings.hud_gradient, settings.hud_glow);
         self.bar.show(percent, 100);
-        let icon = icon(kind, percent);
+        let icon = symbol_name(icon(kind, percent));
         if self.drawn.replace(icon) != icon {
             let image = symbol(icon, 14.0, medium(), &NSColor::whiteColor());
             self.icon.setImage(Some(&image));
@@ -133,10 +134,8 @@ impl Hud {
         self.name.set(if meter.name.is_some() { name } else { "" });
         let value = if meter.value.is_none() {
             String::new()
-        } else if kind == Kind::Volume && percent == 0 && meter.name.is_some() {
-            text.muted.to_string()
         } else {
-            format!("{percent}%")
+            value(kind, percent, meter.name.is_some(), text)
         };
         if self.value.set(&value) {
             self.bar
@@ -165,24 +164,16 @@ impl Hud {
     }
 }
 
-pub const VOLUME_ICON: &str = "speaker.wave.3.fill";
-
-/// `percent` antara 0 dan 100.
-pub fn volume_icon(percent: i64) -> &'static str {
-    match percent {
-        ..=0 => "speaker.slash.fill",
-        1..33 => "speaker.wave.1.fill",
-        33..66 => "speaker.wave.2.fill",
-        _ => VOLUME_ICON,
-    }
-}
-
-fn icon(kind: Kind, percent: i64) -> &'static str {
-    match kind {
-        Kind::Volume => volume_icon(percent),
-        Kind::Brightness if percent < 60 => "sun.min.fill",
-        Kind::Brightness => "sun.max.fill",
-        Kind::Keyboard if percent > 50 => "light.max",
-        Kind::Keyboard => "light.min",
+/// Nama gambarnya di SF Symbols.
+pub fn symbol_name(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Muted => "speaker.slash.fill",
+        Icon::Quiet => "speaker.wave.1.fill",
+        Icon::Medium => "speaker.wave.2.fill",
+        Icon::Loud => "speaker.wave.3.fill",
+        Icon::Dim => "sun.min.fill",
+        Icon::Bright => "sun.max.fill",
+        Icon::KeysBright => "light.max",
+        Icon::KeysDim => "light.min",
     }
 }

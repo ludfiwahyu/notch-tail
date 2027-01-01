@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -251,8 +251,10 @@ pub fn start(
             match commands.recv_timeout(CHECK) {
                 Ok(command) => {
                     platform.scoped(&mut || {
-                        if let Err(error) = player.send(command) {
-                            eprintln!("perintah {command:?} gagal: {error:?}");
+                        for command in waiting(command, &commands) {
+                            if let Err(error) = player.send(command) {
+                                eprintln!("perintah {command:?} gagal: {error:?}");
+                            }
                         }
                     });
                     thread::sleep(COMMAND_DELAY);
@@ -264,6 +266,20 @@ pub fn start(
         }
     });
     (state, sender)
+}
+
+/// Semua perintah yang sudah menunggu. Slider volume mengirim banyak nilai selama digeser, dan hanya
+/// yang terakhir yang berguna.
+fn waiting(first: Command, commands: &Receiver<Command>) -> Vec<Command> {
+    let mut list = vec![first];
+    for command in commands.try_iter() {
+        if let (Some(Command::Volume(old)), Command::Volume(new)) = (list.last_mut(), command) {
+            *old = new;
+        } else {
+            list.push(command);
+        }
+    }
+    list
 }
 
 /// Posisi asli tidak lagi cocok dengan interpolasi: lagu di-seek, di-pause, atau berganti.
@@ -451,6 +467,23 @@ fn translate(shared: &Arc<Mutex<State>>, platform: &dyn Platform, cache_dir: &Pa
 mod tests {
     use super::*;
     use crate::features::music::Repeat;
+
+    #[test]
+    fn only_the_last_of_several_volumes_is_sent() {
+        let (sender, commands) = mpsc::channel();
+        for command in [
+            Command::Volume(40),
+            Command::Volume(45),
+            Command::Next,
+            Command::Volume(50),
+            Command::Volume(55),
+        ] {
+            sender.send(command).unwrap();
+        }
+        let first = commands.recv().unwrap();
+        let sent = [Command::Volume(45), Command::Next, Command::Volume(55)];
+        assert_eq!(waiting(first, &commands), sent);
+    }
 
     fn line(text: &str) -> Line {
         Line {

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use notch_tail_core::features::music::sync::State;
+use notch_tail_core::notch::closed::{News, Song, announce, song_sides, title_place};
 use notch_tail_core::notch::geometry::{
     Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Sides, closed_lyrics_width, lane_width,
     widest_lane,
@@ -15,8 +15,7 @@ use crate::features::lyrics::{self, Content, split};
 use crate::settings::{PeekStyle, Preview};
 
 impl Notch {
-    /// Susunannya, dan apakah ada lirik di dalamnya.
-    pub(super) fn show_closed(&mut self, tick: &Tick) -> Result<(Layout, bool)> {
+    pub(super) fn show_closed(&mut self, tick: &Tick) -> Result<Layout> {
         let &Tick {
             state,
             settings,
@@ -25,23 +24,42 @@ impl Notch {
             now,
             ..
         } = tick;
-        let sampled = preview == Some(Preview::Closed);
-        let song = state.playback();
-        let playing = song.is_some_and(|song| song.playing);
+        let playback = state.playback();
+        let playing = playback.is_some_and(|song| song.playing);
         let delay = Duration::from_secs_f64(settings.pause_delay);
-        let active = self.playing.update(playing, delay, now) && song.is_some() || sampled;
-        let song = if active && settings.closed_song {
-            Sides::Song
-        } else {
-            Sides::Empty
+        let song = Song {
+            active: self.playing.update(playing, delay, now) && playback.is_some(),
+            sampled: preview == Some(Preview::Closed),
+            hidden: false,
         };
-        let (sides, below) = if active && settings.closed_lyrics {
+        let lyrics = song.is_shown() && settings.shows_closed_lyrics();
+        let song = song_sides(settings, song);
+        let shown = if lyrics {
             self.show_closed_lyrics(tick, song)?
         } else {
             (song, Below::Nothing)
         };
-        let singing = (sides, below) != (song, Below::Nothing);
-        Ok((Layout::closed(place.notch, sides, below), singing))
+        let title = self.peek.is_active(now) && playback.is_some();
+        let news = News::first(false, false, title);
+        let (sides, below) = announce(news, settings, song, shown);
+        Ok(Layout::closed(place.closed, sides, below))
+    }
+
+    /// Judul lagu yang baru diputar.
+    pub(super) fn show_news(&mut self, layout: Layout, tick: &Tick) -> Result<()> {
+        let &Tick {
+            state,
+            place,
+            reduce_motion,
+            now,
+            ..
+        } = tick;
+        let title = title_place(layout, place.closed);
+        let song = state.playback().map(|song| &song.track);
+        self.dirty |= self
+            .peek
+            .arrange(&self.writer, title, song, !reduce_motion, now)?;
+        Ok(())
     }
 
     /// Lirik di bawah atau di samping notch. `song` adalah isi samping notch tanpa lirik.
@@ -72,7 +90,7 @@ impl Notch {
             (&self.writer, &mut self.closed_lyrics, &mut self.closed_next);
         let (sides, below) = if beside {
             let song = song == Sides::Song;
-            let room = widest_lane(place.notch, song, None);
+            let room = widest_lane(place.closed, song, None);
             let style = style(room, 0);
             let (current, next) = split(content);
             self.dirty |= current_view.show(writer, &style, &current, progress, now)?;
@@ -101,9 +119,4 @@ impl Notch {
             Ok((song, Below::Nothing))
         }
     }
-}
-
-/// Lagu yang judulnya berganti membuat lebar liriknya dihitung dari awal.
-pub(super) fn song_id(state: &State) -> &str {
-    state.playback().map_or("", |song| &song.track.id)
 }

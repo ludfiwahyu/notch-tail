@@ -2,7 +2,8 @@
 
 use std::time::Instant;
 
-use notch_tail_core::notch::geometry::{Layout, Rect, Segment};
+use notch_tail_core::notch::geometry::{Layout, Rect, Segment, Sides};
+use notch_tail_core::notch::gesture;
 
 use crate::utils::animation::{Animated, CLOSING, Curve, OPENING, RESIZING, SMOOTH};
 
@@ -32,13 +33,21 @@ pub struct Motion {
     pub art: Animated<Rect>,
     pub art_radius: Animated<f64>,
     pub art_opacity: Animated<f64>,
+    /// Ikon aplikasi pemutar di sudut sampul.
+    pub app_icon: Animated<Rect>,
+    pub app_icon_opacity: Animated<f64>,
+    /// Visualizer, atau wajah di tempat yang sama.
     pub bars: Animated<Rect>,
     pub bars_opacity: Animated<f64>,
+    pub face_opacity: Animated<f64>,
     /// Lirik di notch yang tertutup.
     pub words_opacity: Animated<f64>,
     /// Isi notch yang terbuka.
     pub home_opacity: Animated<f64>,
     pub home_scale: Animated<f64>,
+    /// Ukuran seluruh notch dan kepekatan isinya selama pengguna menggulir di atasnya.
+    pub swipe_scale: Animated<f64>,
+    pub swipe_opacity: Animated<f64>,
 }
 
 impl Motion {
@@ -51,11 +60,16 @@ impl Motion {
             art: Animated::new(layout.art, now),
             art_radius: Animated::new(0.0, now),
             art_opacity: Animated::new(0.0, now),
+            app_icon: Animated::new(layout.app_icon, now),
+            app_icon_opacity: Animated::new(0.0, now),
             bars: Animated::new(layout.bars, now),
             bars_opacity: Animated::new(0.0, now),
+            face_opacity: Animated::new(0.0, now),
             words_opacity: Animated::new(0.0, now),
             home_opacity: Animated::new(0.0, now),
             home_scale: Animated::new(CONTENT_SCALE, now),
+            swipe_scale: Animated::new(1.0, now),
+            swipe_opacity: Animated::new(1.0, now),
         };
         motion.go(look, look.layout.open, false, now);
         motion
@@ -81,12 +95,16 @@ impl Motion {
         self.art_radius.go(radius, spring, now);
         self.art_opacity
             .go(f64::from(layout.art_opacity), spring, now);
+        self.app_icon.go(layout.app_icon, spring, now);
+        let icon = on(layout.open && layout.art_opacity > 0.0);
+        self.app_icon_opacity.go(icon, spring, now);
         self.bars.go(layout.bars, spring, now);
         for (opacity, visible) in [
             (
                 &mut self.bars_opacity,
                 layout.art_opacity > 0.0 && !layout.open,
             ),
+            (&mut self.face_opacity, layout.sides == Sides::Face),
             (&mut self.words_opacity, look.singing),
             (&mut self.home_opacity, layout.open),
         ] {
@@ -97,19 +115,34 @@ impl Motion {
             .go(scale, Curve::Spring(SMOOTH).when(animated), now);
     }
 
+    /// Notch sedikit mengikuti gerakan membuka atau menutup yang belum selesai.
+    pub fn swipe(&mut self, progress: f64, open: bool, animated: bool, now: Instant) {
+        let spring = Curve::Spring(RESIZING).when(animated);
+        self.swipe_scale.go(gesture::scale(progress), spring, now);
+        if open {
+            self.swipe_opacity
+                .go(gesture::opacity(progress), spring, now);
+        }
+    }
+
     pub fn is_moving(&self, now: Instant) -> bool {
         self.outline.is_moving(now)
             || self.art.is_moving(now)
+            || self.app_icon.is_moving(now)
             || self.bars.is_moving(now)
             || [
                 &self.shadow,
                 &self.glow,
                 &self.art_radius,
                 &self.art_opacity,
+                &self.app_icon_opacity,
                 &self.bars_opacity,
+                &self.face_opacity,
                 &self.words_opacity,
                 &self.home_opacity,
                 &self.home_scale,
+                &self.swipe_scale,
+                &self.swipe_opacity,
             ]
             .into_iter()
             .any(|value| value.is_moving(now))
@@ -119,7 +152,7 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notch_tail_core::notch::geometry::{Below, Body, Sides, Size};
+    use notch_tail_core::notch::geometry::{Below, Body, Size};
     use std::time::Duration;
 
     const NOTCH: Size = Size::new(185.0, 32.0);

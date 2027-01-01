@@ -8,6 +8,7 @@ use std::{env, fs, process, thread};
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync::{self, Lyrics, State};
 use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
+use notch_tail_core::notch::closed::{TitlePlace, title_place};
 use windows::Win32::Foundation::RECT;
 use windows::core::init_mta;
 
@@ -134,7 +135,7 @@ impl Scenery {
             thread::sleep(Duration::from_millis(5));
         }
         let panel = Panel::new(Box::new(|_, _, _| None)).unwrap();
-        let place = Place::new(SCREEN, dpi, tallest_lyrics());
+        let place = Place::new(SCREEN, dpi, &settings::defaults(), tallest_lyrics());
         let mut notch = Notch::new(panel).unwrap();
         notch.surface = Some(Surface::new(notch.panel.window, &place.extent()).unwrap());
         Self {
@@ -305,6 +306,96 @@ fn every_enabled_button_is_visible_and_clickable() {
     );
 }
 
+#[test]
+fn an_idle_notch_can_show_a_face() {
+    let mut scenery = Scenery::new(None, 96);
+    for face in [false, true] {
+        let settings = Settings {
+            face,
+            ..Settings::default()
+        };
+        let picture = scenery.picture(&settings, false, AWAY);
+        let look = scenery.notch.scene.as_ref().unwrap().look;
+        assert_eq!(look.layout.sides == Sides::Face, face);
+        assert_eq!(picture.has_ink(look.layout.bars), face);
+    }
+}
+
+#[test]
+fn a_title_is_shown_for_a_while_below_or_beside_the_notch() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    for peek_style in [PeekStyle::Below, PeekStyle::Beside] {
+        let settings = Settings {
+            peek_style,
+            closed_lyrics: false,
+            ..Settings::default()
+        };
+        scenery.notch.show_title(Instant::now());
+        let picture = scenery.picture(&settings, false, AWAY);
+        let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+        let areas = match title_place(layout, scenery.place.closed).unwrap() {
+            TitlePlace::Below { icon, line } => [icon, line],
+            TitlePlace::Beside { title, artist } => [title, artist],
+        };
+        for area in areas {
+            assert!(picture.has_ink(area), "{peek_style:?}");
+        }
+        scenery.notch.peek.stop();
+        scenery.picture(&settings, false, AWAY);
+        let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+        assert_eq!(title_place(layout, scenery.place.closed), None);
+    }
+}
+
+#[test]
+fn the_volume_slider_opens_beside_its_button() {
+    let loud = Playback {
+        volume: Some(40),
+        ..song(true)
+    };
+    let mut scenery = Scenery::new(Some(loud), 96);
+    let mut settings = Settings::default();
+    settings.controls[4] = Control::Volume;
+    let volume = |scenery: &Scenery| scenery.notch.slider(|slider, _| slider == Slider::Volume);
+    scenery.picture(&settings, true, AWAY);
+    assert_eq!(volume(&scenery), None);
+    scenery.notch.volume_open = true;
+    let picture = scenery.picture(&settings, true, AWAY);
+    let (_, area, max) = volume(&scenery).unwrap();
+    assert_eq!(max, 100);
+    assert!(picture.has_ink(area));
+    let home = scenery.notch.home.as_ref().unwrap();
+    let covered = home.buttons().find(|button| {
+        let Rect { x, width, .. } = button.rect;
+        button.rect.y < area.y + area.height
+            && area.y < button.rect.y + button.rect.height
+            && x < area.x + area.width
+            && area.x < x + width
+    });
+    assert_eq!(covered.map(|button| button.action), None);
+}
+
+#[test]
+fn turning_the_wheel_opens_and_closes_the_notch() {
+    let settings = Settings {
+        gestures: true,
+        close_gesture: true,
+        ..Settings::default()
+    };
+    let mut scenery = Scenery::new(None, 96);
+    for (notches, open) in [(-1.0, false), (1.0, true)] {
+        scenery.picture(&settings, open, AWAY);
+        let notch = &mut scenery.notch;
+        let mut turned = None;
+        for _ in 0..10 {
+            let now = Instant::now();
+            notch.scroll(notches, now);
+            turned = turned.or(notch.follow_swipe(&settings, false, now));
+        }
+        assert_eq!(turned, Some(!open));
+    }
+}
+
 /// Cek manual: melihat hasil gambarnya.
 /// `cargo test -p notch-tail-windows save_pictures -- --ignored --nocapture`
 #[test]
@@ -368,6 +459,49 @@ fn save_pictures() {
     let button = paused.notch.home.as_ref().unwrap().header[0].rect;
     let over = Point::new(button.x + 5.0, button.y + 5.0);
     save(&mut paused, "jeda-kursor-di-tombol", &below, true, over);
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut settings = below.clone();
+        settings.controls = [
+            Control::Shuffle,
+            Control::Previous,
+            Control::PlayPause,
+            Control::Next,
+            Control::Volume,
+        ];
+        let loud = Playback {
+            volume: Some(40),
+            app: "Microsoft.Windows.Explorer".into(),
+            ..song(true)
+        };
+        let mut scenery = Scenery::new(Some(loud), dpi);
+        save(
+            &mut scenery,
+            &format!("volume-tertutup-{scale}"),
+            &settings,
+            true,
+            AWAY,
+        );
+        scenery.notch.volume_open = true;
+        // Ikon aplikasinya dibaca di thread lain.
+        thread::sleep(Duration::from_millis(500));
+        save(
+            &mut scenery,
+            &format!("volume-terbuka-{scale}"),
+            &settings,
+            true,
+            AWAY,
+        );
+        settings.closed_lyrics = false;
+        for peek_style in [PeekStyle::Below, PeekStyle::Beside] {
+            settings.peek_style = peek_style;
+            scenery.notch.show_title(Instant::now());
+            let name = format!("judul-{peek_style:?}-{scale}");
+            save(&mut scenery, &name, &settings, false, AWAY);
+        }
+        let mut idle = Scenery::new(None, dpi);
+        settings.face = true;
+        save(&mut idle, &format!("wajah-{scale}"), &settings, false, AWAY);
+    }
     let mut silent = Scenery::new(None, 96);
     save(&mut silent, "kosong-tertutup", &below, false, AWAY);
     save(&mut silent, "kosong-terbuka", &below, true, AWAY);

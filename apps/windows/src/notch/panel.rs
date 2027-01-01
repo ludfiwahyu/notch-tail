@@ -85,6 +85,17 @@ impl Panel {
         }
     }
 
+    /// Rekaman dan tangkapan layar memperlihatkan yang ada di belakang notch.
+    pub fn hide_in_recordings(&self, hide: bool) {
+        let affinity = if hide {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        // SAFETY: jendelanya milik Panel ini. Gagal di Windows yang lebih lama dari versi 2004.
+        let _ = unsafe { SetWindowDisplayAffinity(self.window, affinity) };
+    }
+
     /// Selama `false`, klik sampai ke jendela di belakangnya.
     pub fn set_clickable(&self, clickable: bool) {
         if self.clickable.replace(clickable) == clickable {

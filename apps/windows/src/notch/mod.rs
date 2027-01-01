@@ -3,41 +3,50 @@
 
 mod closed;
 pub mod displays;
+mod face;
 mod motion;
 mod open;
 pub mod panel;
 #[cfg(test)]
 pub mod pictures;
 
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use notch_tail_core::features::music::sync::State;
-use notch_tail_core::notch::geometry::{Hover, Layout, Point, Pointer, Rect};
-use notch_tail_core::utils::time::Linger;
+use notch_tail_core::notch::geometry::{Below, Hover, Layout, Point, Pointer, Rect, Sides};
+use notch_tail_core::notch::gesture::Swipe;
+use notch_tail_core::utils::time::{Brief, Linger};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-use windows::core::Result;
+use windows::core::{Result, init_sta};
 
 use crate::components::button::icons;
+use crate::components::marquee::Marquee;
 use crate::components::scrubber::value_at;
 use crate::features::lyrics::layout::NEXT_OPACITY;
 use crate::features::lyrics::view::LyricView;
-use crate::features::music::artwork::{self, Artwork};
+use crate::features::music::Playback;
+use crate::features::music::artwork::{self, Artwork, Picture};
+use crate::features::music::peek::Peek;
+use crate::features::music::view::{ARTIST, GRAY, Slider, TITLE};
 use crate::features::music::visualizer::{self, Bars};
 use crate::notch::displays::Place;
 use crate::notch::motion::{Look, Motion};
-use crate::notch::open::{Home, tallest_lyrics};
+use crate::notch::open::Home;
+pub use crate::notch::open::tallest_lyrics;
 use crate::notch::panel::Panel;
 use crate::settings::{Control, FONT_SIZES, Fullscreen, Preview, Settings};
 use crate::utils::animation::{Curve, RESIZING, reduce_motion};
 use crate::utils::drawing::{BLACK, Canvas, Paint, WHITE};
 use crate::utils::surface::Surface;
 use crate::utils::theme;
-use crate::utils::{drawing, spaces};
+use crate::utils::{apps, drawing, spaces};
 
 const SHADOW_RADIUS: f64 = 6.0;
 /// Cahaya sewarna sampul di belakangnya.
@@ -45,6 +54,12 @@ const GLOW_RADIUS: f64 = 32.0;
 /// Warna pengganti selama lagu belum punya sampul.
 const NO_TINT: [f64; 3] = [0.65; 3];
 const FULLSCREEN_INTERVAL: Duration = Duration::from_millis(500);
+/// Notch yang dibuka lewat pintasan menutup lagi setelah ini, kecuali kursor ada di atasnya.
+const SHORTCUT_DURATION: Duration = Duration::from_secs(3);
+/// Jarak gulir satu gerigi roda mouse untuk membuka dan menutup notch, dalam poin.
+const WHEEL_STEP: f64 = 100.0;
+/// Sisi ikon aplikasi pemutar dalam piksel, cukup untuk skala 200%.
+const APP_ICON_SIDE: i32 = 64;
 
 /// Yang diminta pengguna lewat tombol di notch.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +67,10 @@ pub enum Action {
     Control(Control),
     /// Pindah ke posisi itu, dalam milidetik.
     Seek(i64),
+    /// Volume pemutarnya, 0 sampai 100.
+    Volume(i64),
+    /// Menampilkan aplikasi yang memutar lagunya.
+    OpenPlayer,
     Refetch,
     Settings,
 }
@@ -72,6 +91,18 @@ struct Scene {
     look: Look,
     bars: Bars,
     bars_paint: Paint,
+    title_paint: Paint,
+    /// Wajahnya berkedip.
+    blinking: bool,
+}
+
+/// Ikon aplikasi pemutar. Dibaca di thread lain, karena pembacaannya bisa lama.
+#[derive(Default)]
+struct AppIcon {
+    /// ID aplikasinya.
+    app: String,
+    coming: Option<Receiver<Picture>>,
+    picture: Option<ID2D1Bitmap1>,
 }
 
 pub struct Notch {
@@ -84,6 +115,7 @@ pub struct Notch {
     picture: Option<ID2D1Bitmap1>,
     artwork: Option<String>,
     tint: [f64; 3],
+    app_icon: AppIcon,
     /// Warna aksen Windows.
     accent: Paint,
 
@@ -96,21 +128,31 @@ pub struct Notch {
     closed_lyrics: LyricView,
     /// Baris berikutnya di kanan notch.
     closed_next: LyricView,
+    /// Judul lagu dan artis di notch yang terbuka.
+    titles: [Marquee; 2],
+    /// Judul lagu yang tampil sebentar di notch yang tertutup.
+    peek: Peek,
 
     hover: Hover,
     clicked: bool,
     /// Tombol yang sedang ditekan.
     pressed: Option<Action>,
-    /// Posisi lagu yang sedang dituju slider.
-    dragged: Option<i64>,
+    /// Slider yang sedang digeser, dan nilai yang dituju.
+    dragged: Option<(Slider, i64)>,
+    volume_open: bool,
+    swipe: Swipe,
+    /// Seberapa jauh gerakan membuka atau menutup yang sedang berjalan.
+    progress: f64,
+    /// Notch yang dibuka lewat pintasan tetap terbuka sebentar.
+    held: Brief,
     /// Menunya sedang terbuka, jadi notch yang terbuka tidak ditutup.
     pub menu_open: bool,
     /// Yang diperlihatkan selama jendela pengaturan terbuka.
     pub preview: Option<Preview>,
     playing: Linger,
     singing: Linger,
-    /// ID lagu terakhir.
-    heard: String,
+    /// ID lagu terakhir, dan apakah sedang diputar.
+    heard: (String, bool),
     /// Jendela yang memenuhi layar notch, dan kapan terakhir diperiksa.
     fullscreen: (Option<HWND>, Option<Instant>),
 
@@ -134,6 +176,7 @@ impl Notch {
             picture: None,
             artwork: None,
             tint: NO_TINT,
+            app_icon: AppIcon::default(),
             accent: accent(),
             scene: None,
             motion: None,
@@ -141,15 +184,21 @@ impl Notch {
             open_lyrics: LyricView::new(now),
             closed_lyrics: LyricView::new(now),
             closed_next: LyricView::new(now),
+            titles: [TITLE, ARTIST].map(|font| Marquee::new(font, now)),
+            peek: Peek::new(now),
             hover: Hover::new(now),
             clicked: false,
             pressed: None,
             dragged: None,
+            volume_open: false,
+            swipe: Swipe::default(),
+            progress: 0.0,
+            held: Brief::default(),
             menu_open: false,
             preview: None,
             playing: Linger::default(),
             singing: Linger::default(),
-            heard: String::new(),
+            heard: (String::new(), false),
             fullscreen: (None, None),
             hidden: false,
             started: now,
@@ -168,30 +217,87 @@ impl Notch {
         Some((place.screen, place.window.bottom))
     }
 
+    /// Kursor sedang berada di layar notch ini.
+    pub fn has_cursor(&self) -> bool {
+        let POINT { x, y } = cursor();
+        self.place.as_ref().is_some_and(|place| {
+            let RECT {
+                left,
+                top,
+                right,
+                bottom,
+            } = place.screen;
+            (left..right).contains(&x) && (top..bottom).contains(&y)
+        })
+    }
+
     /// Mengikuti warna aksen Windows, dan layar yang dipasang, dicabut, atau berubah skalanya.
-    pub fn move_to_screen(&mut self, settings: &Settings) -> Result<()> {
+    /// Tanpa `place` notch-nya menghilang.
+    pub fn move_to(&mut self, place: Option<Place>, settings: &Settings) -> Result<()> {
         self.accent = accent();
-        let place = displays::place(settings, tallest_lyrics());
+        self.panel.hide_in_recordings(settings.hide_in_recordings);
         if self.place == place {
             return Ok(());
         }
-        if let Some(place) = &place {
-            self.panel.place(place.window)?;
-        } else {
+        let Some(new) = &place else {
             self.panel.show(false);
+            self.place = None;
+            self.forget_surface();
+            return Ok(());
+        };
+        self.panel.place(new.window)?;
+        let extent = new.extent();
+        // Di layar lain semuanya disusun ulang tanpa animasi di tick berikutnya.
+        if self.place.as_ref().map(|old| old.screen) != Some(new.screen) {
+            self.scene = None;
+        }
+        if self.place.as_ref().map(Place::extent) != Some(extent)
+            && let Some(surface) = &mut self.surface
+            && let Err(error) = surface.resize(&extent)
+        {
+            eprintln!("gambar dibuat ulang: {error}");
+            self.forget_surface();
         }
         self.place = place;
-        self.forget_surface();
-        // Disusun ulang tanpa animasi di tick berikutnya.
-        self.scene = None;
+        self.dirty = true;
         Ok(())
     }
 
-    /// Kartu grafisnya berganti, atau ukuran jendelanya berubah.
+    /// Kartu grafisnya berganti.
     fn forget_surface(&mut self) {
         self.picture = None;
         self.artwork = None;
+        self.app_icon = AppIcon::default();
         self.surface = None;
+    }
+
+    /// Pintasan untuk membuka atau menutup notch.
+    pub fn toggle_open(&mut self, now: Instant) {
+        if self.hover.open {
+            self.hover.dismiss();
+            self.held.stop();
+        } else {
+            self.held.start(SHORTCUT_DURATION, now);
+        }
+    }
+
+    /// Memperlihatkan judul lagu dari awal, setelah tampilannya diatur.
+    pub fn show_title(&self, now: Instant) {
+        self.peek.start(now);
+    }
+
+    /// Pintasan untuk menampilkan atau menyembunyikan judul lagu.
+    pub fn toggle_peek(&self, now: Instant) {
+        if self.peek.is_active(now) {
+            self.peek.stop();
+        } else {
+            self.peek.start(now);
+        }
+    }
+
+    /// Roda mouse diputar di atas notch. `notches` positif ke atas.
+    pub fn scroll(&mut self, notches: f64, now: Instant) {
+        self.swipe.scroll((0.0, -notches * WHEEL_STEP), now);
     }
 
     /// Dipanggil tiap tick.
@@ -211,9 +317,11 @@ impl Notch {
             self.surface = Some(Surface::new(self.panel.window, &place.extent())?);
             self.dirty = true;
         }
+        self.watch_song(state.playback(), settings, now);
         let mouse = place.locate(cursor());
         let was_open = self.hover.open;
-        self.follow_mouse(mouse, settings, now);
+        let reduce_motion = reduce_motion();
+        self.follow_mouse(mouse, settings, !reduce_motion, now);
         let open = self.hover.open;
         if open != was_open {
             for lyrics in [
@@ -234,10 +342,28 @@ impl Notch {
             settings,
             place: &place,
             preview: self.preview,
-            reduce_motion: reduce_motion(),
+            reduce_motion,
             now,
         };
         self.show(&tick, mouse)
+    }
+
+    /// Judul lagu tampil sebentar saat lagunya berganti atau dilanjutkan.
+    fn watch_song(&mut self, song: Option<&Playback>, settings: &Settings, now: Instant) {
+        let playing = song.is_some_and(|song| song.playing);
+        let id = song.map_or("", |song| &song.track.id);
+        if (self.heard.0.as_str(), self.heard.1) == (id, playing) {
+            return;
+        }
+        if settings.peek && playing {
+            self.peek.start(now);
+        }
+        if self.heard.0 != id {
+            // Lebar liriknya dihitung dari awal.
+            self.closed_lyrics.forget_width();
+            self.closed_next.forget_width();
+        }
+        self.heard = (id.to_string(), playing);
     }
 
     /// Menyusun isi notch untuk lagu dan pengaturan saat ini.
@@ -249,21 +375,16 @@ impl Notch {
             ..
         } = tick;
         self.show_artwork(state.artwork().map(AsRef::as_ref))?;
-        let song_id = closed::song_id(state);
-        if self.heard != song_id {
-            self.heard = song_id.to_string();
-            self.closed_lyrics.forget_width();
-            self.closed_next.forget_width();
-        }
+        self.show_app(state.playback())?;
 
         let open = self.hover.open;
-        let (layout, singing) = if open {
+        let layout = if open {
             let (layout, home) = self.show_open(tick, mouse)?;
             if self.home.as_ref() != Some(&home) {
                 self.home = Some(home);
                 self.dirty = true;
             }
-            (layout, false)
+            layout
         } else {
             self.show_closed(tick)?
         };
@@ -278,13 +399,20 @@ impl Notch {
                 layout,
                 raised: settings.shadow && (open || self.hover.inside),
                 glowing: settings.glow && playing && open,
-                singing,
+                singing: matches!(layout.sides, Sides::Lyrics(_))
+                    || matches!(layout.below, Below::Lyrics(_)),
             },
             bars: Bars::new(playing && !open, tick.reduce_motion),
             bars_paint: Paint::new(color, 1.0),
+            title_paint: if settings.tint {
+                Paint::new(self.tint, 1.0)
+            } else {
+                GRAY
+            },
+            blinking: layout.sides == Sides::Face && !tick.reduce_motion,
         };
         self.arrange(scene, !tick.reduce_motion, now);
-        Ok(())
+        self.show_news(layout, tick)
     }
 
     /// Menggerakkan semua bagian ke susunan yang baru.
@@ -337,6 +465,38 @@ impl Notch {
         Ok(())
     }
 
+    /// Ikon aplikasi yang memutar lagunya, di sudut sampul.
+    fn show_app(&mut self, song: Option<&Playback>) -> Result<()> {
+        let icon = &mut self.app_icon;
+        if let Some(song) = song
+            && icon.app != song.app
+        {
+            let (sender, coming) = mpsc::channel();
+            let app = song.app.clone();
+            *icon = AppIcon {
+                app: app.clone(),
+                coming: Some(coming),
+                picture: None,
+            };
+            thread::spawn(move || {
+                let picture = init_sta()
+                    .ok()
+                    .and_then(|_| apps::icon(&app, APP_ICON_SIDE));
+                // Gagal hanya bila lagunya sudah berasal dari aplikasi lain.
+                let _ = picture.map(|picture| sender.send(picture));
+            });
+            self.dirty = true;
+        }
+        let picture = icon.coming.as_ref().and_then(|icon| icon.try_recv().ok());
+        if let (Some(picture), Some(surface)) = (picture, &self.surface) {
+            let canvas = &surface.canvas;
+            icon.picture = Some(canvas.bitmap(&picture.pixels, picture.width, picture.height)?);
+            icon.coming = None;
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
     /// Ada aplikasi layar penuh yang membuat notch-nya harus menghilang.
     fn is_covered(
         &mut self,
@@ -358,18 +518,26 @@ impl Notch {
             Fullscreen::Never => false,
             Fullscreen::Player => {
                 let app = state.playback().map(|song| song.app.as_str());
-                app.is_some_and(|app| spaces::belongs_to(window, app))
+                app.is_some_and(|app| apps::belongs_to(window, app))
             }
         }
     }
 
-    fn follow_mouse(&mut self, mouse: Point, settings: &Settings, now: Instant) {
+    fn follow_mouse(&mut self, mouse: Point, settings: &Settings, animated: bool, now: Instant) {
         let pressed = is_down(VK_LBUTTON) || is_down(VK_RBUTTON);
         // Jendela lain bisa mengambil alih mouse sebelum tombolnya dilepas.
         if !pressed {
             self.dragged = None;
         }
-        let clicked = std::mem::take(&mut self.clicked);
+        let mut clicked = std::mem::take(&mut self.clicked);
+        match self.follow_swipe(settings, animated, now) {
+            Some(true) => clicked = true,
+            Some(false) => {
+                self.hover.dismiss();
+                self.held.stop();
+            }
+            None => {}
+        }
         // Jendela yang di-drag melewati notch tidak membukanya.
         let passing = !self.hover.open && !clicked && pressed;
         let layout = self.scene.as_ref().map(|scene| scene.look.layout);
@@ -378,14 +546,16 @@ impl Notch {
         let covered = self.menu_open && !self.hover.open;
         let inside = !passing && !covered && area.is_some_and(|area| area.contains(mouse));
         let dragging = self.dragged.is_some();
+        // Judul lagu di bawah kursor tidak langsung tertutup oleh notch yang membuka.
+        let busy = self.peek.is_active(now);
         self.hover.update(
             Pointer {
                 inside,
                 clicked,
                 hold: self.preview == Some(Preview::Open)
+                    || self.held.is_active(now)
                     || (dragging || self.menu_open) && self.hover.open,
-                delay: settings
-                    .open_on_hover
+                delay: (settings.open_on_hover && !busy)
                     .then(|| Duration::from_secs_f64(settings.hover_delay)),
             },
             now,
@@ -393,44 +563,63 @@ impl Notch {
         self.panel.set_clickable(inside || dragging);
     }
 
-    /// Tombol mouse ditekan di atas notch.
-    pub fn press(&mut self) {
-        let Some(mouse) = self.mouse() else {
-            return;
-        };
-        self.pressed = self.button_at(mouse);
-        if let Some((area, max)) = self.slider()
-            && area.contains(mouse)
+    /// Menggulir ke bawah membuka notch, ke atas menutupnya. Mengembalikan `true` atau `false`
+    /// begitu jaraknya cukup.
+    fn follow_swipe(&mut self, settings: &Settings, animated: bool, now: Instant) -> Option<bool> {
+        let open = self.hover.open;
+        let turn = self.swipe.follow(open, settings, now);
+        if self.progress != turn.progress
+            && let Some(motion) = &mut self.motion
         {
-            self.dragged = Some(value_at(area, mouse, max));
-            // SAFETY: jendelanya milik notch ini. Dilepas lagi di `release`.
-            unsafe { SetCapture(self.panel.window) };
+            self.progress = turn.progress;
+            motion.swipe(turn.progress, open, animated, now);
+            self.dirty = true;
         }
+        turn.opens
     }
 
-    pub fn drag(&mut self) {
-        if self.dragged.is_some()
-            && let (Some(mouse), Some((area, max))) = (self.mouse(), self.slider())
-        {
-            self.dragged = Some(value_at(area, mouse, max));
-        }
+    /// Tombol mouse ditekan di atas notch. Mengembalikan yang langsung berubah.
+    pub fn press(&mut self) -> Option<Action> {
+        let mouse = self.mouse()?;
+        self.pressed = self.button_at(mouse);
+        let (slider, area, max) = self.slider(|_, area| area.contains(mouse))?;
+        let value = value_at(area, mouse, max);
+        self.dragged = Some((slider, value));
+        // SAFETY: jendelanya milik notch ini. Dilepas lagi di `release`.
+        unsafe { SetCapture(self.panel.window) };
+        live(slider, value)
+    }
+
+    /// Mouse bergerak di atas notch. Mengembalikan yang langsung berubah.
+    pub fn drag(&mut self) -> Option<Action> {
+        let (slider, old) = self.dragged?;
+        let mouse = self.mouse()?;
+        let (_, area, max) = self.slider(|other, _| other == slider)?;
+        let value = value_at(area, mouse, max);
+        self.dragged = Some((slider, value));
+        live(slider, value).filter(|_| value != old)
     }
 
     /// Tombol mouse dilepas. Mengembalikan yang diminta pengguna.
     pub fn release(&mut self) -> Option<Action> {
         self.drag();
         let pressed = self.pressed.take();
-        if let Some(position) = self.dragged.take() {
+        if let Some((slider, value)) = self.dragged.take() {
             // SAFETY: gagal hanya bila mouse sudah diambil jendela lain.
             let _ = unsafe { ReleaseCapture() };
-            return Some(Action::Seek(position));
+            return live(slider, value).or(Some(Action::Seek(value)));
         }
         if !self.hover.open {
             self.clicked = true;
             return None;
         }
         let mouse = self.mouse()?;
-        pressed.filter(|pressed| self.button_at(mouse) == Some(*pressed))
+        let action = pressed.filter(|pressed| self.button_at(mouse) == Some(*pressed))?;
+        if action == Action::Control(Control::Volume) {
+            self.volume_open = !self.volume_open;
+            return None;
+        }
+        Some(action)
     }
 
     fn mouse(&self) -> Option<Point> {
@@ -441,13 +630,18 @@ impl Notch {
         let home = self.home.as_ref().filter(|_| self.hover.open)?;
         let mut buttons = home.buttons();
         let button = buttons.find(|button| button.is_enabled() && button.rect.contains(mouse));
-        button.map(|button| button.action)
+        let player = home.player.as_ref();
+        let cover = player.is_some_and(|player| player.cover.contains(mouse));
+        button
+            .map(|button| button.action)
+            .or_else(|| cover.then_some(Action::OpenPlayer))
     }
 
-    /// Letak slider posisi dan durasi lagunya, bila bisa digeser.
-    fn slider(&self) -> Option<(Rect, i64)> {
+    /// Slider pertama yang dipilih `wanted`, letaknya, dan nilai terbesarnya.
+    fn slider(&self, wanted: impl Fn(Slider, Rect) -> bool) -> Option<(Slider, Rect, i64)> {
         let home = self.home.as_ref().filter(|_| self.hover.open)?;
-        home.player.as_ref()?.slider()
+        let mut sliders = home.player.as_ref()?.sliders();
+        sliders.find(|(slider, area, _)| wanted(*slider, *area))
     }
 
     /// Kapan gambar berikutnya dibutuhkan. `None` berarti tidak ada yang bergerak.
@@ -455,27 +649,47 @@ impl Notch {
         if self.surface.is_none() || self.hidden {
             return None;
         }
-        let moving = self.motion.as_ref()?.is_moving(now)
-            || self.open_lyrics.is_moving(now)
-            || self.closed_lyrics.is_moving(now)
-            || self.closed_next.is_moving(now);
-        if self.dirty || moving {
+        let (scene, motion) = (self.scene.as_ref()?, self.motion.as_ref()?);
+        if self.dirty || motion.is_moving(now) || self.is_content_moving(now) {
             return Some(Duration::ZERO);
         }
-        let bars = self.scene.as_ref()?.bars == Bars::Moving;
         let since = self.drawn_at.map_or(Duration::MAX, |drawn| now - drawn);
-        bars.then(|| visualizer::FRAME.saturating_sub(since))
+        let bars = (scene.bars == Bars::Moving).then(|| visualizer::FRAME.saturating_sub(since));
+        let face = scene.blinking.then(|| {
+            // Setelah kedipannya selesai, satu gambar lagi membuka matanya sepenuhnya.
+            let just_blinked = since < face::BLINK_INTERVAL
+                && face::rest(now.saturating_duration_since(self.started) - since)
+                    == Duration::ZERO;
+            if just_blinked {
+                Duration::ZERO
+            } else {
+                face::rest(now - self.started)
+            }
+        });
+        let titles = self.titles.iter();
+        let titles =
+            titles.filter(|_| scene.look.layout.open && scene.look.layout.art_opacity > 0.0);
+        titles
+            .filter_map(|title| title.next_frame(now))
+            .chain(bars)
+            .chain(face)
+            .chain(self.peek.next_frame(now))
+            .min()
+    }
+
+    /// Lirik atau judul lagu sedang bergerak.
+    fn is_content_moving(&self, now: Instant) -> bool {
+        self.open_lyrics.is_moving(now)
+            || self.closed_lyrics.is_moving(now)
+            || self.closed_next.is_moving(now)
+            || self.peek.is_moving(now)
     }
 
     pub fn draw(&mut self, now: Instant) {
         // Setelah gerakan terakhir selesai, satu gambar lagi memasang nilai akhirnya.
-        self.dirty = self
-            .motion
-            .as_ref()
-            .is_some_and(|motion| motion.is_moving(now))
-            || self.open_lyrics.is_moving(now)
-            || self.closed_lyrics.is_moving(now)
-            || self.closed_next.is_moving(now);
+        let motion = self.motion.as_ref();
+        self.dirty =
+            motion.is_some_and(|motion| motion.is_moving(now)) || self.is_content_moving(now);
         self.drawn_at = Some(now);
         let Some(surface) = &self.surface else {
             return;
@@ -490,6 +704,18 @@ impl Notch {
         let (Some(motion), Some(scene)) = (&self.motion, &self.scene) else {
             return Ok(());
         };
+        canvas.scaled(Point::ZERO, motion.swipe_scale.at(now), |canvas| {
+            self.paint_scene(canvas, motion, scene, now)
+        })
+    }
+
+    fn paint_scene(
+        &self,
+        canvas: &Canvas,
+        motion: &Motion,
+        scene: &Scene,
+        now: Instant,
+    ) -> Result<()> {
         let outline = canvas.path(&motion.outline.at(now))?;
         let shadow = motion.shadow.at(now);
         if shadow > 0.0 {
@@ -516,20 +742,36 @@ impl Notch {
                 canvas.image(halo);
             }
             self.paint_artwork(canvas, art, radius, motion.art_opacity.at(now))?;
+            let icon = motion.app_icon_opacity.at(now);
+            if let Some(picture) = self.app_icon.picture.as_ref().filter(|_| icon > 0.0) {
+                canvas.picture(picture, motion.app_icon.at(now), 0.0, icon)?;
+            }
             let bars = motion.bars_opacity.at(now);
             if bars > 0.0 {
                 let paint = scene.bars_paint.faded(bars);
                 let elapsed = now - self.started;
                 scene.bars.draw(canvas, motion.bars.at(now), elapsed, paint);
             }
+            canvas.faded(motion.face_opacity.at(now), |canvas| {
+                let elapsed = scene.blinking.then(|| now - self.started);
+                face::draw(canvas, motion.bars.at(now), elapsed)
+            })?;
+            self.peek
+                .draw(canvas, &self.writer, scene.title_paint, now)?;
             let words = motion.words_opacity.at(now);
             self.closed_lyrics.draw(canvas, words, now)?;
             self.closed_next
                 .draw(canvas, words * f64::from(NEXT_OPACITY), now)?;
-            canvas.faded(motion.home_opacity.at(now), |canvas| {
+            let home = motion.home_opacity.at(now) * motion.swipe_opacity.at(now);
+            canvas.faded(home, |canvas| {
                 canvas.scaled(Point::ZERO, motion.home_scale.at(now), |canvas| {
                     if let Some(home) = &self.home {
                         home.draw(canvas, &self.writer)?;
+                        if let Some(player) = &home.player {
+                            let [title, artist] = &self.titles;
+                            title.draw(canvas, WHITE, now)?;
+                            artist.draw(canvas, player.tint, now)?;
+                        }
                     }
                     self.open_lyrics.draw(canvas, 1.0, now)
                 })
@@ -549,6 +791,14 @@ impl Notch {
         let icon = self.writer.icon(icons::MUSIC, 0.48 * area.width)?;
         canvas.write_centered(&icon, area, Paint::gray(1.0, 0.6 * opacity));
         Ok(())
+    }
+}
+
+/// Yang berubah selama slider-nya masih digeser. Posisi lagu baru berubah setelah dilepas.
+fn live(slider: Slider, value: i64) -> Option<Action> {
+    match slider {
+        Slider::Position => None,
+        Slider::Volume => Some(Action::Volume(value)),
     }
 }
 

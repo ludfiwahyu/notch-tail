@@ -29,10 +29,13 @@ use crate::features::music::{self, Command, Playback};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
 use crate::notch::panel::Panel;
-use crate::notch::{Action, Notch, displays};
+use crate::notch::{Action, Notch, displays, tallest_lyrics};
 use crate::settings::page::{Facts, Request};
+use crate::settings::shortcuts::{self, Shortcuts};
 use crate::settings::window::Preferences;
-use crate::settings::{self, Control, PLATFORM, Settings};
+use crate::settings::{self, Control, PLATFORM, Sample, Settings, ShortcutAction};
+use crate::utils::apps;
+use crate::utils::window::notches;
 
 /// Jarak antar pengecekan baris lirik dan kursor.
 const TICK_MS: u32 = 50;
@@ -48,7 +51,10 @@ pub struct App {
     me: Rc<OnceCell<Weak<Self>>>,
     tray: Tray,
     autostart: Autostart,
-    notch: RefCell<Notch>,
+    shortcuts: Shortcuts,
+    /// Satu untuk setiap layar yang dipakai. Yang pertama selalu ada, dan jendelanya juga menerima
+    /// pesan dari timer, tray, dan pintasan.
+    notches: RefCell<Vec<Notch>>,
     /// Jendela pengaturan, sejak pertama kali dibuka.
     preferences: OnceCell<Preferences>,
     settings: RefCell<Settings>,
@@ -106,11 +112,7 @@ pub fn run() -> Result<()> {
 impl App {
     fn new(exe: Exe) -> Result<Rc<Self>> {
         let me: Rc<OnceCell<Weak<Self>>> = Rc::default();
-        let receiver = Rc::clone(&me);
-        let panel = Panel::new(Box::new(move |message, wparam, lparam| {
-            let app = receiver.get()?.upgrade()?;
-            app.receive(message, wparam, lparam)
-        }))?;
+        let panel = panel(&me, 0)?;
         let window = panel.window;
         // SAFETY: jendelanya baru saja dibuat.
         unsafe { SetTimer(Some(window), TICK, TICK_MS, None) };
@@ -123,9 +125,10 @@ impl App {
         let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
         let app = Rc::new(Self {
             me: Rc::clone(&me),
-            tray: Tray::new(window),
+            tray: Tray::new(window, settings.menu_icon),
             autostart: Autostart::new(),
-            notch: RefCell::new(Notch::new(panel)?),
+            shortcuts: Shortcuts::new(window),
+            notches: RefCell::new(vec![Notch::new(panel)?]),
             preferences: OnceCell::new(),
             settings: RefCell::new(settings),
             settings_path: settings::path(),
@@ -143,7 +146,42 @@ impl App {
         });
         me.set(Rc::downgrade(&app))
             .unwrap_or_else(|_| unreachable!("baru saja dibuat"));
+        app.follow_shortcuts();
         Ok(app)
+    }
+
+    /// Satu notch untuk setiap layar yang dipilih di pengaturan.
+    fn follow_screens(&self) -> Result<()> {
+        let settings = self.settings.borrow();
+        let mut places = displays::places(&settings, tallest_lyrics()).into_iter();
+        let mut notches = self.notches.borrow_mut();
+        // Notch pertama tetap ada walaupun tidak ada layar untuknya.
+        notches.truncate(places.len().max(1));
+        while notches.len() < places.len() {
+            let panel = panel(&self.me, notches.len())?;
+            notches.push(Notch::new(panel)?);
+        }
+        for notch in &mut *notches {
+            notch.move_to(places.next(), &settings)?;
+        }
+        Ok(())
+    }
+
+    /// Selama pintasannya direkam di pengaturan, tidak ada yang berlaku.
+    fn follow_shortcuts(&self) {
+        let preferences = self.preferences.get();
+        if preferences.is_some_and(Preferences::is_recording) {
+            self.shortcuts.set(&[]);
+        } else {
+            self.shortcuts.set(&self.settings.borrow().shortcuts);
+        }
+    }
+
+    /// Notch di layar yang sedang dipakai.
+    fn with_notch<T>(&self, act: impl FnOnce(&mut Notch) -> T) -> T {
+        let mut notches = self.notches.borrow_mut();
+        let used = notches.iter().position(Notch::has_cursor);
+        act(&mut notches[used.unwrap_or(0)])
     }
 
     fn listen(&self) -> Result<()> {
@@ -170,7 +208,7 @@ impl App {
             if let Some(popup) = popup {
                 popup.draw(started);
             }
-            let next = self.notch.borrow().next_frame(started);
+            let next = self.next_frame(started);
             let wait = match next {
                 _ if (preferences.is_some() || popup.is_some()) && next != Some(Duration::ZERO) => {
                     Some(1)
@@ -180,7 +218,7 @@ impl App {
                 None => Some(INFINITE),
             };
             let wait = wait.unwrap_or_else(|| {
-                self.notch.borrow_mut().draw(started);
+                self.draw_notches(started);
                 let rest = SHORTEST_FRAME.saturating_sub(started.elapsed());
                 rest.as_millis() as u32
             });
@@ -193,29 +231,73 @@ impl App {
         }
     }
 
+    /// Kapan gambar berikutnya dibutuhkan salah satu notch.
+    fn next_frame(&self, now: Instant) -> Option<Duration> {
+        let notches = self.notches.borrow();
+        notches
+            .iter()
+            .filter_map(|notch| notch.next_frame(now))
+            .min()
+    }
+
+    fn draw_notches(&self, now: Instant) {
+        for notch in &mut *self.notches.borrow_mut() {
+            if notch.next_frame(now) == Some(Duration::ZERO) {
+                notch.draw(now);
+            }
+        }
+    }
+
     /// Jendela pengaturan, bila ada isinya yang sedang bergerak.
     fn moving_preferences(&self, now: Instant) -> Option<&Preferences> {
         let preferences = self.preferences.get()?;
         (preferences.is_open() && preferences.is_moving(now)).then_some(preferences)
     }
 
-    /// `None` berarti pesannya diteruskan ke Windows.
-    fn receive(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    /// Pesan untuk jendela notch ke-`index`. `None` berarti pesannya diteruskan ke Windows.
+    fn receive(
+        &self,
+        index: usize,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
         match message {
-            WM_TIMER if wparam.0 == TICK => self.tick(),
+            WM_TIMER if wparam.0 == TICK => {
+                // Hanya di sini, karena notch yang menerima pesan lain tidak boleh ikut dihapus.
+                if self.screens_changed.take()
+                    && let Err(error) = self.follow_screens()
+                {
+                    eprintln!("notch gagal dipindah: {error}");
+                }
+                self.tick();
+            }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN if self.open_popup_now().is_some() => {
                 // Notch tidak mengambil fokus, jadi popup-nya tidak tertutup sendiri.
                 self.open_popup_now().into_iter().for_each(Popup::close);
             }
             WM_LBUTTONDOWN => {
-                self.notch.borrow_mut().press();
+                self.act(index, Notch::press);
                 self.tick();
             }
-            WM_MOUSEMOVE => self.notch.borrow_mut().drag(),
+            WM_MOUSEMOVE => self.act(index, Notch::drag),
             WM_LBUTTONUP => {
-                let action = self.notch.borrow_mut().release();
-                if let Some(action) = action {
-                    self.perform(action);
+                self.act(index, Notch::release);
+                self.tick();
+            }
+            WM_MOUSEWHEEL => {
+                let now = Instant::now();
+                if let Some(notch) = self.notches.borrow_mut().get_mut(index) {
+                    notch.scroll(notches(wparam), now);
+                }
+                self.tick();
+            }
+            WM_HOTKEY => {
+                let now = Instant::now();
+                match shortcuts::pressed(wparam) {
+                    Some(ShortcutAction::Peek) => self.with_notch(|notch| notch.toggle_peek(now)),
+                    Some(ShortcutAction::Open) => self.with_notch(|notch| notch.toggle_open(now)),
+                    None => {}
                 }
                 self.tick();
             }
@@ -225,7 +307,7 @@ impl App {
                     self.open_menu(place);
                 }
             }
-            _ if message == self.tray.taskbar_created => self.tray.show(),
+            _ if message == self.tray.taskbar_created => self.tray.restore(),
             // Klik di notch tidak mengambil fokus dari aplikasi yang sedang dipakai.
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             // Bisa datang selama jendelanya sedang dipindah, jadi ditangani di tick berikutnya.
@@ -242,6 +324,14 @@ impl App {
         Some(LRESULT(0))
     }
 
+    /// Menjalankan akibat mouse di notch ke-`index`.
+    fn act(&self, index: usize, act: impl FnOnce(&mut Notch) -> Option<Action>) {
+        let action = self.notches.borrow_mut().get_mut(index).and_then(act);
+        if let Some(action) = action {
+            self.perform(action);
+        }
+    }
+
     /// Pesan untuk jendela pengaturan. Hasilnya sama seperti `receive`.
     fn receive_settings(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match message {
@@ -253,6 +343,7 @@ impl App {
         if let Some(request) = request {
             self.grant(request);
         }
+        self.follow_shortcuts();
         result
     }
 
@@ -274,7 +365,7 @@ impl App {
                 }
             }
         };
-        let lowest = self.notch.borrow().lowest();
+        let lowest = self.with_notch(|notch| notch.lowest());
         let settings = self.settings.borrow().clone();
         preferences.open(&settings, self.facts(&settings), lowest);
         self.tick();
@@ -337,17 +428,15 @@ impl App {
             popup.refresh(self.popup_items());
         }
         let preferences = self.preferences.get();
-        let mut notch = self.notch.borrow_mut();
-        notch.menu_open = popup.is_some();
-        notch.preview = preferences.and_then(Preferences::preview);
+        let mut notches = self.notches.borrow_mut();
         let settings = self.settings.borrow();
-        let mut update = || {
-            if self.screens_changed.take() {
-                notch.move_to_screen(&settings)?;
-            }
+        let preview = preferences.and_then(Preferences::preview);
+        let updated = notches.iter_mut().try_for_each(|notch| {
+            notch.menu_open = popup.is_some();
+            notch.preview = preview;
             notch.update(&self.sync.lock().unwrap(), &settings, now)
-        };
-        match update() {
+        });
+        match updated {
             Ok(()) => self.failed.set(false),
             Err(error) => {
                 if !self.failed.replace(true) {
@@ -356,17 +445,16 @@ impl App {
             }
         }
         let configuring = preferences.is_some_and(Preferences::is_open);
-        let open = notch.is_open() || popup.is_some() || configuring;
+        let open = notches.iter().any(Notch::is_open) || popup.is_some() || configuring;
+        drop(notches);
         if self.waiting.get() {
-            if notch.next_frame(now) == Some(Duration::ZERO) {
-                notch.draw(now);
-            }
+            self.draw_notches(now);
             if let Some(preferences) = self.moving_preferences(now) {
                 preferences.draw(now);
             }
         }
         let automatic = settings.auto_update;
-        drop((notch, settings));
+        drop(settings);
         self.follow_update(automatic, open, now);
     }
 
@@ -394,6 +482,16 @@ impl App {
         match action {
             Action::Control(control) => self.control(control),
             Action::Seek(position) => self.seek(position),
+            Action::Volume(percent) => {
+                self.sync.lock().unwrap().set_volume(percent);
+                self.send(Command::Volume(percent));
+            }
+            Action::OpenPlayer => {
+                let song = self.sync.lock().unwrap().playback().cloned();
+                if let Some(song) = song {
+                    apps::open(&song.app);
+                }
+            }
             Action::Refetch => self.refetch(),
             Action::Settings => self.open_settings(),
         }
@@ -504,9 +602,23 @@ impl App {
             self.updater.set_automatic(new.auto_update);
         }
         self.sync.lock().unwrap().source = new.source;
-        if old.display != new.display {
+        self.tray.show(new.menu_icon);
+        let screens = |settings: &Settings| {
+            (
+                settings.display.clone(),
+                settings.all_displays,
+                settings.switch_display,
+                settings.hide_in_recordings,
+                (settings.plain_height, settings.custom_plain_height),
+            )
+        };
+        if screens(&old) != screens(&new) {
             self.screens_changed.set(true);
         }
+        if new.sample_since(&old) == Some(Sample::Title) {
+            self.with_notch(|notch| notch.show_title(Instant::now()));
+        }
+        self.follow_shortcuts();
         self.refresh_preferences();
         self.tick();
     }
@@ -524,7 +636,7 @@ impl App {
             return;
         }
         self.discarding.replace(Some(track_id));
-        let lowest = self.notch.borrow().lowest();
+        let lowest = self.with_notch(|notch| notch.lowest());
         let (x, y) = lowest.map_or_else(cursor, |(screen, lowest)| {
             ((screen.left + screen.right) / 2, lowest)
         });
@@ -552,7 +664,13 @@ impl App {
             return;
         };
         match control {
-            Control::Empty | Control::Volume | Control::Favorite => {}
+            // Slider volumenya dibuka oleh notch sendiri.
+            Control::Empty | Control::Volume => {}
+            Control::Favorite => {
+                if let Some(favorite) = song.favorite {
+                    self.send(Command::Favorite(!favorite));
+                }
+            }
             Control::Shuffle => self.send(Command::Shuffle(!song.shuffling)),
             Control::Previous => self.send(Command::Previous),
             Control::PlayPause => self.send(Command::PlayPause),
@@ -578,6 +696,15 @@ impl App {
             eprintln!("thread pemutar sudah berhenti");
         }
     }
+}
+
+/// Jendela notch ke-`index`, yang pesannya diteruskan ke `App::receive`.
+fn panel(me: &Rc<OnceCell<Weak<App>>>, index: usize) -> Result<Panel> {
+    let receiver = Rc::clone(me);
+    Panel::new(Box::new(move |message, wparam, lparam| {
+        let app = receiver.get()?.upgrade()?;
+        app.receive(index, message, wparam, lparam)
+    }))
 }
 
 /// Letak kursor di layar, untuk membuka menu di sana.

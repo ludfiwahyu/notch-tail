@@ -38,14 +38,19 @@ Matikan di **Pengaturan > Tentang**, atau lewat **Perbarui Otomatis** di menu. *
 Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 
 - **Notch tertutup** menampilkan sampul, visualizer, dan lirik selama lagu diputar. Semuanya hilang setelah lagu dijeda 3 detik.
-- **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, atau setelah diklik.
+- **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, diklik, digulir ke bawah, atau setelah Ctrl+Alt+Shift+I. Menggulir ke atas menutupnya.
+- **Judul lagu** tampil sebentar di notch yang tertutup dengan Ctrl+Alt+Shift+H. Kedua pintasan bisa diganti di Pengaturan.
 - **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan. Bisa juga dipakai dengan tombol panah, Enter, dan Esc.
 - **Tutup Notch Tail** di baris terakhir menu itu menutup aplikasinya.
-- **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil.
+- **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil. Ikonnya bisa dimatikan di Pengaturan.
 - **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
 - Selama ada aplikasi layar penuh, notch menghilang.
 
-Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Tombol yang tidak didukung pemutarnya berwarna abu-abu.
+Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Tombol yang tidak didukung pemutarnya berwarna abu-abu. Tombol volume mengatur volume pemutarnya saja, bukan volume Windows. Klik sampulnya untuk membuka pemutarnya.
+
+Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server** yang menyala, karena pemutar lain tidak menyediakannya di Windows.
+
+Yang mati sampai dinyalakan di Pengaturan: judul lagu saat lagu berganti, wajah kecil selama tidak ada lagu, notch di semua layar, dan notch yang tidak ikut terekam saat layar dibagikan.
 
 Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, lirik di `%LOCALAPPDATA%\notch-tail\cache`.
 
@@ -218,6 +223,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | pencarian, LRC, pinyin, susunan baris | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
+| `features/hud/` | pilihan ikon dan angka HUD | volume dan kecerahan, baru di macOS |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | lembar menu, pemilih warna, sakelar | tombol, slider, dan alat gambar untuk komponen `core` |

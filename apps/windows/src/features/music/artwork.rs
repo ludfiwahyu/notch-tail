@@ -3,6 +3,7 @@
 pub use notch_tail_core::features::music::artwork::Artwork;
 
 use notch_tail_core::features::music::artwork::readable;
+use windows::Win32::Graphics::Gdi::{HBITMAP, HPALETTE};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
@@ -27,6 +28,27 @@ pub fn from_icon(icon: HICON) -> Result<Picture> {
     let (pixels, width, height) = unsafe {
         let factory = factory()?;
         let bitmap = factory.CreateBitmapFromHICON(icon)?;
+        copy(&factory, &bitmap.cast()?)?
+    };
+    let tint = average(&pixels).unwrap_or_default();
+    Ok(Picture {
+        pixels,
+        width,
+        height,
+        tint,
+    })
+}
+
+/// Gambar yang tepinya boleh tembus pandang, misalnya ikon aplikasi lain.
+pub fn from_bitmap(bitmap: HBITMAP) -> Result<Picture> {
+    // SAFETY: gambarnya ada selama fungsi ini berjalan, dan isinya disalin.
+    let (pixels, width, height) = unsafe {
+        let factory = factory()?;
+        let bitmap = factory.CreateBitmapFromHBITMAP(
+            bitmap,
+            HPALETTE::default(),
+            WICBitmapUsePremultipliedAlpha,
+        )?;
         copy(&factory, &bitmap.cast()?)?
     };
     let tint = average(&pixels).unwrap_or_default();

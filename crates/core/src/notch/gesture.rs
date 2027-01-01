@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::settings::Settings;
+
 /// Gerakannya dianggap selesai setelah diam selama ini.
 const TIMEOUT: Duration = Duration::from_millis(300);
 /// Gerakan vertikal harus sekian kali gerakan horizontalnya.
@@ -39,6 +41,44 @@ impl Swipe {
     }
 }
 
+/// Hasil gulirannya di satu tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turn {
+    /// `true` bila notch harus membuka, `false` bila harus menutup.
+    pub opens: Option<bool>,
+    /// Seberapa jauh gerakan yang belum selesai.
+    pub progress: f64,
+}
+
+impl Swipe {
+    /// Menggulir ke bawah membuka notch, ke atas menutupnya.
+    pub fn follow(&mut self, open: bool, settings: &Settings, now: Instant) -> Turn {
+        let distance = self.distance(now);
+        let wanted = settings.gestures
+            && if open {
+                settings.close_gesture && distance < 0.0
+            } else {
+                distance > 0.0
+            };
+        let needed = settings.gesture_distance;
+        if wanted && distance.abs() > needed {
+            self.end();
+            return Turn {
+                opens: Some(!open),
+                progress: 0.0,
+            };
+        }
+        Turn {
+            opens: None,
+            progress: if wanted {
+                progress(distance, needed)
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
 /// Seberapa jauh gerakannya menuju `needed`. Negatif berarti sedang menutup.
 pub fn progress(distance: f64, needed: f64) -> f64 {
     distance / needed * PROGRESS
@@ -72,5 +112,31 @@ mod tests {
         assert_eq!(swipe.distance(start + TIMEOUT), 0.0);
         swipe.scroll((0.0, -5.0), start + TIMEOUT);
         assert_eq!(swipe.distance(start + TIMEOUT), -5.0);
+    }
+
+    #[test]
+    fn scrolling_far_enough_opens_and_closes_the_notch() {
+        let now = Instant::now();
+        let mut settings = Settings {
+            gestures: true,
+            close_gesture: true,
+            gesture_distance: 100.0,
+            ..Settings::default()
+        };
+        let scrolled = |distance: f64, open, settings: &Settings| {
+            let mut swipe = Swipe::default();
+            swipe.scroll((0.0, distance), now);
+            let turn = swipe.follow(open, settings, now);
+            (turn.opens, turn.progress, swipe.distance(now))
+        };
+        assert_eq!(scrolled(50.0, false, &settings), (None, 10.0, 50.0));
+        assert_eq!(scrolled(120.0, false, &settings), (Some(true), 0.0, 0.0));
+        assert_eq!(scrolled(-120.0, true, &settings), (Some(false), 0.0, 0.0));
+        // Menggulir ke arah yang tidak berguna tidak berbuat apa-apa.
+        assert_eq!(scrolled(-120.0, false, &settings), (None, 0.0, -120.0));
+        settings.close_gesture = false;
+        assert_eq!(scrolled(-120.0, true, &settings), (None, 0.0, -120.0));
+        settings.gestures = false;
+        assert_eq!(scrolled(120.0, false, &settings), (None, 0.0, 120.0));
     }
 }

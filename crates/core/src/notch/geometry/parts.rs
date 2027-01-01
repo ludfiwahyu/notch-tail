@@ -1,6 +1,7 @@
 //! Letak setiap bagian di dalam notch: header, pemutar, kolom, rak, HUD, dan keterangan.
 
 use super::*;
+use crate::settings::Control;
 
 /// Status baterai di kiri dan kanan notch yang tertutup.
 pub fn notice_sides(notch: Size) -> [Rect; 2] {
@@ -260,6 +261,30 @@ impl Player {
             x += width + SLOT_GAP;
             rect
         })
+    }
+}
+
+impl Player {
+    /// Tombol pilihan pengguna beserta letaknya. Di kolom yang sempit, tombol paling pinggir menjadi
+    /// kosong.
+    pub fn controls(
+        self,
+        mut controls: [Control; 5],
+        volume_open: bool,
+    ) -> ([Control; 5], [Rect; 5]) {
+        let size = |control| match control {
+            Control::PlayPause => PLAY_BUTTON,
+            Control::Volume if volume_open => OPEN_VOLUME,
+            _ => BUTTON,
+        };
+        if !self.fits(&controls.map(size)) {
+            for edge in [0, 4] {
+                if controls[edge] != Control::Volume {
+                    controls[edge] = Control::Empty;
+                }
+            }
+        }
+        (controls, self.slots(controls.map(size)))
     }
 }
 

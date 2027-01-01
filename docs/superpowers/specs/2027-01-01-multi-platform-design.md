@@ -48,6 +48,7 @@ Isi `crates/core` dan setiap folder di `apps/` memakai susunan dan nama yang sam
 | `features/music/` | tipe lagu, sinkronisasi, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | LRC, pencarian, pinyin | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, memverifikasi | memasang dan memulai ulang |
+| `features/hud/` | pilihan ikon dan angka HUD | volume dan kecerahan |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | tidak ada |
 | `components/` | lembar menu, pemilih warna, sakelar | komponen UI, dan alat gambar untuk komponen `core` |
@@ -99,6 +100,8 @@ Yang diminta pengguna: popup yang tidak memakai tampilan bawaan Windows, fitur y
 - Menu, pertanyaan sebelum lirik hasil edit dihapus, dan pemilih warna di Windows memakai komponen itu. Seperti jendela pengaturannya, isinya belum bisa dibaca pembaca layar.
 - Isi jendela pengaturan disusun sekali di `core/src/settings/page.rs`: bagian, kelompok, baris, serta akibat setiap kontrolnya. Di Windows barisnya digambar sendiri, di macOS dijadikan kontrol AppKit.
 - Fitur yang baru ada di satu platform dipindahkan bertahap. Logika dan pengaturannya masuk ke `core`, dan yang tersisa di aplikasinya hanya API platform.
+- Isi notch tertutup dipilih sekali di `core/src/notch/closed.rs`. Wajah, teks berjalan, gerakan menggulir, dan susunan tombol pemutar juga dihitung di `core`.
+- Yang tidak bisa disamakan di Windows: getaran trackpad dan layar kunci tidak punya API untuk aplikasi biasa, dan AirDrop hanya ada di perangkat Apple.
 
 ## Release
 

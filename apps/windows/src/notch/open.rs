@@ -10,7 +10,7 @@ use super::*;
 use crate::components::button::{Button, ICON_SIZE, Ink, icons};
 use crate::features::lyrics;
 use crate::features::lyrics::layout::Style;
-use crate::features::music::view::{GRAY, PlayerView};
+use crate::features::music::view::{GRAY, PlayerView, Touch};
 use crate::settings::{MAX_NEXT_LINES, Preview, Roll, Settings};
 use crate::utils::drawing::{Canvas, Font, Writer};
 
@@ -31,6 +31,11 @@ impl Home {
     pub fn buttons(&self) -> impl Iterator<Item = &Button<Action>> {
         let player = self.player.iter().flat_map(|player| &player.buttons);
         self.header.iter().chain(player)
+    }
+
+    /// Judul dan artis beserta tempatnya. Kosong bila tidak ada lagu.
+    fn titles(&self) -> &[(Rect, String)] {
+        self.player.as_ref().map_or(&[], |player| &player.titles)
     }
 
     pub fn draw(&self, canvas: &Canvas, writer: &Writer) -> Result<()> {
@@ -87,41 +92,42 @@ impl Notch {
             big_corners: settings.big_corners,
             ..Layout::open(place.notch, body, height)
         };
+        let touch = Touch {
+            mouse,
+            dragged: self.dragged,
+            volume_open: self.volume_open,
+        };
         let columns = Columns::new(place.notch, false, false);
         let message = if song.is_some() {
             ""
         } else {
             text.nothing_playing
         };
-        let (tint, accent, dragged) = (self.tint, self.accent, self.dragged);
+        let (tint, accent) = (self.tint, self.accent);
         let home = Home {
-            player: song.map(|song| {
-                let column = columns.player;
-                PlayerView::new(column, settings, song, tint, accent, dragged, mouse)
-            }),
-            header: header(place, song.map(|_| state.lyrics), mouse, dragged.is_some()),
+            player: song
+                .map(|song| PlayerView::new(columns.player, settings, song, tint, accent, touch)),
+            header: header(place, settings.gear, song.map(|_| state.lyrics), touch),
             message: (columns.message(), message),
             note: (layout.note(), note),
         };
+        for (title, (area, text)) in self.titles.iter_mut().zip(home.titles()) {
+            self.dirty |= title.set(&self.writer, text, *area, reduce_motion, now)?;
+        }
         Ok((layout, home))
     }
 }
 
-/// Tombol pengaturan, dan tombol yang mengambil ulang lirik bila ada lagu.
-fn header(
-    place: &Place,
-    lyrics: Option<Lyrics>,
-    mouse: Point,
-    dragging: bool,
-) -> Vec<Button<Action>> {
-    let parts = Header::new(place.notch).with(false, true, false);
+/// Tombol pengaturan bila `gear`, dan tombol yang mengambil ulang lirik bila ada lagu.
+fn header(place: &Place, gear: bool, lyrics: Option<Lyrics>, touch: Touch) -> Vec<Button<Action>> {
+    let parts = Header::new(place.notch).with(false, gear, false);
     let button = |rect: Rect, icon, ink, action| Button {
         rect,
         icon,
         size: ICON_SIZE,
         ink,
         action,
-        hovered: !dragging && rect.contains(mouse),
+        hovered: touch.dragged.is_none() && rect.contains(touch.mouse),
     };
     let refetch = lyrics.map(|lyrics| {
         // Abu-abu selama liriknya sedang dicari.
@@ -132,8 +138,8 @@ fn header(
         };
         button(parts.refetch, icons::REFRESH, ink, Action::Refetch)
     });
-    let gear = button(parts.gear, icons::SETTINGS, Ink::White, Action::Settings);
-    refetch.into_iter().chain([gear]).collect()
+    let gear = gear.then(|| button(parts.gear, icons::SETTINGS, Ink::White, Action::Settings));
+    refetch.into_iter().chain(gear).collect()
 }
 
 fn open_style(settings: &Settings, still: bool, pixels: f64) -> Style {

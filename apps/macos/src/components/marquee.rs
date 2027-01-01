@@ -8,11 +8,7 @@ use objc2_app_kit::{NSColor, NSFont, NSLineBreakMode, NSTextField, NSView};
 use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString, ns_string};
 use objc2_quartz_core::{CAKeyframeAnimation, CAMediaTiming};
 
-/// Jarak antara akhir teks dan awal ulangannya.
-const GAP: f64 = 20.0;
-/// Diam sebentar sebelum setiap putaran.
-const DELAY_SECONDS: f64 = 3.0;
-const POINTS_PER_SECOND: f64 = 30.0;
+use notch_tail_core::utils::marquee::{DELAY, GAP, distance, turn};
 
 pub struct Marquee {
     /// Memotong teks yang keluar.
@@ -82,9 +78,9 @@ impl Marquee {
         let available = self.window.frame().size;
         first.setLineBreakMode(NSLineBreakMode::ByClipping);
         let size = first.fittingSize();
-        let overflows = size.width > available.width;
-        let rolls = overflows && !self.still.get();
-        let width = if overflows && !rolls {
+        let overflows = distance(size.width, available.width);
+        let rolls = overflows.filter(|_| !self.still.get());
+        let width = if overflows.is_some() && rolls.is_none() {
             first.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             available.width
         } else {
@@ -97,15 +93,15 @@ impl Marquee {
         };
         place(first, 0.0);
         place(second, width + GAP);
-        second.setHidden(!rolls);
+        second.setHidden(rolls.is_none());
         let length = NSSize::new(2.0 * width + GAP, available.height);
         self.strip.setFrame(NSRect::new(NSPoint::ZERO, length));
         let Some(layer) = self.strip.layer() else {
             return;
         };
         let key = ns_string!("roll");
-        if rolls {
-            layer.addAnimation_forKey(&rolling(width + GAP), Some(key));
+        if let Some(distance) = rolls {
+            layer.addAnimation_forKey(&rolling(distance), Some(key));
         } else {
             layer.removeAnimationForKey(key);
         }
@@ -113,15 +109,14 @@ impl Marquee {
 }
 
 fn rolling(distance: f64) -> Retained<CAKeyframeAnimation> {
-    let seconds = distance / POINTS_PER_SECOND;
-    let total = DELAY_SECONDS + seconds;
+    let total = turn(distance).as_secs_f64();
     let numbers = |values: [f64; 3]| NSArray::from_retained_slice(&values.map(NSNumber::new_f64));
     let animation =
         CAKeyframeAnimation::animationWithKeyPath(Some(ns_string!("transform.translation.x")));
     let values = numbers([0.0, 0.0, -distance]);
     // SAFETY: `transform.translation.x` memang berupa angka.
     unsafe { animation.setValues(Some(values.cast_unchecked())) };
-    animation.setKeyTimes(Some(&numbers([0.0, DELAY_SECONDS / total, 1.0])));
+    animation.setKeyTimes(Some(&numbers([0.0, DELAY.as_secs_f64() / total, 1.0])));
     animation.setDuration(total);
     animation.setRepeatCount(f32::INFINITY);
     animation.setRemovedOnCompletion(false);

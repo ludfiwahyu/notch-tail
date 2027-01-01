@@ -14,11 +14,9 @@ use crate::components::button::{IconButton, Ink, Look};
 use crate::components::label::Label;
 use crate::components::marquee::Marquee;
 use crate::components::scrubber::Scrubber;
-use crate::features::hud::{VOLUME_ICON, volume_icon};
+use crate::features::hud::{Icon, symbol_name, volume_icon};
 use crate::features::music::{Playback, Repeat};
-use crate::notch::geometry::{
-    self, Columns, InWindow, OPEN_VOLUME, Point, Rect, Size, split_volume,
-};
+use crate::notch::geometry::{self, Columns, InWindow, Point, Rect, split_volume};
 use crate::settings::{Control, Settings, SliderColor, accent_color};
 use crate::utils::drawing::medium;
 use notch_tail_core::strings::Strings;
@@ -28,8 +26,6 @@ use notch_tail_core::utils::time;
 const STEP_MS: i64 = 5_000;
 const VOLUME_STEP: i64 = 5;
 const PLAY_ICON_SIZE: f64 = 24.0;
-const BUTTON: Size = Size::new(30.0, 30.0);
-const PLAY_BUTTON: Size = Size::new(40.0, 40.0);
 
 /// Tombol yang terpasang, apakah slider volumenya terbuka, dan letak setiap tombol.
 type Slots = ([Control; 5], bool, [Rect; 5]);
@@ -205,27 +201,13 @@ impl PlayerView {
     /// Memasang tombol pilihan pengguna, bila belum terpasang.
     fn arrange_slots(&self, controls: [Control; 5], loud: bool, text: &Strings) -> [Rect; 5] {
         let open = loud && self.volume_open.get() && controls.contains(&Control::Volume);
-        let size = |control| match control {
-            Control::PlayPause => PLAY_BUTTON,
-            Control::Volume if open => OPEN_VOLUME,
-            _ => BUTTON,
-        };
         if let Some((old, old_open, rects)) = self.slots.get()
             && (old, old_open) == (controls, open)
         {
             return rects;
         }
         let (window, parts) = (self.window.get(), self.parts.get());
-        // Di kolom yang sempit, tombol paling pinggir disembunyikan.
-        let mut fitting = controls;
-        if !parts.fits(&controls.map(size)) {
-            for edge in [0, 4] {
-                if fitting[edge] != Control::Volume {
-                    fitting[edge] = Control::Empty;
-                }
-            }
-        }
-        let mut rects = parts.slots(fitting.map(size));
+        let (fitting, mut rects) = parts.controls(controls, open);
         self.volume.setHidden(!open);
         for ((button, control), rect) in self.buttons.iter().zip(fitting).zip(&mut rects) {
             if control == Control::Volume {
@@ -294,8 +276,8 @@ fn look(control: Control, song: &Playback, text: &'static Strings) -> Option<Loo
             toggle(icon, text.repeat, song.repeat != Repeat::Off)
         }
         Control::Volume => match song.volume {
-            Some(volume) => Look::new(volume_icon(volume), label),
-            None => missing(VOLUME_ICON, label),
+            Some(volume) => Look::new(symbol_name(volume_icon(volume)), label),
+            None => missing(symbol_name(Icon::Loud), label),
         },
         Control::Favorite => match song.favorite {
             Some(true) => toggle("heart.fill", text.favorite, true),

@@ -1,6 +1,7 @@
 //! Isi notch yang terbuka selain sampul dan lirik: judul, slider posisi, dan tombol pemutar.
 
-use notch_tail_core::notch::geometry::{self, Point, Rect, Size};
+use notch_tail_core::features::hud::{Icon, volume_icon};
+use notch_tail_core::notch::geometry::{self, Point, Rect, Size, split_volume};
 use notch_tail_core::utils::time;
 use windows::core::Result;
 
@@ -12,42 +13,66 @@ use crate::settings::{Control, Settings, SliderColor};
 use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
 
 const PLAY_ICON_SIZE: f64 = 24.0;
-const BUTTON: Size = Size::new(30.0, 30.0);
-const PLAY_BUTTON: Size = Size::new(40.0, 40.0);
-const TITLE: Font = Font::Bold(13.0);
-const ARTIST: Font = Font::Regular(13.0);
+pub const TITLE: Font = Font::Bold(13.0);
+pub const ARTIST: Font = Font::Regular(13.0);
 const DIGITS: Font = Font::Regular(10.5);
 pub const GRAY: Paint = Paint::gray(1.0, 0.65);
 
+/// Slider yang bisa digeser di notch yang terbuka.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Slider {
+    Position,
+    Volume,
+}
+
+/// Yang sedang dilakukan pengguna di notch.
+#[derive(Clone, Copy, Debug)]
+pub struct Touch {
+    pub mouse: Point,
+    /// Slider yang sedang digeser, dan nilai yang dituju.
+    pub dragged: Option<(Slider, i64)>,
+    /// Slider volume di samping tombolnya sedang terbuka.
+    pub volume_open: bool,
+}
+
+impl Touch {
+    fn dragged(self, wanted: Slider) -> Option<i64> {
+        let (slider, value) = self.dragged?;
+        (slider == wanted).then_some(value)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerView {
-    title: (Rect, String),
-    artist: (Rect, String),
+    /// Judul dan artis, yang digambar pemiliknya karena bisa bergulir.
+    pub titles: [(Rect, String); 2],
+    /// Sampulnya, yang membuka aplikasi pemutarnya bila diklik.
+    pub cover: Rect,
     elapsed: (Rect, String),
     /// Kosong bila durasinya tidak diketahui.
     total: (Rect, String),
     /// Warna artis dan waktu.
-    tint: Paint,
+    pub tint: Paint,
     /// `None` bila durasinya tidak diketahui.
     scrubber: Option<Scrubber>,
     /// Durasi lagunya, bila posisinya bisa dipindah.
     seekable: Option<i64>,
+    volume: Option<Scrubber>,
     pub buttons: Vec<Button<Action>>,
 }
 
 impl PlayerView {
-    /// `tint` adalah warna dari sampul, `accent` warna aksen bila pengguna belum memilih sendiri, dan
-    /// `dragged` posisi yang sedang dituju slider.
+    /// `tint` adalah warna dari sampul, dan `accent` warna aksen bila pengguna belum memilih sendiri.
     pub fn new(
         column: Rect,
         settings: &Settings,
         song: &Playback,
         tint: [f64; 3],
         accent: Paint,
-        dragged: Option<i64>,
-        mouse: Point,
+        touch: Touch,
     ) -> Self {
         let parts = geometry::Player::new(column);
+        let dragged = touch.dragged(Slider::Position);
         let duration = song.track.duration_ms;
         let artwork = Paint::new(tint, 1.0);
         let mut position = dragged.unwrap_or_else(|| song.position_ms());
@@ -60,9 +85,13 @@ impl PlayerView {
             SliderColor::Accent => settings.accent.map_or(accent, Paint::from),
         };
         let known = duration > 0;
+        let (buttons, volume) = buttons(parts, settings.controls, song, touch);
         Self {
-            title: (parts.title, song.track.name.clone()),
-            artist: (parts.artist, song.track.artist.clone()),
+            titles: [
+                (parts.title, song.track.name.clone()),
+                (parts.artist, song.track.artist.clone()),
+            ],
+            cover: parts.art,
             elapsed: (parts.elapsed, time::clock(position)),
             total: (
                 parts.total,
@@ -76,29 +105,29 @@ impl PlayerView {
             scrubber: known
                 .then(|| Scrubber::new(parts.scrubber, position, duration, dragged, slider)),
             seekable: (known && song.supports(Control::Back)).then_some(duration),
-            buttons: buttons(parts, settings.controls, song, mouse, dragged.is_some()),
+            volume,
+            buttons,
         }
     }
 
-    /// Letak slider posisi dan durasi lagunya, bila bisa digeser.
-    pub fn slider(&self) -> Option<(Rect, i64)> {
-        Some((self.scrubber?.area, self.seekable?))
+    /// Slider yang bisa digeser, letaknya, dan nilai terbesarnya.
+    pub fn sliders(&self) -> impl Iterator<Item = (Slider, Rect, i64)> {
+        let position = self.scrubber.zip(self.seekable);
+        let position = position.map(|(slider, most)| (Slider::Position, slider.area, most));
+        let volume = self.volume.map(|slider| (Slider::Volume, slider.area, 100));
+        position.into_iter().chain(volume)
     }
 
     pub fn draw(&self, canvas: &Canvas, writer: &Writer) -> Result<()> {
-        for ((rect, text), font, paint) in [
-            (&self.title, TITLE, WHITE),
-            (&self.artist, ARTIST, self.tint),
-            (&self.elapsed, DIGITS, self.tint),
-        ] {
-            let text = writer.cut(text, font, rect.width)?;
-            canvas.write(&text, Point::new(rect.x, middle(*rect, text.size)), paint);
-        }
+        let (rect, text) = &self.elapsed;
+        let text = writer.line(text, DIGITS)?;
+        let at = Point::new(rect.x, middle(*rect, text.size));
+        canvas.write(&text, at, self.tint);
         let (rect, text) = &self.total;
         let text = writer.line(text, DIGITS)?;
         let left = rect.x + rect.width - text.size.width;
         canvas.write(&text, Point::new(left, middle(*rect, text.size)), self.tint);
-        if let Some(scrubber) = &self.scrubber {
+        for scrubber in [&self.scrubber, &self.volume].into_iter().flatten() {
             scrubber.draw(canvas);
         }
         for button in &self.buttons {
@@ -113,19 +142,23 @@ fn middle(rect: Rect, text: Size) -> f64 {
     rect.y + (rect.height - text.height) / 2.0
 }
 
+/// Semua tombol, dan slider volume bila sedang terbuka.
 fn buttons(
     parts: geometry::Player,
     controls: [Control; 5],
     song: &Playback,
-    mouse: Point,
-    dragging: bool,
-) -> Vec<Button<Action>> {
-    let size = |control| match control {
-        Control::PlayPause => PLAY_BUTTON,
-        _ => BUTTON,
-    };
-    let slots = parts.slots(controls.map(size));
-    let button = |(control, rect): (Control, Rect)| {
+    touch: Touch,
+) -> (Vec<Button<Action>>, Option<Scrubber>) {
+    let volume = song.volume.filter(|_| touch.volume_open);
+    let (controls, slots) = parts.controls(controls, volume.is_some());
+    let mut slider = None;
+    let button = |(control, mut rect): (Control, Rect)| {
+        if let (Control::Volume, Some(volume)) = (control, volume) {
+            let (button, area) = split_volume(rect);
+            rect = button;
+            let dragged = touch.dragged(Slider::Volume);
+            slider = Some(Scrubber::new(area, volume, 100, dragged, WHITE));
+        }
         let (icon, on) = look(control, song)?;
         Some(Button {
             rect,
@@ -141,10 +174,11 @@ fn buttons(
                 (true, false) => Ink::White,
             },
             action: Action::Control(control),
-            hovered: !dragging && rect.contains(mouse),
+            hovered: touch.dragged.is_none() && rect.contains(touch.mouse),
         })
     };
-    controls.into_iter().zip(slots).filter_map(button).collect()
+    let buttons = controls.into_iter().zip(slots).filter_map(button).collect();
+    (buttons, slider)
 }
 
 /// Ikon sebuah tombol, dan apakah fungsinya sedang menyala.
@@ -158,11 +192,21 @@ fn look(control: Control, song: &Playback) -> Option<(char, bool)> {
         Control::Next => (icons::NEXT, false),
         Control::Repeat if song.repeat == Repeat::One => (icons::REPEAT_ONE, true),
         Control::Repeat => (icons::REPEAT, song.repeat != Repeat::Off),
-        Control::Volume => (icons::VOLUME, false),
+        Control::Volume => (song.volume.map_or(icons::LOUD, speaker), false),
         Control::Back => (icons::BACK, false),
         Control::Forward => (icons::FORWARD, false),
-        Control::Favorite => (icons::HEART, song.favorite == Some(true)),
+        Control::Favorite if song.favorite == Some(true) => (icons::FULL_HEART, true),
+        Control::Favorite => (icons::HEART, false),
     })
+}
+
+fn speaker(volume: i64) -> char {
+    match volume_icon(volume) {
+        Icon::Muted => icons::MUTED,
+        Icon::Quiet => icons::QUIET,
+        Icon::Medium => icons::MEDIUM,
+        _ => icons::LOUD,
+    }
 }
 
 #[cfg(test)]
@@ -197,40 +241,67 @@ mod tests {
         }
     }
 
-    fn view(song: &Playback, dragged: Option<i64>) -> PlayerView {
+    const AWAY: Touch = Touch {
+        mouse: Point::new(0.0, 900.0),
+        dragged: None,
+        volume_open: false,
+    };
+
+    fn view(song: &Playback, settings: &Settings, touch: Touch) -> PlayerView {
         let column = Columns::new(Size::new(185.0, 32.0), false, false).player;
-        let outside = Point::new(0.0, 900.0);
-        PlayerView::new(
-            column,
-            &Settings::default(),
-            song,
-            [1.0; 3],
-            Paint::from(Color(0, 0, 255)),
-            dragged,
-            outside,
-        )
+        let accent = Paint::from(Color(0, 0, 255));
+        PlayerView::new(column, settings, song, [1.0; 3], accent, touch)
     }
 
     #[test]
     fn a_song_without_duration_has_no_scrubber() {
-        let live = view(&song(0), None);
-        assert!(live.scrubber.is_none() && live.slider().is_none());
+        let settings = Settings::default();
+        let live = view(&song(0), &settings, AWAY);
+        assert!(live.scrubber.is_none() && live.sliders().next().is_none());
         assert_eq!(live.elapsed.1, "1:05");
         assert_eq!(live.total.1, "");
-        let usual = view(&song(269_000), None);
-        assert!(usual.slider().is_some());
+        let usual = view(&song(269_000), &settings, AWAY);
+        assert!(usual.sliders().next().is_some());
         assert_eq!(usual.total.1, "4:29");
     }
 
     #[test]
     fn time_follows_the_slider_while_it_is_dragged() {
-        let dragged = view(&song(269_000), Some(120_000));
+        let touch = Touch {
+            dragged: Some((Slider::Position, 120_000)),
+            ..AWAY
+        };
+        let dragged = view(&song(269_000), &Settings::default(), touch);
         assert_eq!(dragged.elapsed.1, "2:00");
     }
 
     #[test]
+    fn the_volume_slider_opens_only_when_the_player_has_a_volume() {
+        let mut settings = Settings::default();
+        settings.controls[4] = Control::Volume;
+        let touch = Touch {
+            volume_open: true,
+            ..AWAY
+        };
+        let sliders = |volume, touch| {
+            let song = Playback {
+                volume,
+                ..song(269_000)
+            };
+            let view = view(&song, &settings, touch);
+            let sliders: Vec<_> = view.sliders().map(|(slider, ..)| slider).collect();
+            let last = view.buttons.last().unwrap();
+            (sliders, last.icon, last.is_enabled())
+        };
+        let (position, both) = (vec![Slider::Position], [Slider::Position, Slider::Volume]);
+        assert_eq!(sliders(None, touch), (position.clone(), icons::LOUD, false));
+        assert_eq!(sliders(Some(20), AWAY), (position, icons::QUIET, true));
+        assert_eq!(sliders(Some(0), touch), (both.to_vec(), icons::MUTED, true));
+    }
+
+    #[test]
     fn buttons_show_their_state() {
-        let view = view(&song(269_000), None);
+        let view = view(&song(269_000), &Settings::default(), AWAY);
         let ink = |control| {
             let mut buttons = view.buttons.iter();
             let button = buttons.find(|button| button.action == Action::Control(control));
