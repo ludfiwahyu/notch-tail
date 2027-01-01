@@ -4,6 +4,7 @@ pub mod kugou;
 pub mod lrclib;
 pub mod netease;
 pub mod qq_music;
+mod title;
 mod video;
 
 use std::fmt;
@@ -12,11 +13,15 @@ use std::time::Duration;
 
 use crate::features::lyrics::lrc;
 use crate::features::lyrics::pinyin;
-use crate::features::lyrics::search::video::Video;
+use crate::features::lyrics::search::video::{Fit, Video};
 use crate::features::music::Track;
 
 /// Lirik dengan selisih lebih jauh dari ini biasanya untuk versi lain, jadi waktunya tidak cocok.
 const MAX_DURATION_DIFF_MS: i64 = 3_000;
+/// Video lagu yang sudah pasti boleh lebih jauh, karena sering ada pembuka atau penutupnya.
+const MAX_VIDEO_DIFF_MS: i64 = 10_000;
+/// Pencarian yang berjalan bersamaan di satu layanan. Sisanya baru berjalan bila belum ketemu.
+const QUERIES_AT_ONCE: usize = 3;
 /// Hasil yang dicoba sebelum menyerah.
 const MAX_DOWNLOADS: usize = 6;
 /// "Musik murni": pengganti lirik untuk lagu instrumental di layanan Tiongkok.
@@ -118,35 +123,7 @@ pub fn best(track: &Track) -> Result<Option<String>, ureq::Error> {
         Err(error) => eprintln!("LRCLIB gagal: {error}"),
     }
 
-    let video = Video::new(track);
-    let queries = queries(track, video.as_ref());
-    let results: Vec<_> = thread::scope(|scope| {
-        let searches = Service::ALL.into_iter().flat_map(|service| {
-            let queries = queries.iter();
-            queries.map(move |query| (service, scope.spawn(move || service.search(query))))
-        });
-        // Semuanya harus sudah berjalan sebelum yang pertama ditunggu.
-        let searches: Vec<_> = searches.collect();
-        let finish = |(service, search): (_, thread::ScopedJoinHandle<_>)| {
-            (service, search.join().expect("pencarian tidak panik"))
-        };
-        searches.into_iter().map(finish).collect()
-    });
-    let mut found = Vec::new();
-    let mut failure = None;
-    for (service, result) in results {
-        match result {
-            Ok(candidates) => found.extend(candidates),
-            Err(error) => {
-                eprintln!("{service} gagal: {error}");
-                // Hanya LRCLIB yang resmi, jadi hanya kegagalannya yang layak dicoba lagi.
-                if service == Service::Lrclib {
-                    failure = Some(error);
-                }
-            }
-        }
-    }
-    let matching = matches(found, track, video.as_ref());
+    let (matching, failure) = find(track, Service::search);
     for candidate in matching.iter().take(MAX_DOWNLOADS) {
         match candidate.download() {
             Ok(Some(lrc)) if !lrc::parse(&lrc).is_empty() => {
@@ -159,6 +136,68 @@ pub fn best(track: &Track) -> Result<Option<String>, ureq::Error> {
     failure.map_or(Ok(None), Err)
 }
 
+/// Semua lagu yang cocok, dari yang paling cocok. `search` bertanya ke satu layanan.
+pub fn find(
+    track: &Track,
+    search: impl Fn(Service, &str) -> Result<Vec<Candidate>, ureq::Error> + Sync,
+) -> (Vec<Candidate>, Option<ureq::Error>) {
+    let video = Video::new(track);
+    let (mut found, mut failure) = (Vec::new(), None);
+    for queries in queries(track, video.as_ref()).chunks(QUERIES_AT_ONCE) {
+        ask(queries, &search, &mut found, &mut failure);
+        let matching = matches(found.clone(), track, video.as_ref());
+        let fit = |first: &Candidate| video.as_ref().and_then(|video| video.fit(first));
+        // Tanpa artis yang sama, pencarian berikutnya mungkin menemukan yang lebih cocok.
+        if matching
+            .first()
+            .is_some_and(|first| fit(first).is_none_or(Fit::is_named))
+        {
+            return (matching, failure);
+        }
+    }
+    (matches(found, track, video.as_ref()), failure)
+}
+
+/// Menanyakan semua `queries` ke semua layanan sekaligus.
+fn ask(
+    queries: &[String],
+    search: &(impl Fn(Service, &str) -> Result<Vec<Candidate>, ureq::Error> + Sync),
+    found: &mut Vec<Candidate>,
+    failure: &mut Option<ureq::Error>,
+) {
+    let results: Vec<_> = thread::scope(|scope| {
+        let searches = Service::ALL.into_iter().flat_map(|service| {
+            let queries = queries.iter();
+            queries.map(move |query| (service, scope.spawn(move || search(service, query))))
+        });
+        // Semuanya harus sudah berjalan sebelum yang pertama ditunggu.
+        let searches: Vec<_> = searches.collect();
+        let finish = |(service, search): (_, thread::ScopedJoinHandle<_>)| {
+            (service, search.join().expect("pencarian tidak panik"))
+        };
+        searches.into_iter().map(finish).collect()
+    });
+    for (service, result) in results {
+        match result {
+            // Lagu yang sama sering muncul di beberapa pencarian.
+            Ok(candidates) => {
+                for candidate in candidates {
+                    if !found.contains(&candidate) {
+                        found.push(candidate);
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("{service} gagal: {error}");
+                // Hanya LRCLIB yang resmi, jadi hanya kegagalannya yang layak dicoba lagi.
+                if service == Service::Lrclib {
+                    *failure = Some(error);
+                }
+            }
+        }
+    }
+}
+
 /// Judul dan artis cukup untuk hampir semua lagu. Keterangan versi malah menyulitkan pencarian.
 pub fn query(track: &Track) -> String {
     queries(track, Video::new(track).as_ref()).swap_remove(0)
@@ -167,36 +206,66 @@ pub fn query(track: &Track) -> String {
 /// Paling sedikit satu, dari yang paling utama.
 fn queries(track: &Track, video: Option<&Video>) -> Vec<String> {
     let title = base_title(&track.name).trim();
-    let usual = || vec![format!("{title} {}", track.artist).trim().to_string()];
+    let artist = video::artist_name(&track.artist);
+    let usual = || vec![format!("{title} {artist}").trim().to_string()];
     video.map_or_else(usual, Video::queries)
 }
 
 /// Lagu yang judul dan durasinya sama, dengan artis yang sama lebih dulu. Hasil pencarian juga
 /// berisi lagu lain dan versi live yang durasinya kebetulan mirip, jadi keterangan versi seperti
-/// "(Live)" harus ada juga di judul lagunya. Untuk video, artisnya juga harus sama.
-fn matches(mut candidates: Vec<Candidate>, track: &Track, video: Option<&Video>) -> Vec<Candidate> {
-    candidates.retain(|candidate| {
-        is_song(candidate, track, video)
-            && distance(candidate, track) <= MAX_DURATION_DIFF_MS
-            && !candidate.is_unsynced()
+/// "(Live)" harus ada juga di judul lagunya. Lagu di dalam video dinilai oleh `Video::fit`.
+fn matches(candidates: Vec<Candidate>, track: &Track, video: Option<&Video>) -> Vec<Candidate> {
+    let is_named = |fit: Fit| fit.is_named();
+    // Bila artis yang disebut videonya memang menyanyikannya, lagu orang lain pasti salah, walaupun
+    // durasinya kebetulan sama.
+    let knows_artist = video.is_some_and(|video| {
+        let mut fits = candidates.iter().filter_map(|song| video.fit(song));
+        fits.any(is_named)
     });
-    candidates.sort_by_key(|candidate| {
-        let distance = distance(candidate, track);
-        (
-            !has_same_artist(candidate, track),
+    let judge = |candidate: Candidate| {
+        let fit = match video {
+            Some(video) => Some(video.fit(&candidate)?),
+            None if has_same_title(&candidate, track) => None,
+            None => return None,
+        };
+        let limit = if fit.is_some_and(Fit::is_certain) {
+            MAX_VIDEO_DIFF_MS
+        } else {
+            MAX_DURATION_DIFF_MS
+        };
+        let distance = distance(&candidate, track);
+        let is_usable = distance <= limit
+            && !candidate.is_unsynced()
+            && (!knows_artist || fit.is_none_or(is_named));
+        let order = (
+            distance > MAX_DURATION_DIFF_MS,
+            fit,
+            !has_same_artist(&candidate, track),
             candidate.service,
             distance,
-        )
-    });
-    candidates
+        );
+        is_usable.then_some((order, candidate))
+    };
+    let mut matching: Vec<_> = candidates.into_iter().filter_map(judge).collect();
+    matching.sort_by_key(|(order, _)| *order);
+    matching
+        .into_iter()
+        .map(|(_, candidate)| candidate)
+        .collect()
 }
 
 /// Untuk dipilih pengguna: semua hasil, dari yang paling mirip.
 pub fn rank(candidates: &mut [Candidate], track: &Track) {
     let video = Video::new(track);
     candidates.sort_by_cached_key(|candidate| {
+        let fit = video.as_ref().and_then(|video| video.fit(candidate));
+        let is_song = match &video {
+            Some(_) => fit.is_some(),
+            None => has_same_title(candidate, track),
+        };
         (
-            !is_song(candidate, track, video.as_ref()),
+            !is_song,
+            fit,
             !has_same_artist(candidate, track),
             candidate.is_unsynced(),
             distance(candidate, track),
@@ -207,13 +276,6 @@ pub fn rank(candidates: &mut [Candidate], track: &Track) {
 
 fn distance(candidate: &Candidate, track: &Track) -> i64 {
     (candidate.duration_ms - track.duration_ms).abs()
-}
-
-fn is_song(candidate: &Candidate, track: &Track, video: Option<&Video>) -> bool {
-    match video {
-        Some(video) => video.contains(candidate),
-        None => has_same_title(candidate, track),
-    }
 }
 
 fn has_same_title(candidate: &Candidate, track: &Track) -> bool {
@@ -367,6 +429,41 @@ mod tests {
     }
 
     #[test]
+    fn a_named_artist_wins_over_a_closer_duration() {
+        let songs = || {
+            vec![
+                candidate(1, "你好不好", "Nama Lain", 281_000),
+                candidate(2, "你, 好不好?", "周兴哲", 286_000),
+            ]
+        };
+        let found = |title, duration| {
+            let track = track(title, "Kanal", duration);
+            ids(&matches(songs(), &track, Video::new(&track).as_ref()))
+        };
+        assert_eq!(found("你，好不好？ - 周興哲 [Lirik]", 280_000), [2]);
+        // Lagu orang lain tidak menggantikan versi yang durasinya jauh berbeda.
+        assert!(found("你，好不好？ - 周興哲 [Lirik]", 300_000).is_empty());
+        assert_eq!(found("你，好不好？ [Lirik]", 280_000), [1]);
+    }
+
+    #[test]
+    fn later_queries_are_only_asked_while_nothing_certain_is_found() {
+        let asked = |title: &str, artist: &'static str| {
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            let track = track(title, "Kanal", 200_000);
+            let search = |_, _: &str| {
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(vec![candidate(1, "下辈子早点相遇", artist, 200_000)])
+            };
+            assert_eq!(find(&track, search).0.len(), 1);
+            count.into_inner() / Service::ALL.len()
+        };
+        let title = "[Vietsub] Kiếp sau || Gặp nhau sớm (下辈子早点相遇) - 小灿";
+        assert_eq!(asked(title, "小灿"), QUERIES_AT_ONCE);
+        assert!(asked(title, "Nama Lain") > QUERIES_AT_ONCE);
+    }
+
+    #[test]
     fn unsynced_lyrics_can_only_be_chosen_by_hand() {
         let track = track("Lagu", "A", 200_000);
         let mut plain = candidate(0, "Lagu", "A", 200_000);
@@ -400,6 +497,12 @@ mod tests {
                 "Nella Kharisma - Sayang 2 | Dangdut [OFFICIAL]",
                 "DD STAR Record",
                 264,
+                true,
+            ),
+            (
+                "[Engsub + Vietsub] Let’s meet earlier in the next life || Kiếp sau hãy gặp nhau sớm (下辈子让我们早点相遇)",
+                "Mandarin Base",
+                184,
                 true,
             ),
             (

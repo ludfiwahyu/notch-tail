@@ -99,6 +99,31 @@ fn to_pinyin(text: &str) -> String {
     output.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Pinyin tanpa nada, spasi, dan huruf besar, untuk membandingkan nama.
+pub fn plain(text: &str) -> String {
+    let reading = without_tones(&to_pinyin(text));
+    let letters = reading.chars().filter(|c| c.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
+/// Huruf bernada pinyin menjadi huruf biasa.
+pub fn without_tones(text: &str) -> String {
+    const TONES: [(&str, char); 6] = [
+        ("āáǎà", 'a'),
+        ("ēéěè", 'e'),
+        ("īíǐì", 'i'),
+        ("ōóǒò", 'o'),
+        ("ūúǔù", 'u'),
+        ("ǖǘǚǜü", 'u'),
+    ];
+    let plain = |c: char| {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        let found = TONES.iter().find(|(toned, _)| toned.contains(lower));
+        found.map_or(c, |&(_, letter)| letter)
+    };
+    text.chars().map(plain).collect()
+}
+
 fn capitalize(word: &str) -> String {
     let mut chars = word.chars();
     let first = chars.next().into_iter().flat_map(char::to_uppercase);

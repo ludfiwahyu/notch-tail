@@ -1,75 +1,74 @@
 //! Lagu di dalam judul video, misalnya "Hindia - Secukupnya (Official Music Video)".
 //!
-//! Browser hanya melaporkan judul video dan nama kanalnya. Judul itu dipecah menjadi bagian-bagian
-//! yang mungkin nama lagu atau artis, lalu hasil pencarian dicocokkan dengan semuanya. Dengan begitu
-//! urutan artis dan lagunya tidak perlu ditebak.
+//! Browser hanya melaporkan judul video dan nama kanalnya. `title.rs` memecah judul itu menjadi
+//! nama-nama yang mungkin nama lagu atau artis. Di sini semuanya dicari, lalu setiap hasil dinilai
+//! dengan semua nama itu. Dengan begitu urutan artis dan lagunya tidak perlu ditebak.
 
 use crate::features::lyrics::pinyin;
+use crate::features::lyrics::search::title::{
+    Mark, Name, Title, is_latin, one_script, without_guest, without_labels, words,
+};
 use crate::features::lyrics::search::{Candidate, base_title, key, without_artist};
 use crate::features::music::Track;
 
-/// Keterangan video. Satu saja sudah cukup untuk mengenali bagian yang bukan nama lagu.
-const LABELS: [&str; 23] = [
-    "official",
-    "mv",
-    "lyric",
-    "lyrics",
-    "lirik",
-    "audio",
-    "clip",
-    "klip",
-    "visualizer",
-    "visualiser",
+/// Pencarian paling banyak untuk satu video.
+const MAX_QUERIES: usize = 6;
+/// Judul yang beda sedikit dianggap sama bila kemiripannya paling sedikit segini, dan hanya bila
+/// judulnya cukup panjang.
+const MIN_LIKENESS: f64 = 0.8;
+const MIN_LIKE_LENGTH: usize = 5;
+/// Judul yang cukup khas untuk dipercaya tanpa nama artisnya: jumlah huruf di aksara tanpa spasi,
+/// atau jumlah kata dan huruf Latin.
+const TELLING_NATIVE: usize = 4;
+const TELLING_LATIN: (usize, usize) = (4, 16);
+/// Huruf pinyin paling sedikit untuk dikenali di tengah teks lain.
+const MIN_SPELLED: usize = 8;
+/// Kata yang dipakai banyak kanal dan artis, jadi tidak membedakan siapa pun.
+const COMMON_NAMES: [&str; 6] = ["channel", "music", "official", "topic", "records", "studio"];
+/// Versi yang temponya lain, jadi waktu liriknya tidak cocok kecuali judul videonya menyebutnya.
+const OTHER_TAKES: [&str; 13] = [
+    "live",
+    "remix",
+    "dj",
+    "instrumental",
     "karaoke",
-    "hd",
-    "hq",
-    "4k",
-    "1080p",
-    "remaster",
-    "remastered",
-    "performance",
-    "teaser",
-    "trailer",
-    "60fps",
-    "uhd",
-    "vevo",
+    "slowed",
+    "acoustic",
+    "piano",
+    "现场",
+    "伴奏",
+    "加速",
+    "慢速",
+    "纯音乐",
 ];
-/// Kata yang sering menemani keterangan di atas, tetapi juga bisa menjadi judul lagu.
-const FILLERS: [&str; 16] = [
-    "music", "musik", "video", "live", "version", "ver", "versi", "full", "original", "new", "the",
-    "with", "and", "english", "sub", "resmi",
-];
-/// Keterangan dalam bahasa Mandarin dan Jepang, yang ditulis tanpa spasi.
-const HAN_LABELS: [&str; 17] = [
-    "動態歌詞",
-    "动态歌词",
-    "歌詞版",
-    "歌词版",
-    "歌詞",
-    "歌词",
-    "高音質",
-    "高音质",
-    "無損",
-    "无损",
-    "官方版",
-    "官方",
-    "完整版",
-    "高清",
-    "字幕",
-    "公式",
-    "中字",
-];
-/// Artis tamu ditulis setelah kata ini.
-const GUESTS: [&str; 3] = ["feat", "ft", "featuring"];
+
+/// Seberapa cocok sebuah lagu dengan videonya. Yang lebih kecil lebih cocok.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Fit {
+    /// Artisnya tidak disebut di judul maupun nama kanalnya.
+    is_unnamed: bool,
+    /// Judulnya beda sedikit.
+    is_close: bool,
+    /// Versi yang tidak disebut di judul videonya.
+    is_other_version: bool,
+}
+
+impl Fit {
+    /// Judul dan artisnya sama persis, jadi pasti lagunya.
+    pub fn is_certain(self) -> bool {
+        !self.is_unnamed && !self.is_close && !self.is_other_version
+    }
+
+    pub fn is_named(self) -> bool {
+        !self.is_unnamed
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Video {
     title: String,
     channel: String,
-    /// Bagian utama judulnya, dari depan.
-    names: Vec<String>,
-    /// Isi kurung biasa, biasanya nama lain atau keterangan.
-    asides: Vec<String>,
+    read: Title,
 }
 
 impl Video {
@@ -78,40 +77,60 @@ impl Video {
         if !track.album.is_empty() {
             return None;
         }
-        let (mut names, mut asides) = (Vec::new(), Vec::new());
-        for (part, is_aside) in split(&track.name) {
-            let (name, guest) = without_guest(&part);
-            let name = without_labels(name);
-            let list = if is_aside { &mut asides } else { &mut names };
-            list.extend([name].into_iter().filter(|name| !key(name).is_empty()));
-            asides.extend(guest.map(str::to_string));
-        }
-        let is_plain = names.len() == 1 && key(&names[0]) == key(&track.name);
-        (!names.is_empty() && !is_plain).then(|| Self {
+        let read = Title::new(&track.name);
+        let is_plain = match read.names.as_slice() {
+            [] => true,
+            [name] => {
+                key(&name.text) == key(&track.name) && one_script(&name.text, true) == name.text
+            }
+            _ => false,
+        };
+        (!is_plain).then(|| Self {
             title: track.name.clone(),
             channel: track.artist.clone(),
-            names,
-            asides,
+            read,
         })
     }
 
-    /// Nama lagu dan artis biasanya ada di dua bagian pertama. Bagian yang ditulis dalam dua aksara
-    /// dicari satu per satu, karena layanannya hanya mengenal salah satunya.
+    /// Dari yang paling mungkin menemukan lagunya. Nama lagu dan artis biasanya ada di dua bagian
+    /// pertama. Nama dalam dua aksara dicari satu per satu, karena layanannya hanya mengenal salah
+    /// satunya. Judul Latin dari lagu yang diterjemahkan sering tidak ada di layanan mana pun, jadi
+    /// nama aslinya dicari lebih dulu.
     pub fn queries(&self) -> Vec<String> {
-        let channel = without_labels(&self.channel);
-        let mut parts: Vec<&str> = self.names.iter().take(2).map(String::as_str).collect();
+        let names = &self.read.names;
+        let channel = artist_name(&self.channel);
+        let main = names.iter().filter(|name| name.mark < Mark::Aside);
+        let mut parts: Vec<&str> = main.take(2).map(|name| name.text.as_str()).collect();
+        if parts.is_empty() {
+            parts.extend(names.iter().take(2).map(|name| name.text.as_str()));
+        }
         if parts.len() == 1 {
             parts.push(&channel);
         }
-        let join = |form: fn(&str) -> String| {
-            let forms: Vec<_> = parts.iter().map(|part| form(part)).collect();
-            forms.join(" ").trim().to_string()
+        let natives = self.natives();
+        let whole = join(parts.iter().map(|part| part.to_string()));
+        let latin = join(parts.iter().map(|part| one_script(part, true)));
+        let pair = self.native_pair(&natives, &channel);
+        let mut alone: Vec<&(String, Mark)> = natives.iter().collect();
+        // Judul lagu biasanya lebih panjang daripada nama artis.
+        alone.sort_by_key(|(text, mark)| {
+            let length = std::cmp::Reverse(key(text).chars().count());
+            (*mark != Mark::Title, *mark == Mark::Quote, length)
+        });
+        let mut alone = alone.into_iter().map(|(text, _)| text.clone());
+        let mut queries = if self.read.is_foreign && !natives.is_empty() {
+            let mut queries = vec![pair];
+            queries.extend(alone.next());
+            queries.push(whole);
+            queries.push(latin);
+            queries
+        } else {
+            vec![whole, latin, pair]
         };
-        let mut queries = vec![
-            join(str::to_string),
-            join(|part| one_script(part, true)),
-            join(|part| one_script(part, false)),
-        ];
+        queries.extend(alone);
+        if natives.is_empty() {
+            queries.extend(names.iter().map(|name| name.text.clone()));
+        }
         let mut seen = Vec::new();
         queries.retain(|query| {
             let key = key(query);
@@ -119,162 +138,203 @@ impl Video {
             seen.push(key);
             is_new
         });
+        queries.truncate(MAX_QUERIES);
         queries
     }
 
-    /// Judul lagunya harus sama dengan salah satu bagian, dan artisnya harus disebut di judul video
-    /// atau nama kanalnya. Tanpa itu, video biasa bisa mendapat lirik lagu yang judulnya kebetulan
-    /// sama.
-    pub fn contains(&self, candidate: &Candidate) -> bool {
+    /// Nama dalam aksara selain Latin, tanpa yang berulang.
+    fn natives(&self) -> Vec<(String, Mark)> {
+        let mut natives: Vec<(String, Mark)> = Vec::new();
+        for name in &self.read.names {
+            if let Some(text) = name.native()
+                && natives.iter().all(|(other, _)| key(other) != key(&text))
+            {
+                natives.push((text, name.mark));
+            }
+        }
+        natives
+    }
+
+    /// Dua nama yang paling mungkin menjadi judul dan artisnya, dengan urutan seperti di judulnya.
+    fn native_pair(&self, natives: &[(String, Mark)], channel: &str) -> String {
+        let mut order: Vec<usize> = (0..natives.len()).collect();
+        order.sort_by_key(|&index| natives[index].1);
+        order.truncate(2);
+        order.sort_unstable();
+        let pair = order.into_iter().map(|index| natives[index].0.clone());
+        if natives.len() == 1 && self.read.names.len() == 1 {
+            return join(pair.chain([one_script(channel, false)]));
+        }
+        join(pair)
+    }
+
+    /// Judul lagunya harus sama dengan salah satu nama, dan artisnya harus disebut di judul video
+    /// atau nama kanalnya. Tanpa artis, judulnya harus khas dan videonya harus jelas sebuah lagu.
+    /// Tanpa itu, video biasa bisa mendapat lirik lagu yang judulnya kebetulan sama.
+    pub fn fit(&self, candidate: &Candidate) -> Option<Fit> {
         let title = without_artist(&candidate.title, &candidate.artist);
         let base = base_title(title);
-        let version = key(&title[base.len()..]);
         let song = key(base);
-        let is_song = |name: &String| {
-            let other = one_script(name, false);
-            // Judul Mandarin sering hanya dipisah spasi dari artisnya, misalnya "晴天 周杰倫".
-            let mut words = other.split_whitespace().filter(|word| !word.is_ascii());
-            [name, &one_script(name, true), &other]
-                .iter()
-                .any(|form| key(form) == song)
-                || words.any(|word| key(word) == song)
+        if song.is_empty() {
+            return None;
+        }
+        let version = &title[base.len()..];
+        let is_other_version = !key(&self.title).contains(&key(version));
+        if is_other_version && is_other_take(version) {
+            return None;
+        }
+        let spelled = spelled(base);
+        let names = || self.read.names.iter();
+        let is_same = |name: &Name| forms(&name.text).contains(&song);
+        let is_close = |name: &Name| {
+            name.native()
+                .is_some_and(|name| is_like(&key(&name), &song))
         };
-        !song.is_empty()
-            && self.names.iter().chain(&self.asides).any(is_song)
-            && key(&self.title).contains(&version)
-            && artists(&candidate.artist).iter().any(|artist| {
-                let is_named = key(artist) != song && mentions(&self.title, artist);
-                is_named || mentions(&self.channel, artist) || is_handle(&self.channel, artist)
+        let is_spelled = || {
+            let spelled = spelled.as_deref();
+            spelled.is_some_and(|spelled| names().any(|name| spells(&name.text, spelled)))
+        };
+        // Nama lagunya sendiri tidak dihitung, misalnya artis "月亮" di "月亮代表我的心".
+        let rest = words(&self.title).replace(&words(base), " ");
+        let is_named = || {
+            artists(&candidate.artist).iter().any(|artist| {
+                key(artist) != song && self.names(artist, &rest)
+                    || mentions(&self.channel, artist)
+                    || is_handle(&self.channel, artist)
             })
-    }
-}
-
-/// Bagian-bagian judul, dan apakah letaknya di dalam kurung biasa.
-fn split(title: &str) -> Vec<(String, bool)> {
-    let title = title.replace("M/V", "MV").replace("m/v", "mv");
-    let chars: Vec<char> = title.chars().collect();
-    let at = |index: usize| chars.get(index).copied().unwrap_or(' ');
-    let before = |index: usize| index.checked_sub(1).map_or(' ', at);
-    // Apostrof di tengah atau akhir kata bukan tanda kutip, misalnya "Knockin' on Heaven's Door".
-    let opens = |index: usize| {
-        matches!(at(index), '\'' | '’' | '‘')
-            && !before(index).is_alphanumeric()
-            && at(index + 1).is_alphanumeric()
-    };
-    let closes = |index: usize| {
-        matches!(at(index), '\'' | '’')
-            && !before(index).is_whitespace()
-            && !at(index + 1).is_alphanumeric()
-    };
-    let mut parts = vec![(String::new(), false)];
-    let mut depth = 0_usize;
-    let mut closing_quote = None;
-    for index in 0..chars.len() {
-        let character = chars[index];
-        let is_between = before(index).is_whitespace() || at(index + 1).is_whitespace();
-        let is_separator = match character {
-            '(' | '（' | '[' | '［' => {
-                depth += 1;
-                true
-            }
-            ')' | '）' | ']' | '］' => {
-                depth = depth.saturating_sub(1);
-                true
-            }
-            '\'' | '’' | '‘' if closing_quote == Some(index) => {
-                closing_quote = None;
-                true
-            }
-            '\'' | '’' | '‘' if closing_quote.is_none() && opens(index) => {
-                closing_quote = (index + 3..chars.len()).find(|&index| closes(index));
-                closing_quote.is_some()
-            }
-            '\'' | '’' | '‘' => false,
-            '-' | '/' | '_' | '~' => is_between,
-            '|' | '#' | '"' => true,
-            '…' | '·' | '•' => false,
-            // Kurung Tiongkok, garis panjang, bintang, not balok, dan emoji.
-            _ => {
-                !character.is_ascii() && !character.is_alphanumeric() && !character.is_whitespace()
-            }
         };
-        if is_separator {
-            parts.push((String::new(), depth > 0));
-        } else if let Some((part, _)) = parts.last_mut() {
-            part.push(character);
-        }
-    }
-    let trimmed = parts.into_iter().map(|(part, is_aside)| {
-        let words: Vec<_> = part.split_whitespace().collect();
-        (words.join(" "), is_aside)
-    });
-    trimmed.filter(|(part, _)| !part.is_empty()).collect()
-}
-
-/// Nama sebelum "feat.", dan artis tamu sesudahnya.
-fn without_guest(part: &str) -> (&str, Option<&str>) {
-    let mut start = 0;
-    for word in part.split_inclusive(' ') {
-        if GUESTS.contains(&key(word).as_str()) {
-            let guest = part[start + word.len()..].trim();
-            return (
-                part[..start].trim(),
-                Some(guest).filter(|guest| !guest.is_empty()),
-            );
-        }
-        start += word.len();
-    }
-    (part, None)
-}
-
-/// Membuang keterangan di akhir, misalnya "Jatuh Suka Official Music Video". Kosong bila isinya
-/// hanya keterangan.
-fn without_labels(part: &str) -> String {
-    // Keterangan Mandarin diganti dengan kata yang dikenal, supaya cukup diperiksa dengan satu cara.
-    let spaced = HAN_LABELS.iter().fold(part.to_string(), |part, label| {
-        part.replace(label, " lyrics ")
-    });
-    let words: Vec<&str> = spaced.split_whitespace().collect();
-    let is = |list: &[&str], word: &str| {
-        let mut pieces = word
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|piece| !piece.is_empty());
-        pieces.all(|piece| list.contains(&piece.to_lowercase().as_str()))
-    };
-    let known = |word: &&&str| is(&LABELS, word) || is(&FILLERS, word);
-    let count = words.iter().rev().take_while(known).count();
-    let (name, labels) = words.split_at(words.len() - count);
-    if labels.len() > 1 || labels.iter().any(|word| is(&LABELS, word)) {
-        return name.join(" ");
-    }
-    part.trim().to_string()
-}
-
-/// Hanya huruf Latin dan angkanya, atau hanya aksara lainnya. Sama dengan `name` bila salah satunya
-/// tidak ada.
-fn one_script(name: &str, latin: bool) -> String {
-    let kept: String = name
-        .chars()
-        .map(|c| {
-            if is_latin(c) == latin || !c.is_alphanumeric() {
-                c
-            } else {
-                ' '
+        let same = names().any(is_same);
+        let close = !same && names().any(is_close);
+        if same || close || is_spelled() {
+            if is_named() {
+                return Some(Fit {
+                    is_unnamed: false,
+                    is_close: close,
+                    is_other_version,
+                });
             }
-        })
-        .collect();
-    if key(&kept).is_empty() {
-        return name.to_string();
+            // Potongan lirik di dalam kutipan sering sama dengan judul lagu lain.
+            // Nama Latin di samping nama aslinya hanya terjemahan, yang bisa menjadi judul lagu lain.
+            let is_translation = |name: &Name| {
+                self.read.is_foreign
+                    && name.native().is_none()
+                    && names().any(|name| name.native().is_some())
+            };
+            let is_alone = names()
+                .filter(|name| name.mark != Mark::Quote && !is_translation(name))
+                .any(|name| is_same(name) || is_close(name));
+            if is_alone && self.read.is_music && is_telling(base) {
+                return Some(Fit {
+                    is_unnamed: true,
+                    is_close: close,
+                    is_other_version,
+                });
+            }
+        }
+        None
     }
-    let words = kept.split_whitespace().filter(|word| !key(word).is_empty());
-    let words = words.collect::<Vec<_>>().join(" ");
-    words
-        .trim_start_matches(|c: char| !c.is_alphanumeric())
-        .to_string()
+
+    /// Apakah artis itu disebut di `rest`, yaitu sisa judul videonya, atau ditulis dengan pinyin.
+    fn names(&self, artist: &str, rest: &str) -> bool {
+        let is_spelled = |spelled: String| {
+            let mut names = self.read.names.iter().map(|name| name.text.as_str());
+            names.any(|name| spells(name, &spelled))
+                || self.read.guests.iter().any(|guest| spells(guest, &spelled))
+        };
+        rest.contains(&words(artist)) || spelled(artist).is_some_and(is_spelled)
+    }
 }
 
-fn is_latin(c: char) -> bool {
-    c.is_numeric() || c.is_lowercase() || c.is_uppercase()
+/// Nama artis di nama kanalnya, misalnya "牛奶咖啡 - Topic".
+pub fn artist_name(channel: &str) -> String {
+    let channel = channel.trim();
+    without_labels(channel.strip_suffix("- Topic").unwrap_or(channel))
+}
+
+fn join(parts: impl Iterator<Item = String>) -> String {
+    parts.collect::<Vec<_>>().join(" ").trim().to_string()
+}
+
+/// Semua cara membaca sebuah nama, dalam bentuk `key`.
+fn forms(name: &str) -> Vec<String> {
+    let native = one_script(name, false);
+    let mut forms = vec![key(name), key(&one_script(name, true)), key(&native)];
+    // Judul Mandarin sering hanya dipisah spasi dari artisnya, misalnya "晴天 周杰倫".
+    let words = native.split_whitespace().filter(|word| !word.is_ascii());
+    forms.extend(words.map(key));
+    // "Someone Like You by Adele"
+    forms.extend(name.rsplit_once(" by ").map(|(song, _)| key(song)));
+    forms
+}
+
+fn is_other_take(version: &str) -> bool {
+    let words = words(version);
+    let mut latin = words.split_whitespace();
+    latin.any(|word| OTHER_TAKES.contains(&word) || word.starts_with("dj"))
+        || OTHER_TAKES
+            .iter()
+            .any(|take| !take.is_ascii() && key(version).contains(take))
+}
+
+/// Judul yang jarang dipakai dua lagu.
+fn is_telling(title: &str) -> bool {
+    let (latin, native): (Vec<char>, Vec<char>) = key(title).chars().partition(|&c| is_latin(c));
+    let (words, letters) = TELLING_LATIN;
+    native.len() >= TELLING_NATIVE
+        || native.is_empty() && latin.len() >= letters && title.split_whitespace().count() >= words
+}
+
+/// Dua judul yang hanya beda beberapa huruf, misalnya "下辈子让我们早点相遇" dan "下辈子早点相遇".
+fn is_like(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().min(b.len()) < MIN_LIKE_LENGTH || b.iter().any(|&c| is_latin(c)) {
+        return false;
+    }
+    // Panjang deretan huruf yang sama, dengan urutan yang sama.
+    let mut row = vec![0; b.len() + 1];
+    for &left in &a {
+        let mut corner = 0;
+        for (index, &right) in b.iter().enumerate() {
+            let above = row[index + 1];
+            row[index + 1] = if left == right {
+                corner + 1
+            } else {
+                above.max(row[index])
+            };
+            corner = above;
+        }
+    }
+    let same = row[b.len()] as f64;
+    2.0 * same / (a.len() + b.len()) as f64 >= MIN_LIKENESS
+}
+
+/// Pinyin tanpa nada dan spasi. `None` bila tidak ada aksara Hannya.
+fn spelled(name: &str) -> Option<String> {
+    let has_han = name.contains(pinyin::is_han);
+    has_han.then(|| pinyin::plain(name))
+}
+
+/// Apakah `name` adalah pinyin itu, atau memuatnya sebagai kata-kata utuh yang berurutan.
+fn spells(name: &str, spelled: &str) -> bool {
+    let name = pinyin::without_tones(&one_script(name, true));
+    if key(&name) == spelled {
+        return true;
+    }
+    let words: Vec<String> = name.split_whitespace().map(key).collect();
+    spelled.len() >= MIN_SPELLED
+        && (0..words.len()).any(|start| {
+            let mut rest = spelled;
+            words[start..].iter().any(|word| {
+                match rest
+                    .strip_prefix(word.as_str())
+                    .filter(|_| !word.is_empty())
+                {
+                    Some(left) => rest = left,
+                    None => rest = "-",
+                }
+                rest.is_empty()
+            })
+        })
 }
 
 /// Nama-nama di kolom artis, misalnya "冯沁苑(买辣椒也用券)" atau "Jay Chou 周杰伦, 袁咏琳".
@@ -285,30 +345,16 @@ fn artists(field: &str) -> Vec<String> {
         [Some(name), guest].into_iter().flatten()
     });
     let forms = names.flat_map(|name| [one_script(name, true), one_script(name, false)]);
-    forms.filter(|name| key(name).chars().count() > 1).collect()
+    let is_telling = |name: &String| {
+        let key = key(name);
+        key.chars().count() > 1 && !COMMON_NAMES.contains(&key.as_str())
+    };
+    forms.filter(is_telling).collect()
 }
 
 /// Apakah `name` ada di dalam `text` sebagai kata utuh, jadi "En" tidak ditemukan di "Queen".
 fn mentions(text: &str, name: &str) -> bool {
     words(text).contains(&words(name))
-}
-
-/// Setiap kata diapit spasi. Aksara tanpa spasi, seperti Mandarin, dipisah per huruf.
-fn words(text: &str) -> String {
-    let mut words = String::from(" ");
-    for c in pinyin::simplify(text).chars() {
-        if c.is_alphanumeric() && is_latin(c) {
-            words.extend(c.to_lowercase());
-        } else if c.is_alphanumeric() {
-            words.extend([' ', c, ' ']);
-        } else if !matches!(c, '.' | '\'' | '’') {
-            words.push(' ');
-        }
-    }
-    format!(
-        " {} ",
-        words.split_whitespace().collect::<Vec<_>>().join(" ")
-    )
 }
 
 /// Kanal sering menulis nama artisnya tanpa spasi, misalnya "TheWeekndVEVO".
@@ -338,7 +384,11 @@ mod tests {
     }
 
     fn is_found(video: &Video, title: &str, artist: &str) -> bool {
-        video.contains(&Candidate {
+        fit(video, title, artist).is_some()
+    }
+
+    fn fit(video: &Video, title: &str, artist: &str) -> Option<Fit> {
+        video.fit(&Candidate {
             service: Service::NetEase,
             title: title.into(),
             artist: artist.into(),
@@ -399,7 +449,7 @@ mod tests {
             ),
         ];
         for (title, channel, query) in titles {
-            assert_eq!(video(title, channel).queries(), [query]);
+            assert_eq!(video(title, channel).queries()[0], query);
         }
     }
 
@@ -410,7 +460,7 @@ mod tests {
             "周杰倫 Jay Chou",
         );
         assert_eq!(
-            video.queries(),
+            video.queries()[..3],
             [
                 "周杰倫 Jay Chou 晴天 Sunny Day",
                 "Jay Chou Sunny Day",
@@ -474,25 +524,84 @@ mod tests {
         assert!(is_found(&video, "Mamushi", "Yuki Chiba、Megan"));
     }
 
+    /// Nama aslinya dicari lebih dulu, bukan terjemahannya.
     #[test]
-    fn titles_that_look_like_labels_or_quotes_are_kept() {
-        let names = |title| video(title, "").names;
-        assert_eq!(
-            names("Madonna - Music (Official Video)"),
-            ["Madonna", "Music"]
+    fn translated_titles_are_searched_by_their_own_name() {
+        for (title, query) in [
+            (
+                "[Engsub + Vietsub] Let’s meet earlier in the next life || Kiếp sau hãy gặp nhau sớm (下辈子让我们早点相遇)",
+                "下辈子让我们早点相遇",
+            ),
+            (
+                "[Vietsub + Pinyin] Kiếp Sau Hãy Gặp Nhau Sớm Hơn (Bản Nam) - Tiểu Xán | 下辈子早点相遇 - 小灿",
+                "下辈子早点相遇 小灿",
+            ),
+            (
+                "[Vietsub+Pinyin] Xin chào ngày mai 《明天你好》/ Milk@Coffee (牛奶咖啡)",
+                "明天你好 牛奶咖啡",
+            ),
+        ] {
+            assert_eq!(video(title, "Mandarin Base").queries()[0], query);
+        }
+    }
+
+    #[test]
+    fn a_telling_title_is_enough_when_no_artist_is_named() {
+        let video = video(
+            "[Engsub + Vietsub] Let’s meet earlier in the next life || Kiếp sau hãy gặp nhau sớm (下辈子让我们早点相遇)",
+            "Mandarin Base",
         );
-        assert_eq!(
-            names("Lana Del Rey - Video Games"),
-            ["Lana Del Rey", "Video Games"]
+        let like = fit(&video, "下辈子早点相遇 (男版)", "小灿").expect("beda tiga huruf");
+        assert!(!like.is_named() && !like.is_certain());
+        let same = fit(&video, "下辈子让我们早点相遇", "吴加疆").unwrap();
+        assert!(same < like, "judul yang sama lebih cocok");
+        assert!(!is_found(&video, "下辈子", "小灿"), "judul sebagian");
+        assert!(
+            !is_found(&video, "下辈子早点相遇 (DJ版)", "小灿"),
+            "temponya lain"
         );
-        assert_eq!(
-            names("Guns N' Roses - Knockin' On Heaven's Door"),
-            ["Guns N' Roses", "Knockin' On Heaven's Door"]
+        let short = self::video("后来 (Hou Lai) - Lirik Terjemahan", "Kanal");
+        assert!(!is_found(&short, "后来", "刘若英"), "judul yang umum");
+        assert!(is_found(
+            &self::video("后来 - 刘若英 | Lirik", "Kanal"),
+            "后来",
+            "刘若英"
+        ));
+    }
+
+    #[test]
+    fn an_artist_is_not_part_of_the_song_or_a_common_name() {
+        let moon = video("月亮代表我的心 The Moon - Pinyin", "Learn Chinese Channel");
+        let fit = |artist| fit(&moon, "月亮代表我的心", artist).unwrap();
+        assert!(!fit("月亮").is_named() && !fit("小柔Channel").is_named());
+        assert!(
+            self::fit(
+                &video("月亮代表我的心 - 月亮", ""),
+                "月亮代表我的心",
+                "月亮"
+            )
+            .unwrap()
+            .is_named()
         );
-        assert_eq!(
-            names("Led Zeppelin - Rock 'n' Roll"),
-            ["Led Zeppelin", "Rock 'n' Roll"]
+    }
+
+    #[test]
+    fn a_translation_is_not_the_song() {
+        let video = video("[Vietsub] Nên Viết Thế Nào Về Tôi (该怎么写我)", "Kanal");
+        assert!(!is_found(&video, "Nên Viết Thế Nào Về Tôi", "Minh Shay"));
+        assert!(is_found(&video, "该怎么写我", "沈才华"));
+    }
+
+    #[test]
+    fn names_may_be_written_in_pinyin() {
+        let video = video(
+            "Wo Men Bu Yi Yang - Da Zhuang (Lirik Lagu Terjemahan)",
+            "Kanal",
         );
+        assert!(is_found(&video, "我们不一样", "大壮"));
+        assert!(!is_found(&video, "我们不一样", "小壮"));
+        let toned = self::video("Ruò Yuè Liàng Méi Lái - 王宇宙 [Pinyin Lyric]", "Kanal");
+        assert!(is_found(&toned, "若月亮没来", "王宇宙"));
     }
 
     #[test]

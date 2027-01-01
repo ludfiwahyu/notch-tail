@@ -76,7 +76,7 @@ Aturan batasnya:
 
 - Ditulis dalam Rust dengan crate `windows`. Jendelanya transparan, selalu di atas, tidak mengambil fokus, dan tidak muncul di taskbar. Gambarnya memakai Direct2D dan DirectComposition.
 - Lagu dibaca dari `GlobalSystemMediaTransportControlsSessionManager`, API resmi Windows yang diisi oleh Spotify, browser, dan pemutar lain yang mendukungnya.
-- Untuk video di browser, judulnya dipecah di `core/src/features/lyrics/search/video.rs`, lalu dicocokkan dengan hasil layanan lirik. Pencarian lewat Google tidak dipakai: layanan liriknya sudah bisa mencari dengan judul, dan hasilnya langsung berisi artis serta durasi untuk dicocokkan.
+- Untuk video di browser, judulnya dipecah menjadi nama-nama di `core/src/features/lyrics/search/title.rs`, lalu dicari dan dicocokkan di `video.rs` dengan hasil layanan lirik. Pencarian lewat Google tidak dipakai: layanan liriknya sudah bisa mencari dengan judul, dan hasilnya langsung berisi artis serta durasi untuk dicocokkan.
 - Notch tertutup menampilkan sampul, visualizer, dan lirik. Notch terbuka menampilkan judul, artis, slider posisi, tombol pemutar, dan lirik dengan baris berikutnya.
 - Ikon tray berisi lagu yang terbaca, lirik, pinyin, offset lirik, pengaturan, bahasa, mulai bersama Windows, auto-update, cek pembaruan, dan keluar.
 - Selama ada aplikasi layar penuh di layarnya, notch menghilang seluruhnya. Di macOS notch hanya mengecil.

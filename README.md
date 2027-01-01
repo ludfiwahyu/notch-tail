@@ -160,8 +160,10 @@ Lagu yang baru pertama kali diputar diterjemahkan sekitar 2 detik per baris, mul
 
 Browser hanya memberi tahu judul video dan nama kanalnya. Notch Tail mencari nama lagu dan artis di dalam judul itu, misalnya dari `Hindia - Secukupnya (Official Music Video)` atau `周杰倫 Jay Chou【晴天 Sunny Day】`. Urutan artis dan lagunya boleh terbalik. Di macOS, pilih dulu pemutar **Aplikasi apa pun**.
 
-- Liriknya hanya tampil bila judul lagunya sama persis dengan salah satu bagian judul video, dan artisnya disebut di judul atau nama kanal. Karena itu vlog dan tutorial tidak mendapat lirik.
-- Durasi videonya harus sama dengan lagunya, dengan selisih paling banyak 3 detik. Video klip dengan cerita pembuka sering lebih panjang, jadi liriknya tidak tampil. Versi audio atau video liriknya biasanya cocok.
+- Judulnya dipecah menjadi nama-nama, dan keterangan seperti `Engsub + Vietsub`, `Pinyin`, atau `Official` dibuang. Dari `[Engsub + Vietsub] Let’s meet earlier in the next life || Kiếp sau hãy gặp nhau sớm (下辈子让我们早点相遇)` tersisa tiga nama. Videonya diterjemahkan, jadi nama aslinya, `下辈子让我们早点相遇`, dicari lebih dulu.
+- Judul lagunya harus sama dengan salah satu nama itu. Judul Mandarin boleh beda sedikit atau ditulis dengan pinyin.
+- Artisnya harus disebut di judul atau nama kanal. Bila tidak disebut, liriknya hanya tampil untuk judul yang khas di video yang jelas sebuah lagu. Karena itu vlog dan tutorial tidak mendapat lirik.
+- Durasinya boleh berbeda 3 detik, atau 10 detik bila judul dan artisnya sama persis. Video klip dengan cerita pembuka sering lebih panjang, jadi liriknya tidak tampil. Versi audio atau video liriknya biasanya cocok.
 
 ## Lirik yang tidak cocok
 
