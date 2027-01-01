@@ -677,18 +677,26 @@ mod tests {
             };
             editor.page.borrow_mut().show(shown);
             let handle = editor.frame.handle();
-            // SAFETY: jendelanya masih ada, dan letaknya di luar semua layar.
-            unsafe {
-                let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW;
-                SetWindowPos(handle, None, -30_000, 0, 914, 567, flags).unwrap();
+            for (size, (width, height)) in [("", (914, 567)), ("-besar", (1_100, 760))] {
+                // SAFETY: jendelanya masih ada, dan letaknya di luar semua layar.
+                unsafe {
+                    let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW;
+                    SetWindowPos(handle, None, -30_000, 0, width, height, flags).unwrap();
+                }
+                for _ in 0..3 {
+                    editor.draw();
+                }
+                // Kotaknya sudah tampil saat jendelanya diperbesar.
+                if size.is_empty() {
+                    editor.boxes.iter().for_each(TextBox::appear);
+                }
+                let (pixels, width) = photograph(handle);
+                let path = folder().join(format!("editor-{name}{size}.bmp"));
+                fs::write(path, bmp(&pixels, width)).unwrap();
+                let white = pixels.iter().filter(|pixel| pixel[..3] == [255; 3]);
+                let white = white.count() as f64 / pixels.len() as f64;
+                assert!(!dark || white < 0.02, "putih {white:.2} di {name}{size}");
             }
-            for _ in 0..3 {
-                editor.draw();
-            }
-            editor.boxes.iter().for_each(TextBox::appear);
-            let (pixels, width) = photograph(handle);
-            let path = folder().join(format!("editor-{name}.bmp"));
-            fs::write(path, bmp(&pixels, width)).unwrap();
         }
     }
 }

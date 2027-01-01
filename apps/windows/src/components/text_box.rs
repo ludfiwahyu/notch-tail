@@ -8,7 +8,9 @@ use std::ops::Range;
 
 use notch_tail_core::features::lyrics::pinyin::is_han;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{InvalidateRect, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow};
+use windows::Win32::Graphics::Gdi::{
+    InvalidateRect, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
 use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::Controls::{
@@ -132,10 +134,16 @@ impl TextBox {
     /// Dipanggil setelah jendela induknya tampil. Sebelum isinya digambar, kotaknya putih, jadi baru
     /// diperlihatkan di sini.
     pub fn appear(&self) {
-        let flags = RDW_INVALIDATE | RDW_UPDATENOW;
+        self.redraw();
+        self.fade(255);
+    }
+
+    /// Menggambar ulang seluruh kotaknya, termasuk batang gulirnya. Bagian jendela berlapis yang belum
+    /// digambar berwarna putih.
+    fn redraw(&self) {
+        let flags = RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW;
         // SAFETY: jendelanya milik struct ini.
         let _ = unsafe { RedrawWindow(Some(self.handle), None, None, flags) };
-        self.fade(255);
     }
 
     fn fade(&self, alpha: u8) {
@@ -159,6 +167,7 @@ impl TextBox {
     ) {
         // SAFETY: jendelanya milik struct ini. Gagal berarti letaknya tidak berubah.
         let _ = unsafe { MoveWindow(self.handle, left, top, right - left, bottom - top, true) };
+        self.redraw();
     }
 
     pub fn text(&self) -> String {
