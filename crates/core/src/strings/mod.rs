@@ -101,8 +101,8 @@ pub struct Strings {
     pub always_open_with: &'static str,
     pub share_service: &'static str,
     pub share_menu: &'static str,
-    /// Gagal menghapus latar, mengubah format, membuat PDF, dan mengganti nama.
-    pub shelf_failures: [&'static str; 4],
+    /// Gagal menghapus latar, mengubah format, membuat PDF, mengganti nama, dan mengompres.
+    pub shelf_failures: [&'static str; 5],
 
     // Editor lirik.
     pub editor_title: &'static str,

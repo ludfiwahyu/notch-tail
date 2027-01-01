@@ -375,10 +375,13 @@ mod tests {
     use super::*;
     use std::fs;
 
+    use crate::features::shelf::actions::PLATFORM;
     use crate::notch::pictures::{bmp, folder};
     use crate::settings::{Color, Language, Settings};
     use crate::utils::drawing::Paint;
-    use notch_tail_core::app::menu;
+    use notch_tail_core::app::menu::{self, Choice};
+    use notch_tail_core::features::shelf::conversion::{Change, Form, Format};
+    use notch_tail_core::features::shelf::menu::Chosen;
     use notch_tail_core::features::update::{Status, Version};
     use notch_tail_core::notch::geometry::Size;
     use notch_tail_core::utils::palette::Theme;
@@ -454,6 +457,18 @@ mod tests {
         let language = Language::Indonesian;
         let question = menu::discard_question(language.strings());
         let unsaved = menu::unsaved_question(language.strings());
+        let picture = Chosen {
+            items: 1,
+            files: 1,
+            images: 1,
+            opens: true,
+        };
+        let shelf = menu::shelf(picture, &PLATFORM, language.strings());
+        let mut form = Form::new("Foto liburan di pantai.jpg".into(), Format::ALL.into());
+        form.change(Change::Format(Format::Jpeg));
+        form.change(Change::Smaller);
+        let form = form.items(language.strings(), Choice::Convert);
+        let failure = menu::failure(language.strings().shelf_failures[1]);
         for (name, dark, pixels) in [("gelap", true, 1.0), ("terang", false, 1.5)] {
             let palette = Palette::new(Theme {
                 dark,
@@ -468,6 +483,9 @@ mod tests {
                 ),
                 ("pertanyaan", question.clone(), 0),
                 ("belum-disimpan", unsaved.clone(), 0),
+                ("rak", shelf.clone(), 1),
+                ("ubah-format", form.clone(), 0),
+                ("gagal", failure.clone(), 0),
             ] {
                 let mut sheet = Sheet::new(&writer, items, 1_000.0);
                 for _ in 0..keys {

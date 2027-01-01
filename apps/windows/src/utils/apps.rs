@@ -29,6 +29,12 @@ use crate::features::music::artwork::{self, Picture};
 /// Folder semu Windows yang berisi semua aplikasi terpasang, menurut ID-nya.
 const APPS: &str = r"shell:AppsFolder\";
 
+/// Membuka file, folder, atau alamat itu dengan aplikasi bawaannya.
+pub fn visit(address: &HSTRING) {
+    // SAFETY: alamatnya ada sampai fungsinya selesai.
+    unsafe { ShellExecuteW(None, w!("open"), address, None, None, SW_SHOWNORMAL) };
+}
+
 /// Jendela itu milik aplikasi dengan ID `app`, yaitu `Playback::app`.
 pub fn belongs_to(window: HWND, app: &str) -> bool {
     app_id(window).is_some_and(|id| id == app)

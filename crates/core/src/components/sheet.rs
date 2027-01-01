@@ -174,6 +174,14 @@ impl<C> Item<C> {
         }
     }
 
+    /// Nilainya diatur di popup itu sendiri.
+    fn is_set_here(&self) -> bool {
+        matches!(
+            self,
+            Self::Switch { .. } | Self::Stepper { .. } | Self::Options { .. }
+        )
+    }
+
     /// Bagian yang dituju keyboard saat baris ini dicapai.
     fn first_part(&self) -> usize {
         match self {
@@ -281,6 +289,7 @@ impl<C: Clone + PartialEq> Sheet<C> {
         };
         sheet.arrange(ruler);
         // Sebuah pertanyaan langsung bisa dijawab dengan Enter, dan jawaban itu tidak mengubah apa pun.
+        // Formulir yang isinya bisa diatur dijalankan oleh Enter.
         let question = |item: &Item<C>| matches!(item, Item::Buttons(_));
         if let Some(row) = sheet.items.iter().position(question) {
             sheet.focus(row);
@@ -462,7 +471,10 @@ impl<C: Clone + PartialEq> Sheet<C> {
     }
 
     fn focus(&mut self, row: usize) {
-        let part = self.items[row].first_part();
+        let part = match &self.items[row] {
+            Item::Buttons(_) if self.items.iter().any(Item::is_set_here) => 0,
+            item => item.first_part(),
+        };
         self.highlighted = Some(Spot { row, part });
         self.shows_focus = true;
         let Rect { y, height, .. } = self.rows[row].area;
@@ -869,6 +881,16 @@ mod tests {
         assert_eq!(sheet.key(Key::Enter), Some(Pick::CLOSES));
         sheet.key(Key::Left);
         assert_eq!(sheet.key(Key::Enter), picks('b', true));
+    }
+
+    #[test]
+    fn enter_runs_a_form() {
+        let mut form = items(true, 0);
+        form.push(Item::Buttons(vec![("Ubah", Some('u')), ("Batal", None)]));
+        let mut sheet = Sheet::new(&Sketch::default(), form, TALL);
+        assert_eq!(sheet.key(Key::Enter), picks('u', true));
+        sheet.key(Key::Right);
+        assert_eq!(sheet.key(Key::Enter), Some(Pick::CLOSES));
     }
 
     #[test]

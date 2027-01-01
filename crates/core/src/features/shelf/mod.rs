@@ -1,7 +1,9 @@
 //! Isi rak file: file, tautan, dan teks yang dititipkan ke notch.
 
+pub mod archive;
 pub mod conversion;
 pub mod menu;
+pub mod pdf;
 pub mod strip;
 
 use std::collections::HashSet;

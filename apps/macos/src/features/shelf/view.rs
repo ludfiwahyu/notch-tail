@@ -235,10 +235,8 @@ define_class!(
         #[unsafe(method(compressItems:))]
         fn compress_items(&self, _sender: &AnyObject) {
             self.with_shelf(|shelf| {
-                if let Some(archive) = compress(&shelf.selected_paths()) {
-                    let item = shelf.store.shelf.borrow().file(archive);
-                    shelf.add(vec![item]);
-                }
+                let paths = shelf.selected_paths();
+                shelf.process(4, move || compress(&paths));
             });
         }
 

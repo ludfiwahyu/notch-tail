@@ -136,6 +136,8 @@ fn action(choice: Choice) -> (Sel, isize) {
             let index = Language::ALL.iter().position(|other| *other == language);
             (sel!(useLanguage:), index.unwrap_or(0) as isize)
         }
+        // Rak punya menu sendiri, dan ubah format punya dialog sendiri.
+        Choice::Shelf(_) | Choice::Convert(_) => unreachable!("tidak ada di menu ini"),
         Choice::OpenAtLogin => (sel!(toggleLogin:), 0),
         Choice::CheckUpdate => (sel!(checkUpdate:), 0),
         Choice::Reopen => (sel!(reopen:), 0),

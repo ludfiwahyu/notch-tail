@@ -294,6 +294,23 @@ impl Notch {
         self.shelf.selected()
     }
 
+    /// Kursor berada di atas item rak.
+    pub fn can_pick(&self) -> bool {
+        self.item_under_cursor().is_some()
+    }
+
+    /// Memilih item di bawah kursor. Item lain tetap terpilih bila item itu sudah termasuk.
+    pub fn pick(&mut self) {
+        if let Some(id) = self.item_under_cursor() {
+            self.shelf.selection.select(id, false);
+            self.dirty = true;
+        }
+    }
+
+    fn item_under_cursor(&self) -> Option<u64> {
+        self.shelf_item_at(self.mouse()?, Instant::now())
+    }
+
     pub fn selection(&self) -> &Selection {
         &self.shelf.selection
     }

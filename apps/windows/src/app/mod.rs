@@ -1,15 +1,17 @@
 //! Pengendali aplikasi: menerima pesan jendela, menyimpan pengaturan, dan menggerakkan notch.
 
 mod autostart;
+mod shelf;
 mod tray;
 
 use autostart::Autostart;
+use shelf::Picked;
 use tray::Tray;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,13 +19,11 @@ use notch_tail_core::app::menu::{self, Choice};
 use notch_tail_core::features::lyrics::editor::page::Action as EditorAction;
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
-use notch_tail_core::features::shelf::strip::Target;
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Owned, Result, init_sta, w};
 
@@ -35,8 +35,10 @@ use crate::features::hud::{Kind, SAMPLE_LEVEL, levels};
 use crate::features::lyrics::editor::Editor;
 use crate::features::lyrics::overlay::Overlay;
 use crate::features::music::{self, Command, Playback};
+use crate::features::shelf::Shelf;
+use crate::features::shelf::actions;
+use crate::features::shelf::conversion::Form;
 use crate::features::shelf::share::{self, Sharing};
-use crate::features::shelf::{self, Item, Shelf, drag};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
 use crate::notch::{Action, Notch, displays, tallest_lyrics};
@@ -44,9 +46,9 @@ use crate::settings::page::{Facts, Request};
 use crate::settings::shortcuts::{self, Shortcuts};
 use crate::settings::window::Preferences;
 use crate::settings::{self, Control, PLATFORM, Preview, Sample, Settings, ShortcutAction};
+use crate::utils::apps;
 use crate::utils::ole::Ole;
 use crate::utils::window::{self, notches};
-use crate::utils::{apps, files};
 
 /// Jarak antar pengecekan baris lirik dan kursor.
 const TICK_MS: u32 = 50;
@@ -120,6 +122,12 @@ enum Topic {
     Discard(String),
     /// Pertanyaan sebelum perubahan di editor lirik hilang.
     Unsaved(Leaving),
+    /// Menu klik kanan item di rak.
+    Shelf(Rc<Picked>),
+    /// Pilihan format baru untuk gambar di rak.
+    Convert(PathBuf, Form),
+    /// Sebuah aksi gagal dijalankan.
+    Failure(&'static str),
 }
 
 /// Yang akan menutup editor lirik.
@@ -420,7 +428,11 @@ impl App {
                 }
                 self.tick();
             }
-            WM_RBUTTONUP => self.open_menu(window::cursor()),
+            WM_RBUTTONUP => {
+                if !self.open_shelf_menu(index) {
+                    self.open_menu(window::cursor());
+                }
+            }
             tray::CALLBACK => {
                 if let Some(place) = tray::requested_at(wparam, lparam) {
                     self.open_menu(place);
@@ -768,6 +780,7 @@ impl App {
             || popup.is_some()
             || configuring
             || self.modal.get()
+            || self.shelf.works.is_busy()
             || self.editor().is_some();
         drop(notches);
         if self.waiting.get() {
@@ -830,7 +843,7 @@ impl App {
             Action::ShareFiles => self.choose_files(),
             Action::OpenItems => {
                 let items = self.with_notch(|notch| notch.selected_items());
-                items.iter().for_each(open_item);
+                items.iter().for_each(actions::open);
             }
             Action::CarryItems => self.carry_items(),
             Action::Settings => self.open_settings(),
@@ -852,81 +865,6 @@ impl App {
         let _ = unsafe { KillTimer(Some(self.window), DRAWING) };
         self.modal.set(false);
         Some(result)
-    }
-
-    /// Isi rak yang baru dilepas di notch, dan yang sudah siap dibagikan.
-    fn follow_shelf(&self) {
-        let dropped: Vec<_> = {
-            let notches = self.notches.borrow();
-            notches.iter().filter_map(Notch::take_drop).collect()
-        };
-        for (target, items) in dropped {
-            match target {
-                Target::Shelf => self.shelf.store.borrow_mut().add(items),
-                Target::Share => self.share(items),
-            }
-        }
-        let ready = self.package.borrow().as_ref().map(Receiver::try_recv);
-        match ready {
-            Some(Ok(package)) => {
-                self.package.take();
-                self.open_sharing(package);
-            }
-            // Thread-nya berhenti karena isinya tidak bisa dibagikan.
-            Some(Err(TryRecvError::Disconnected)) => drop(self.package.take()),
-            Some(Err(TryRecvError::Empty)) | None => {}
-        }
-    }
-
-    /// Menyiapkan isinya di thread lain, lalu membuka jendela Bagikan.
-    fn share(&self, items: Vec<Item>) {
-        if !items.is_empty() {
-            self.package.replace(Some(share::prepare(items)));
-        }
-    }
-
-    fn open_sharing(&self, package: share::Package) {
-        let window = self.with_notch(|notch| notch.window());
-        // Yang lama dilepas dulu, supaya isinya tidak tertukar.
-        self.sharing.take();
-        match Sharing::open(window, package) {
-            Ok(sharing) => drop(self.sharing.replace(Some(sharing))),
-            Err(error) => eprintln!("jendela Bagikan gagal dibuka: {error}"),
-        }
-    }
-
-    /// Memilih file untuk dibagikan.
-    fn choose_files(&self) {
-        let window = self.with_notch(|notch| notch.window());
-        if let Some(Ok(paths)) = self.modal(|| files::choose(window)) {
-            self.share(paths.into_iter().map(shelf::data::file).collect());
-        }
-    }
-
-    /// Item yang terpilih dibawa dengan mouse sampai tombolnya dilepas.
-    fn carry_items(&self) {
-        let (window, items, ids, stamp) = self.with_notch(|notch| {
-            let ids = notch.selection().ids().clone();
-            (notch.window(), notch.selected_items(), ids, notch.stamp())
-        });
-        let Some(stamp) = stamp.filter(|_| !items.is_empty()) else {
-            return;
-        };
-        let (copy_only, removes) = {
-            let settings = self.settings.borrow();
-            (settings.copy_on_drag, settings.remove_after_drag)
-        };
-        self.shelf.carried.replace(items.clone());
-        let taken = self.modal(|| drag::carry(window, &items, &stamp, copy_only));
-        self.shelf.carried.take();
-        let mut store = self.shelf.store.borrow_mut();
-        match taken {
-            Some(Ok(true)) if removes => store.remove(&ids),
-            // File yang dipindah oleh aplikasi tujuan tidak lagi di tempatnya.
-            Some(Ok(_)) => store.clean_up(),
-            Some(Err(error)) => eprintln!("isi rak gagal dibawa: {error}"),
-            None => {}
-        }
     }
 
     fn open_menu(&self, (x, y): (i32, i32)) {
@@ -964,6 +902,9 @@ impl App {
         match &*self.topic.borrow() {
             Topic::Discard(_) => return menu::discard_question(text),
             Topic::Unsaved(_) => return menu::unsaved_question(text),
+            Topic::Shelf(picked) => return self.shelf_menu(picked),
+            Topic::Convert(_, form) => return form.items(text, Choice::Convert),
+            Topic::Failure(message) => return menu::failure(message),
             Topic::Battery => {
                 if let Some(battery) = battery::read() {
                     return menu::battery(battery, text);
@@ -1028,6 +969,8 @@ impl App {
             Choice::Edit => self.open_editor(),
             Choice::Settings => self.open_settings(),
             Choice::BatterySettings => visit("ms-settings:batterysaver"),
+            Choice::Shelf(action) => self.run(action),
+            Choice::Convert(change) => self.change_format(change),
             Choice::Language(language) => self.change(|settings| settings.language = language),
             Choice::OpenAtLogin => self.open_at_login(!self.autostart.is_on()),
             Choice::AutoUpdate => {
@@ -1093,16 +1036,23 @@ impl App {
             self.fetch_again(&track_id);
             return;
         }
-        let (x, y) = match editor {
-            Some(editor) => editor.question_place(),
-            None => {
-                let lowest = self.with_notch(|notch| notch.lowest());
-                lowest.map_or_else(window::cursor, |(screen, lowest)| {
-                    ((screen.left + screen.right) / 2, lowest)
-                })
-            }
-        };
-        self.open_popup(Topic::Discard(track_id), Place::Top(x, y));
+        let place = editor.map_or_else(
+            || self.below_notch(),
+            |editor| {
+                let (x, y) = editor.question_place();
+                Place::Top(x, y)
+            },
+        );
+        self.open_popup(Topic::Discard(track_id), place);
+    }
+
+    /// Tempat popup di bawah notch yang terbuka.
+    fn below_notch(&self) -> Place {
+        let lowest = self.with_notch(|notch| notch.lowest());
+        let (x, y) = lowest.map_or_else(window::cursor, |(screen, lowest)| {
+            ((screen.left + screen.right) / 2, lowest)
+        });
+        Place::Top(x, y)
     }
 
     /// Mencari lirik tanpa memakai yang sudah disimpan.
@@ -1189,19 +1139,5 @@ fn new_notch(panel: Panel, shelf: &Rc<Shelf>) -> Result<Notch> {
 
 /// Membuka sebuah alamat, atau halaman pengaturan Windows.
 fn visit(address: &str) {
-    open(&HSTRING::from(address));
-}
-
-/// Membuka file atau tautan dari rak dengan aplikasi bawaannya. Teks tidak bisa dibuka.
-fn open_item(item: &Item) {
-    match item {
-        Item::File { path, .. } => open(&HSTRING::from(&**path)),
-        Item::Link { url } => visit(url),
-        Item::Text { .. } => {}
-    }
-}
-
-fn open(address: &HSTRING) {
-    // SAFETY: alamatnya ada sampai fungsinya selesai.
-    unsafe { ShellExecuteW(None, w!("open"), address, None, None, SW_SHOWNORMAL) };
+    apps::visit(&HSTRING::from(address));
 }

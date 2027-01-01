@@ -1,10 +1,12 @@
-//! Isi menu di tray Windows dan di menu bar macOS, serta pertanyaan sebelum lirik hasil edit dibuang
-//! atau ditutup.
+//! Isi menu di tray Windows dan di menu bar macOS, menu rak file, serta pertanyaan sebelum lirik
+//! hasil edit dibuang atau ditutup.
 //! Windows menggambarnya sendiri, macOS mengubahnya menjadi menu AppKit.
 
 use crate::components::painter::Icon;
 use crate::components::sheet;
 use crate::features::battery::Battery;
+use crate::features::shelf::conversion::Change;
+use crate::features::shelf::menu::{self as shelf, Action, Chosen, Entry};
 use crate::features::update::{self, Status};
 use crate::settings::{Language, Settings};
 use crate::strings::{LANGUAGE_NAMES, Strings};
@@ -28,6 +30,10 @@ pub enum Choice {
     /// Pengaturan baterai milik sistem.
     BatterySettings,
     Language(Language),
+    /// Aksi untuk item yang terpilih di rak.
+    Shelf(Action),
+    /// Pilihan saat mengubah format gambar.
+    Convert(Change),
     OpenAtLogin,
     AutoUpdate,
     CheckUpdate,
@@ -192,6 +198,36 @@ pub fn unsaved_question(text: &Strings) -> Vec<Item> {
     ]
 }
 
+/// Menu klik kanan item di rak. Aksi untuk gambar tidak punya submenu sendiri di sini.
+pub fn shelf(chosen: Chosen, platform: &shelf::Platform, text: &Strings) -> Vec<Item> {
+    let entry = |action: Action| Item::Entry {
+        icon: action.icon(),
+        title: action.title(platform, text),
+        choice: Choice::Shelf(action),
+        enabled: true,
+        closes: true,
+    };
+    let entries = shelf::entries(chosen, platform).into_iter();
+    let items = entries.flat_map(|found| match found {
+        Entry::Action(action) => vec![entry(action)],
+        Entry::Images(actions) => actions.into_iter().map(entry).collect(),
+        Entry::Line => vec![Item::Line],
+    });
+    items.collect()
+}
+
+/// Sebuah aksi gagal dijalankan.
+pub fn failure(message: &str) -> Vec<Item> {
+    vec![
+        Item::Heading {
+            icon: Icon::Warning,
+            title: message.into(),
+            details: Vec::new(),
+        },
+        Item::Buttons(vec![("OK", None)]),
+    ]
+}
+
 /// Rincian baterai, yang terbuka saat baterainya diklik.
 pub fn battery(battery: Battery, text: &Strings) -> Vec<Item> {
     let details = battery.details(text).into_iter();
@@ -317,6 +353,30 @@ mod tests {
                 assert_eq!(buttons.last(), Some(&(text.cancel, None)));
             }
         }
+    }
+
+    #[test]
+    fn a_picture_in_the_shelf_offers_every_action_once() {
+        let picture = Chosen {
+            items: 1,
+            files: 1,
+            images: 1,
+            opens: true,
+        };
+        let text = Language::Indonesian.strings();
+        let platform = shelf::Platform {
+            missing: &[Action::Preview],
+            explorer: true,
+        };
+        let items = shelf(picture, &platform, text);
+        let found = choices(&items);
+        assert_eq!(found.len(), 12);
+        for (index, choice) in found.iter().enumerate() {
+            assert!(!found[..index].contains(choice), "{choice:?} dua kali");
+        }
+        assert!(!found.contains(&(Choice::Shelf(Action::Preview), true)));
+        let explorer = |item: &Item| matches!(item, Item::Entry { title, .. } if *title == text.show_in_explorer);
+        assert!(items.iter().any(explorer));
     }
 
     #[test]

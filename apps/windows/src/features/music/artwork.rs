@@ -5,9 +5,10 @@ pub use notch_tail_core::features::music::artwork::Artwork;
 use notch_tail_core::features::music::artwork::readable;
 use windows::Win32::Graphics::Gdi::{HBITMAP, HPALETTE};
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 use windows::core::{Interface, Result};
+
+use crate::utils::imaging::{copy, factory, size};
 
 /// Sisi sampul paling besar, cukup untuk notch yang terbuka di skala 200%.
 const LARGEST_SIDE: u32 = 384;
@@ -26,9 +27,8 @@ pub struct Picture {
 pub fn from_icon(icon: HICON) -> Result<Picture> {
     // SAFETY: ikonnya ada selama fungsi ini berjalan, dan isinya disalin.
     let (pixels, width, height) = unsafe {
-        let factory = factory()?;
-        let bitmap = factory.CreateBitmapFromHICON(icon)?;
-        copy(&factory, &bitmap.cast()?)?
+        let bitmap = factory()?.CreateBitmapFromHICON(icon)?;
+        copy(&bitmap.cast()?)?
     };
     let tint = average(&pixels).unwrap_or_default();
     Ok(Picture {
@@ -43,13 +43,12 @@ pub fn from_icon(icon: HICON) -> Result<Picture> {
 pub fn from_bitmap(bitmap: HBITMAP) -> Result<Picture> {
     // SAFETY: gambarnya ada selama fungsi ini berjalan, dan isinya disalin.
     let (pixels, width, height) = unsafe {
-        let factory = factory()?;
-        let bitmap = factory.CreateBitmapFromHBITMAP(
+        let bitmap = factory()?.CreateBitmapFromHBITMAP(
             bitmap,
             HPALETTE::default(),
             WICBitmapUsePremultipliedAlpha,
         )?;
-        copy(&factory, &bitmap.cast()?)?
+        copy(&bitmap.cast()?)?
     };
     let tint = average(&pixels).unwrap_or_default();
     Ok(Picture {
@@ -73,8 +72,7 @@ pub fn decode(data: &[u8]) -> Option<Picture> {
 }
 
 fn read(data: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
-    // SAFETY: `data` hidup lebih lama daripada stream yang membacanya, dan panjang `pixels` ikut
-    // dikirim ke fungsi yang mengisinya.
+    // SAFETY: `data` hidup lebih lama daripada stream yang membacanya.
     unsafe {
         let factory = factory()?;
         let stream = factory.CreateStream()?;
@@ -85,43 +83,13 @@ fn read(data: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
             WICDecodeMetadataCacheOnDemand,
         )?;
         let frame = decoder.GetFrame(0)?;
-        let (mut width, mut height) = (0, 0);
-        frame.GetSize(&mut width, &mut height)?;
+        let (width, height) = size(&frame.cast()?)?;
         let scale = (f64::from(LARGEST_SIDE) / f64::from(width.max(height))).min(1.0);
         let shrink = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
         let (width, height) = (shrink(width), shrink(height));
         let scaler = factory.CreateBitmapScaler()?;
         scaler.Initialize(&frame, width, height, WICBitmapInterpolationModeFant)?;
-        copy(&factory, &scaler.cast()?)
-    }
-}
-
-fn factory() -> Result<IWICImagingFactory> {
-    // SAFETY: tanpa syarat selain COM sudah dimulai di thread ini.
-    unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
-}
-
-/// Piksel biru, hijau, merah, dan alfa dari sebuah gambar, beserta lebar dan tingginya.
-unsafe fn copy(
-    factory: &IWICImagingFactory,
-    source: &IWICBitmapSource,
-) -> Result<(Vec<u8>, u32, u32)> {
-    // SAFETY: panjang `pixels` ikut dikirim ke fungsi yang mengisinya.
-    unsafe {
-        let (mut width, mut height) = (0, 0);
-        source.GetSize(&mut width, &mut height)?;
-        let converter = factory.CreateFormatConverter()?;
-        converter.Initialize(
-            source,
-            &GUID_WICPixelFormat32bppPBGRA,
-            WICBitmapDitherTypeNone,
-            None,
-            0.0,
-            WICBitmapPaletteTypeCustom,
-        )?;
-        let mut pixels = vec![0; width as usize * height as usize * 4];
-        converter.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
-        Ok((pixels, width, height))
+        copy(&scaler.cast()?)
     }
 }
 

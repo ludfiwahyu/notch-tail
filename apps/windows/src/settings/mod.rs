@@ -14,14 +14,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_H, VK_I};
 const FOLDER: &str = "notch-tail";
 
 pub static PLATFORM: Platform = Platform {
-    no_sections: &[Section::Shelf, Section::Calendar],
+    no_sections: &[Section::Calendar],
     no_toggles: &[
         // Aplikasi tidak bisa tampil di layar kunci Windows.
         Toggle::LockScreen,
         // Windows tidak punya API untuk menggetarkan trackpad.
         Toggle::Haptics,
-        Toggle::RememberTab,
-        Toggle::AlwaysTabs,
     ],
     no_choices: &[
         // Tidak ada layar Windows yang bernotch, dan tidak ada menu bar.
@@ -114,11 +112,8 @@ mod tests {
     fn what_is_missing_is_off() {
         let mut settings = defaults();
         for toggle in PLATFORM.no_toggles {
-            let harmless = matches!(
-                toggle,
-                // Tidak ada yang membacanya di Windows.
-                Toggle::Haptics | Toggle::AlwaysTabs
-            );
+            // Tidak ada yang membacanya di Windows.
+            let harmless = *toggle == Toggle::Haptics;
             assert!(harmless || !*toggle.of(&mut settings), "{toggle:?}");
         }
         assert!(!PLATFORM.no_sources.contains(&settings.source));

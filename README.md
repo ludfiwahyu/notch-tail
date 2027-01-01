@@ -9,8 +9,8 @@ Aplikasi yang menjadikan notch sebagai pemutar musik dan tempat lirik, untuk mac
 | Lirik untuk video YouTube di browser | ✓ | ✓ |
 | Auto-update | ✓ | ✓ |
 | Editor lirik, lirik melayang | ✓ | ✓ |
-| HUD, baterai, cermin | ✓ | ✓ |
-| Arti lirik, rak file, kalender | ✓ | belum |
+| HUD, baterai, cermin, rak file | ✓ | ✓ |
+| Arti lirik, kalender | ✓ | belum |
 
 Ditulis dalam Rust. Versi macOS memakai AppKit dan Core Animation, versi Windows memakai Win32, Direct2D, dan DirectComposition. Android menyusul.
 
@@ -55,17 +55,19 @@ Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server*
 
 **Baterai** laptop ada di kanan atas notch yang terbuka. Klik untuk melihat rinciannya. Keterangan singkat tampil saat pengisi daya dipasang atau dilepas.
 
+**Rak file.** Bawa file, tautan, atau teks ke notch untuk menitipkannya, lalu bawa keluar lagi ke aplikasi lain. Kotak di kiri membagikan isinya lewat jendela Bagikan milik Windows, yang juga mengirim ke perangkat di sekitar. Klik dua kali untuk membuka sebuah item, dan Ctrl+klik untuk memilih beberapa. Klik kanan untuk membukanya dengan aplikasi lain, menampilkannya di File Explorer, mengompres, mengganti nama, menyalin, atau mengolah gambar: ubah format dan buat PDF. File hasilnya ditaruh di samping file aslinya, dan langsung ada di rak. Gambar bisa diubah ke HEIC bila **HEVC Video Extensions** dari Microsoft Store terpasang. Quick Look dan hapus latar hanya ada di macOS.
+
 **HUD** volume dan kecerahan di notch menggantikan milik Windows, setelah dinyalakan di Pengaturan. Tombol volume mengubah volume 2% sekali tekan, atau 1% bersama Alt+Shift. Windows tidak mengizinkan aplikasi mengambil alih tombol kecerahan, jadi HUD bawaannya tetap ikut tampil untuk kecerahan. Selama notch tersembunyi, tombol volume kembali ke Windows.
 
 Yang juga mati sampai dinyalakan di Pengaturan: judul lagu saat lagu berganti, wajah kecil selama tidak ada lagu, notch di semua layar, dan notch yang tidak ikut terekam saat layar dibagikan.
 
-Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, lirik di `%LOCALAPPDATA%\notch-tail\cache`.
+Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.toml` di folder yang sama, dan lirik di `%LOCALAPPDATA%\notch-tail\cache`. Yang disimpan di rak hanya letak filenya, bukan salinannya.
 
 **Cermin** dari kamera pertama yang ditemukan Windows, setelah dinyalakan di Pengaturan. Tombolnya ada di kanan atas notch yang terbuka. Klik cerminnya untuk mematikan dan menyalakan kamera. Kameranya selalu mati selama notch tertutup. Bila Windows belum mengizinkannya, klik cerminnya untuk membuka **Settings > Privacy & security > Camera**, lalu nyalakan **Let desktop apps access your camera**.
 
 ### Pengaturan di Windows
 
-Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
+Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai, Rak File, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
 Pilihan di **Lirik**:
 
@@ -212,7 +214,7 @@ cargo test -p notch-tail-core -p notch-tail-windows
 cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
 ```
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Lima di antaranya, `save_pictures`, `save_mirror`, `save_popups`, `save_window`, dan `save_editor`, menyimpan gambar notch, popup, jendela pengaturan, dan editor lirik Windows tanpa menampilkannya di layar.
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Enam di antaranya, `save_pictures`, `save_shelf`, `save_mirror`, `save_popups`, `save_window`, dan `save_editor`, menyimpan gambar notch, popup, jendela pengaturan, dan editor lirik Windows tanpa menampilkannya di layar.
 
 ## Struktur kode
 
@@ -234,7 +236,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
 | `features/mirror` | kapan kameranya menyala dan mati | membaca gambar kamera, tampilan cermin |
-| `features/shelf` | isi rak, yang dipilih, menu, letak isinya, pilihan ubah format | seret dan lepas, gambar kecil, menjalankan aksinya |
+| `features/shelf` | isi rak, yang dipilih, menu, letak isinya, pilihan ubah format, penulis ZIP dan PDF | seret dan lepas, gambar kecil, menjalankan aksinya |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | lembar menu, pemilih warna, sakelar, tombol, batang gulir, title bar | jendela dan popup, tombol notch, slider, kotak teks, dan alat gambar untuk komponen `core` |

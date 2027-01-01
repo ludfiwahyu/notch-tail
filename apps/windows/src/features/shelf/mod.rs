@@ -1,11 +1,14 @@
 //! Rak file: file, tautan, dan teks yang dititipkan ke notch.
 
+pub mod actions;
 pub mod data;
 pub mod drag;
 pub mod drop;
+pub mod images;
 pub mod pictures;
 pub mod share;
 pub mod view;
+pub mod works;
 
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
@@ -20,6 +23,7 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::core::{HSTRING, Owned, Result};
 
 use pictures::Pictures;
+use works::Works;
 
 /// Mengikuti file lewat nomornya di drive yang sama.
 pub const TRACKER: Tracker = Tracker { mark, find };
@@ -34,6 +38,8 @@ pub struct Shelf {
     pub pictures: Pictures,
     /// Yang sedang dibawa dari rak ke aplikasi lain.
     pub carried: RefCell<Vec<Item>>,
+    /// Aksi yang berjalan di thread lain.
+    pub works: Works,
 }
 
 impl Shelf {
@@ -42,6 +48,7 @@ impl Shelf {
             store: RefCell::new(Store::load(path, TRACKER)),
             pictures: Pictures::start(),
             carried: RefCell::default(),
+            works: Works::new(),
         }
     }
 }

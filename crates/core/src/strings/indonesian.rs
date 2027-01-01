@@ -165,6 +165,7 @@ pub const INDONESIAN: Strings = Strings {
         "Format gambar ini tidak bisa diubah",
         "PDF tidak bisa dibuat dari gambar ini",
         "File ini tidak bisa diganti namanya",
+        "File ini tidak bisa dikompres",
     ],
 
     editor_title: "Edit Lirik",

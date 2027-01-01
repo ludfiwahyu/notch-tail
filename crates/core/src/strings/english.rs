@@ -165,6 +165,7 @@ pub const ENGLISH: Strings = Strings {
         "This image could not be converted",
         "A PDF could not be created from these images",
         "This file could not be renamed",
+        "These files could not be compressed",
     ],
 
     editor_title: "Edit Lyrics",
