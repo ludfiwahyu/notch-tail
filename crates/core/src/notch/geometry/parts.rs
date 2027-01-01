@@ -1,0 +1,280 @@
+//! Letak setiap bagian di dalam notch: header, pemutar, kolom, rak, HUD, dan keterangan.
+
+use super::*;
+
+/// Status baterai di kiri dan kanan notch yang tertutup.
+pub fn notice_sides(notch: Size) -> [Rect; 2] {
+    beside(notch, NOTICE_WIDTH)
+}
+
+/// Judul dan artis di kiri dan kanan notch yang tertutup, di antara sampul dan visualizer.
+pub fn title_sides(notch: Size) -> [Rect; 2] {
+    beside(notch, TITLE_WIDTH)
+}
+
+fn beside(notch: Size, width: f64) -> [Rect; 2] {
+    let inner = notch.width / 2.0 + CLOSED_GAP;
+    [-inner - width, inner].map(|x| Rect::new(x, 0.0, width, notch.height))
+}
+
+/// Susunan HUD: ikon, nama, slider, dan persentasenya.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Meter {
+    pub icon: Rect,
+    pub name: Option<Rect>,
+    pub bar: Rect,
+    pub value: Option<Rect>,
+    /// Latar HUD di notch yang terbuka.
+    pub capsule: Option<Rect>,
+}
+
+impl Meter {
+    /// Di bawah notch yang tertutup.
+    pub fn below(row: Rect, percentage: bool) -> Self {
+        let left = row.x + HUD_ICON + 14.0;
+        let value = Rect::new(row.x + row.width - HUD_VALUE, row.y, HUD_VALUE, row.height);
+        let edge = if percentage {
+            value.x - HUD_GAP
+        } else {
+            row.x + row.width
+        };
+        Self {
+            icon: Rect::new(row.x, row.y, HUD_ICON, row.height),
+            name: None,
+            bar: Rect::new(left, row.y, edge - left, row.height),
+            value: percentage.then_some(value),
+            capsule: None,
+        }
+    }
+
+    /// Di samping notch yang tertutup.
+    pub fn beside(notch: Size, percentage: bool) -> Self {
+        let line = |rect: Rect| Rect {
+            y: (notch.height - ROW_HEIGHT) / 2.0,
+            height: ROW_HEIGHT,
+            ..rect
+        };
+        let [left, right] = beside(notch, HUD_WIDTH).map(line);
+        let value = Rect {
+            x: right.x + right.width - HUD_VALUE,
+            width: HUD_VALUE,
+            ..right
+        };
+        let width = if percentage {
+            right.width - HUD_VALUE - HUD_GAP
+        } else {
+            right.width
+        };
+        Self {
+            icon: Rect {
+                width: HUD_ICON,
+                ..left
+            },
+            name: Some(Rect {
+                x: left.x + HUD_ICON + 5.0,
+                width: left.width - HUD_ICON - 5.0,
+                ..left
+            }),
+            bar: Rect { width, ..right },
+            value: percentage.then_some(value),
+            capsule: None,
+        }
+    }
+
+    /// Menggantikan tombol-tombol di kanan atas notch yang terbuka.
+    pub fn in_header(notch: Size, percentage: bool) -> Self {
+        let edge = OPEN_WIDTH / 2.0 - OPEN_PADDING;
+        let middle = notch.height / 2.0;
+        let bar = if percentage { HUD_BARS.0 } else { HUD_BARS.1 };
+        let width = 2.0 * HUD_PADDING + HUD_ICON + HUD_GAP + HUD_BARS.1;
+        let left = edge - width;
+        let part = |x, width| Rect::new(x, middle - ROW_HEIGHT / 2.0, width, ROW_HEIGHT);
+        let icon = part(left + HUD_PADDING, HUD_ICON);
+        let bar = part(icon.x + HUD_ICON + HUD_GAP, bar);
+        Self {
+            icon,
+            name: None,
+            bar,
+            value: percentage.then(|| part(edge - HUD_PADDING - HUD_VALUE, HUD_VALUE)),
+            capsule: Some(Rect::new(
+                left,
+                middle - HUD_HEIGHT / 2.0,
+                width,
+                HUD_HEIGHT,
+            )),
+        }
+    }
+}
+
+/// Baris di samping notch asli saat notch terbuka, dan tempat isi di bawahnya.
+#[derive(Clone, Copy, Debug)]
+pub struct Header {
+    /// Pemutar dan rak file.
+    pub tabs: [Rect; 2],
+    pub battery: Rect,
+    pub gear: Rect,
+    pub mirror: Rect,
+    /// Tombol yang mengambil ulang lirik.
+    pub refetch: Rect,
+    pub body: Rect,
+}
+
+impl Header {
+    pub fn new(notch: Size) -> Self {
+        let edge = OPEN_WIDTH / 2.0 - OPEN_PADDING;
+        let middle = notch.height / 2.0;
+        let top = notch.height + HEADER_GAP;
+        let row = |x, width, height| Rect::new(x, middle - height / 2.0, width, height);
+        let battery = row(edge - BATTERY_WIDTH, BATTERY_WIDTH, HEADER_BUTTON);
+        let button = |index| {
+            let x = battery.x - index * (HEADER_BUTTON_GAP + HEADER_BUTTON);
+            row(x, HEADER_BUTTON, HEADER_BUTTON)
+        };
+        Self {
+            tabs: [0.0, 1.0].map(|index| row(-edge + index * TAB.width, TAB.width, TAB.height)),
+            battery,
+            gear: button(1.0),
+            mirror: button(2.0),
+            refetch: button(3.0),
+            body: Rect::new(-edge, top, 2.0 * edge, BODY_HEIGHT),
+        }
+    }
+
+    /// Tanpa baterai, tombol pengaturan, atau tombol cermin, tombol di kirinya bergeser ke tepi.
+    pub fn with(mut self, battery: bool, gear: bool, mirror: bool) -> Self {
+        if !battery {
+            let shift = self.battery.x + self.battery.width - self.gear.width - self.gear.x;
+            self.gear.x += shift;
+            self.mirror.x += shift;
+            self.refetch.x += shift;
+        }
+        if !gear {
+            self.refetch.x = self.mirror.x;
+            self.mirror.x = self.gear.x;
+        }
+        if !mirror {
+            self.refetch.x = self.mirror.x;
+        }
+        self
+    }
+}
+
+/// Isi notch yang terbuka, dari kiri ke kanan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Columns {
+    pub player: Rect,
+    pub calendar: Option<Rect>,
+    pub mirror: Option<Rect>,
+}
+
+impl Columns {
+    pub fn new(notch: Size, calendar: bool, mirror: bool) -> Self {
+        let mut player = Header::new(notch).body;
+        let (gap, calendar_width, side) = COLUMNS[usize::from(calendar && mirror)];
+        let mut take = |shown: bool, width: f64, height: f64| {
+            shown.then(|| {
+                player.width -= width;
+                let y = player.y + (player.height - height) / 2.0;
+                let column = Rect::new(player.x + player.width, y, width, height);
+                player.width -= gap;
+                column
+            })
+        };
+        let mirror = take(mirror, side, side);
+        let calendar = take(calendar, calendar_width, BODY_HEIGHT);
+        Self {
+            player,
+            calendar,
+            mirror,
+        }
+    }
+
+    /// Tempat pesan pengganti pemutar.
+    pub fn message(self) -> Rect {
+        let tall = self.calendar.is_some() || self.mirror.is_some();
+        let height = if tall { BODY_HEIGHT } else { MESSAGE_HEIGHT };
+        Rect {
+            y: self.player.y + (height - MESSAGE_HEIGHT) / 2.0,
+            height: MESSAGE_HEIGHT,
+            ..self.player
+        }
+    }
+}
+
+/// Kotak AirDrop dan rak file di kanannya.
+pub fn shelf(notch: Size) -> [Rect; 2] {
+    let body = Header::new(notch).body;
+    let left = body.height + SHELF_GAP;
+    [
+        Rect::new(body.x, body.y, body.height, body.height),
+        Rect::new(body.x + left, body.y, body.width - left, body.height),
+    ]
+}
+
+/// Isi pemutar. Letaknya hanya bergantung pada kolomnya.
+#[derive(Clone, Copy, Debug)]
+pub struct Player {
+    pub art: Rect,
+    pub title: Rect,
+    pub artist: Rect,
+    pub scrubber: Rect,
+    pub elapsed: Rect,
+    pub total: Rect,
+    /// Garis tengah deretan tombol.
+    buttons: Point,
+}
+
+impl Player {
+    pub fn new(column: Rect) -> Self {
+        let Rect {
+            x, y: top, width, ..
+        } = column;
+        let edge = x + width;
+        let left = x + BODY_HEIGHT + COLUMN_GAP;
+        let width = edge - left;
+        let art = BODY_HEIGHT - 2.0 * ART_INSET;
+        Self {
+            art: Rect::new(x + ART_INSET, top + ART_INSET, art, art),
+            title: Rect::new(left, top + 10.0, width, 17.0),
+            artist: Rect::new(left, top + 27.0, width, 17.0),
+            scrubber: Rect::new(left, top + 53.0, width, 14.0),
+            elapsed: Rect::new(left, top + 69.0, 60.0, 14.0),
+            total: Rect::new(edge - 60.0, top + 69.0, 60.0, 14.0),
+            buttons: Point::new(left + width / 2.0, top + BODY_HEIGHT - 24.0),
+        }
+    }
+
+    /// Apakah deretan tombol dengan ukuran itu muat di kolomnya.
+    pub fn fits(self, sizes: &[Size]) -> bool {
+        let widths: f64 = sizes.iter().map(|size| size.width + SLOT_GAP).sum();
+        widths - SLOT_GAP <= self.scrubber.width
+    }
+
+    /// Deretan tombol dengan ukuran masing-masing, di tengah kolomnya.
+    pub fn slots<const N: usize>(self, sizes: [Size; N]) -> [Rect; N] {
+        let widths: f64 = sizes.iter().map(|size| size.width).sum();
+        let total = widths + SLOT_GAP * (N as f64 - 1.0);
+        let mut x = self.buttons.x - total / 2.0;
+        sizes.map(|Size { width, height }| {
+            let rect = Rect::new(x, self.buttons.y - height / 2.0, width, height);
+            x += width + SLOT_GAP;
+            rect
+        })
+    }
+}
+
+/// Ukuran tombol pemutar yang slider volumenya sedang terbuka.
+pub const OPEN_VOLUME: Size = Size::new(HEADER_BUTTON + VOLUME_WIDTH + SLOT_GAP, HEADER_BUTTON);
+
+/// Membagi tempat tombol volume menjadi tombolnya dan slider di kanannya.
+pub fn split_volume(slot: Rect) -> (Rect, Rect) {
+    let button = Rect::new(slot.x, slot.y, slot.height, slot.height);
+    let middle = slot.y + slot.height / 2.0;
+    let slider = Rect::new(
+        slot.x + slot.width - VOLUME_WIDTH,
+        middle - 7.0,
+        VOLUME_WIDTH,
+        14.0,
+    );
+    (button, slider)
+}
