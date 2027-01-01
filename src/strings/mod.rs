@@ -1,0 +1,251 @@
+//! Teks menu dan pengaturan dalam bahasa Indonesia dan Inggris.
+
+mod english;
+mod indonesian;
+
+use crate::settings::Language;
+use english::ENGLISH;
+use indonesian::INDONESIAN;
+
+pub struct Strings {
+    // Status di bagian atas menu.
+    pub nothing_playing: &'static str,
+    pub not_permitted: &'static str,
+    pub searching: &'static str,
+    pub offline: &'static str,
+    pub not_found: &'static str,
+    pub lyrics_from: &'static str,
+    pub edited_lyrics: &'static str,
+    pub translating: &'static str,
+    pub translation_not_installed: &'static str,
+    pub translation_failed: &'static str,
+
+    // Menu.
+    pub closed_lyrics: &'static str,
+    pub overlay: &'static str,
+    /// Melepas lirik dari notch, dan mengembalikannya.
+    pub move_lyrics: [&'static str; 2],
+    pub offset: &'static str,
+    pub sooner: &'static str,
+    pub later: &'static str,
+    pub edit_lyrics: &'static str,
+    pub refetch_lyrics: &'static str,
+    pub settings: &'static str,
+    pub quit: &'static str,
+
+    // Jendela pengaturan.
+    pub settings_title: &'static str,
+    pub text_color: &'static str,
+    pub pinyin_color: &'static str,
+    pub meaning_color: &'static str,
+    pub next_lines: &'static str,
+    /// Pilihan 0 sampai 3 baris.
+    pub next_lines_choices: [&'static str; 4],
+    pub next_lines_hint: &'static str,
+    pub meaning: &'static str,
+    /// Urutannya sama dengan `Meaning::ALL`.
+    pub meaning_choices: [&'static str; 3],
+    pub language: &'static str,
+
+    // Tombol di notch, dibacakan oleh VoiceOver.
+    pub play: &'static str,
+    pub pause: &'static str,
+    /// Mati lalu menyala.
+    pub shuffle: [&'static str; 2],
+    pub repeat: [&'static str; 2],
+    /// Slider posisi lagu.
+    pub position: &'static str,
+
+    /// Tampil di notch saat izin Automation ditolak.
+    pub permission_hint: &'static str,
+
+    /// Pemutar dan rak file.
+    pub tabs: [&'static str; 2],
+    pub open_player: &'static str,
+    /// Urutannya sama dengan `Control::ALL`.
+    pub controls: [&'static str; 10],
+
+    // Baterai. Pasangan selalu mati lalu menyala.
+    pub battery: &'static str,
+    pub plugged: [&'static str; 2],
+    pub low_power: [&'static str; 2],
+    pub charging: &'static str,
+    pub not_charging: &'static str,
+    pub fully_charged: &'static str,
+    pub on_battery: &'static str,
+    pub until_full: &'static str,
+    pub battery_settings: &'static str,
+
+    // Bagian-bagian jendela pengaturan.
+    pub lyrics: &'static str,
+    pub player: &'static str,
+    pub general: &'static str,
+    /// Tombol pemutar ke-1 sampai ke-5.
+    pub slot: &'static str,
+    /// Urutannya sama dengan `Toggle::ALL`.
+    pub toggles: [&'static str; 48],
+
+    // Rak file.
+    pub drop_here: &'static str,
+    pub share_files: &'static str,
+    /// Buka, buka dengan, tampilkan di Finder, pratinjau, bagikan, gambar, hapus latar, ubah format,
+    /// buat PDF, kompres, ganti nama, salin, salin path, hapus.
+    pub shelf_menu: [&'static str; 14],
+    pub default_app: &'static str,
+    pub no_apps: &'static str,
+    pub other_app: &'static str,
+    pub always_open_with: &'static str,
+    pub share_service: &'static str,
+    pub share_menu: &'static str,
+    /// Gagal menghapus latar, mengubah format, membuat PDF, dan mengganti nama.
+    pub shelf_failures: [&'static str; 4],
+
+    // Editor lirik.
+    pub editor_title: &'static str,
+    pub song_title: &'static str,
+    pub artist: &'static str,
+    pub search: &'static str,
+    /// Didahului jumlahnya.
+    pub results: &'static str,
+    pub no_results: &'static str,
+    /// Didahului nama layanannya.
+    pub unreachable: &'static str,
+    /// Untuk hasil yang liriknya tidak sinkron.
+    pub no_times: &'static str,
+    pub no_lyrics_here: &'static str,
+    pub play_line: &'static str,
+    pub stamp_line: &'static str,
+    pub line_without_time: &'static str,
+    pub appear_sooner: &'static str,
+    pub appear_later: &'static str,
+    /// Geseran besar dan kecil.
+    pub seconds: [&'static str; 2],
+    pub fetch_again: &'static str,
+    pub save: &'static str,
+    pub do_not_save: &'static str,
+    pub unsaved: &'static str,
+    /// Didahului jumlahnya, sama seperti `untimed`.
+    pub lines: &'static str,
+    pub untimed: &'static str,
+    pub saved: &'static str,
+    pub saved_empty: &'static str,
+    pub saved_untimed: &'static str,
+    pub save_failed: &'static str,
+    pub other_song: &'static str,
+    /// Peringatan sebelum lirik hasil edit dibuang.
+    pub refetch_title: &'static str,
+    pub refetch_warning: &'static str,
+
+    // Dialog ubah format gambar.
+    pub convert_title: &'static str,
+    pub convert: &'static str,
+    pub cancel: &'static str,
+    pub format: &'static str,
+    pub image_size: &'static str,
+    /// Ukuran asli, tiga ukuran tetap, dan ukuran sendiri.
+    pub image_sizes: [&'static str; 5],
+    pub keep_metadata: &'static str,
+    pub quality: &'static str,
+
+    // Kalender. `locale` untuk nama hari dan bulan.
+    pub locale: &'static str,
+    pub calendar: &'static str,
+    pub calendars: &'static str,
+    pub reminder_lists: &'static str,
+    /// Hari ini, dan hari lain.
+    pub no_events: [&'static str; 2],
+    pub free_time: &'static str,
+    pub all_day: &'static str,
+    /// Menandai pengingat selesai, dan membatalkannya.
+    pub complete: [&'static str; 2],
+    pub calendar_denied: &'static str,
+    pub reminders_denied: &'static str,
+    pub open_system_settings: &'static str,
+
+    // Cermin.
+    pub mirror: &'static str,
+    pub camera_denied: &'static str,
+
+    // Bagian-bagian lain di jendela pengaturan.
+    pub behavior: &'static str,
+    pub appearance: &'static str,
+    pub about: &'static str,
+    pub login: &'static str,
+    pub display: &'static str,
+    /// Pilihan layar tempat notch tampil.
+    pub shown_on: &'static str,
+    /// Pilihan layar pertama.
+    pub automatic: &'static str,
+    /// Urutannya sama dengan `Choice::ALL`.
+    pub choices: [&'static str; 10],
+    pub height_choices: [&'static str; 3],
+    pub fullscreen_choices: [&'static str; 3],
+    pub slider_choices: [&'static str; 3],
+    pub peek_choices: [&'static str; 2],
+    /// Urutannya sama dengan `Roll::ALL`.
+    pub roll_choices: [&'static str; 2],
+    /// Cara melepas lirik dari notch.
+    pub overlay_hint: &'static str,
+    /// Pilihan terakhir di `Source::ALL`. Yang lain adalah nama aplikasi.
+    pub any_app: &'static str,
+    pub youtube_hint: &'static str,
+    pub option_choices: [&'static str; 3],
+    /// Urutannya sama dengan `Number::ALL`.
+    pub numbers: [&'static str; 9],
+    pub accent: &'static str,
+    pub accent_choices: [&'static str; 2],
+    pub accent_color: &'static str,
+    /// Urutannya sama dengan `ShortcutAction::ALL`.
+    pub shortcuts: [&'static str; 2],
+    /// Pintasan yang kosong, dan yang sedang direkam.
+    pub no_shortcut: &'static str,
+    pub press_keys: &'static str,
+    pub version: &'static str,
+    pub app_name: &'static str,
+    pub created_by: &'static str,
+    pub license: &'static str,
+    pub groups: Groups,
+
+    // HUD. Urutannya sama dengan `levels::Kind`.
+    pub levels: [&'static str; 3],
+    pub muted: &'static str,
+    pub accessibility_denied: &'static str,
+
+    /// Lagu bukan favorit, dan favorit.
+    pub favorite: [&'static str; 2],
+}
+
+/// Judul kelompok di jendela pengaturan. Kelompok lain memakai judul yang sudah ada di `Strings`.
+pub struct Groups {
+    // Di sidebar.
+    pub app: &'static str,
+    pub music: &'static str,
+    pub features: &'static str,
+
+    // Di dalam setiap bagian.
+    pub open_notch: &'static str,
+    pub closed_notch: &'static str,
+    pub closed_size: &'static str,
+    pub hiding: &'static str,
+    pub opening: &'static str,
+    pub scrolling: &'static str,
+    pub shortcuts: &'static str,
+    pub colors: &'static str,
+    pub source: &'static str,
+    pub buttons: &'static str,
+    pub lines: &'static str,
+    pub words: &'static str,
+    pub files: &'static str,
+}
+
+/// Nama bahasa selalu ditulis dalam bahasanya sendiri. Urutannya sama dengan `Language::ALL`.
+pub const LANGUAGE_NAMES: [&str; 2] = ["Bahasa Indonesia", "English"];
+
+impl Language {
+    pub fn strings(self) -> &'static Strings {
+        match self {
+            Self::Indonesian => &INDONESIAN,
+            Self::English => &ENGLISH,
+        }
+    }
+}
