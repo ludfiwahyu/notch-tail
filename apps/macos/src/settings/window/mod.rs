@@ -28,10 +28,10 @@ use crate::utils::drawing::{image, symbol};
 use form::{Linked, pin};
 use notch_tail_core::strings::Strings;
 
-const WINDOW: NSSize = NSSize::new(720.0, 520.0);
-const SMALLEST: NSSize = NSSize::new(580.0, 340.0);
+const WINDOW: NSSize = NSSize::new(740.0, 600.0);
+const SMALLEST: NSSize = NSSize::new(600.0, 340.0);
 const MARGIN: f64 = 24.0;
-const SIDEBAR_WIDTH: f64 = 180.0;
+const SIDEBAR_WIDTH: f64 = 200.0;
 const SIDEBAR_MARGIN: f64 = 10.0;
 const SIDEBAR_ROW: f64 = 30.0;
 const SIDEBAR_TITLE: f64 = 26.0;
@@ -97,7 +97,8 @@ impl Preferences {
 
     /// Lirik yang melayang ikut diperlihatkan.
     pub fn shows_lyrics(&self) -> bool {
-        self.is_open() && self.section.get() == Section::Lyrics
+        let section = self.section.get();
+        self.is_open() && matches!(section, Section::Lyrics | Section::Overlay)
     }
 
     /// Yang diminta lewat kontrol di sebuah baris. Notch memperlihatkan hasilnya.
@@ -230,10 +231,13 @@ impl Preferences {
 fn icon(section: Section) -> &'static str {
     match section {
         Section::General => "gearshape",
-        Section::Behavior => "hand.tap",
         Section::Appearance => "paintpalette",
+        Section::Placement => "arrow.up.and.down.and.arrow.left.and.right",
+        Section::Behavior => "hand.tap",
+        Section::Games => "gamecontroller",
         Section::Player => "play.laptopcomputer",
         Section::Lyrics => "music.note.list",
+        Section::Overlay => "macwindow.on.rectangle",
         Section::Hud => "speaker.wave.2",
         Section::Battery => "battery.100.bolt",
         Section::Shelf => "tray.full",

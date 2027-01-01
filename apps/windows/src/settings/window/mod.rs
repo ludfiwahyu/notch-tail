@@ -34,8 +34,8 @@ use crate::utils::theme;
 use crate::utils::window::{self, Handler, WHEEL_STEP, app_icon, is_down};
 use view::View;
 
-const WINDOW: Size = Size::new(720.0, 620.0);
-const SMALLEST: Size = Size::new(580.0, 340.0);
+const WINDOW: Size = Size::new(740.0, 620.0);
+const SMALLEST: Size = Size::new(600.0, 340.0);
 /// Ctrl+V sebagai WM_CHAR.
 const PASTE: char = '\u{16}';
 
@@ -80,7 +80,8 @@ impl Preferences {
 
     /// Bagian yang sedang tampil mengatur lirik.
     pub fn shows_lyrics(&self) -> bool {
-        self.is_open() && self.view.borrow().section() == Section::Lyrics
+        let section = self.view.borrow().section();
+        self.is_open() && matches!(section, Section::Lyrics | Section::Overlay)
     }
 
     /// Kombinasi tombol berikutnya menjadi pintasan.

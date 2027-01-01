@@ -41,12 +41,12 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 - **Notch tertutup** menampilkan sampul, visualizer, dan lirik selama lagu diputar. Semuanya hilang setelah lagu dijeda 3 detik.
 - **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, diklik, digulir ke bawah, atau setelah Ctrl+Alt+Shift+I. Menggulir ke atas menutupnya.
 - **Judul lagu** tampil sebentar di notch yang tertutup dengan Ctrl+Alt+Shift+H. Kedua pintasan bisa diganti di Pengaturan.
-- **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, lirik melayang, pinyin, offset, edit dan ambil ulang lirik, bahasa, buka saat login, dan pembaruan. Bisa juga dipakai dengan tombol panah, Enter, dan Esc.
+- **Menu** terbuka dari ikon tray atau klik kanan di notch. Isinya tiga kelompok: **Tampilkan** (pemutar, lirik di notch tertutup, lirik melayang, pinyin), **Lirik** (edit, ambil ulang, offset), dan **Aplikasi** (bahasa, buka saat login, pembaruan). Bisa juga dipakai dengan tombol panah, Enter, dan Esc.
 - **Tutup Notch Tail** di baris terakhir menu itu menutup aplikasinya.
 - **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil. Ikonnya bisa dimatikan di Pengaturan.
 - **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
-- Selama ada aplikasi layar penuh, notch menghilang. Dengan **Tetap tampil** di **Umum > Saat layar penuh**, notch tetap ada di atasnya.
-- **Saat main game** atau saat sebuah aplikasi memenuhi layar, klik menembus notch dan lirik yang melayang, dan kursor yang lewat tidak membuka notch. Tahan **F11+F12** untuk memakai keduanya dengan mouse. Pintasan keyboard tetap berfungsi. Tombol yang ditahan dan kapan notch terkunci diatur di **Perilaku > Saat main game**.
+- Selama ada aplikasi layar penuh, notch menghilang. Dengan **Tetap tampil** di **Game & Layar Penuh > Saat layar penuh**, notch tetap ada di atasnya.
+- **Saat main game** atau saat sebuah aplikasi memenuhi layar, klik menembus notch dan lirik yang melayang, dan kursor yang lewat tidak membuka notch. Tahan **F11+F12** untuk memakai keduanya dengan mouse. Pintasan keyboard tetap berfungsi. Tombol yang ditahan dan kapan notch terkunci diatur di **Game & Layar Penuh > Saat main game**.
 
 Game dikenali dari folder Steam dan Xbox, atau dari daftar game milik Windows. Bila sebuah game belum dikenali, buka Xbox Game Bar (Win+G) di game itu, lalu centang **Remember this is a game** di pengaturannya.
 
@@ -70,7 +70,7 @@ Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.t
 
 ### Pengaturan di Windows
 
-Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai, Rak File, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
+Susunannya seperti di macOS: **Umum**, **Notch** (Tampilan, Letak & Ukuran, Perilaku, Game & Layar Penuh), **Musik** (Pemutar, Lirik, Lirik Melayang), **Fitur lain** (HUD, Baterai, Rak File, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
 Di **Pemutar**, **Tampilkan pemutar** menyembunyikan sampul, visualizer, dan tombolnya, jadi hanya liriknya yang tampil. **Tema pemutar** memilih isi notch yang terbuka: **Lengkap**, **Hanya tombol**, atau **Mengapit lirik**, dengan sampul di kiri, tombol di kanan, dan lirik di antaranya.
 
@@ -113,20 +113,18 @@ Aplikasi tidak muncul di Dock. Kendalinya ada di notch dan di ikon daftar lagu d
 
 **Menu bar.** Bagian atas menu menampilkan lagu yang terbaca dan asal liriknya, atau alasan liriknya tidak tampil. Di bawahnya:
 
-- **Lirik di Notch Tertutup**, **Lirik Melayang**, dan **Pinyin** untuk menyalakan atau mematikannya.
-- **Offset Lirik** bila lirik terlambat atau terlalu cepat.
-- **Edit Lirik…** dan **Ambil Ulang Lirik** untuk lagu yang sedang diputar. Keduanya juga ada di menu klik kanan notch.
-- **Pengaturan…**, **Bahasa aplikasi**, dan **Buka Saat Login**.
-- **Perbarui Otomatis** dan **Cek Pembaruan**. Cek Pembaruan hanya aktif di aplikasi yang diunduh dari release.
-- **Tutup Notch Tail** di baris terakhir.
+- **Tampilkan**: **Pemutar**, **Lirik di Notch Tertutup**, **Lirik Melayang**, dan **Pinyin** untuk menyalakan atau mematikannya.
+- **Lirik**: **Edit Lirik…** dan **Ambil Ulang Lirik** untuk lagu yang sedang diputar, dan **Offset Lirik** bila liriknya terlambat atau terlalu cepat. Edit dan ambil ulang juga ada di menu klik kanan notch.
+- **Aplikasi**: **Bahasa aplikasi**, **Buka Saat Login**, **Perbarui Otomatis**, dan **Cek Pembaruan**. Cek Pembaruan hanya aktif di aplikasi yang diunduh dari release.
+- **Pengaturan…**, dan **Tutup Notch Tail** di baris terakhir.
 
 Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tampil di layar utama. Layar lain bisa dipilih di Pengaturan. Selama pemutar musiknya memenuhi layar, notch hanya sebesar notch aslinya. Gerakan berpegas mati selama **Reduce Motion** di System Settings menyala.
 
-**Saat main game**, klik menembus notch dan lirik yang melayang, dan kursor yang lewat tidak membuka notch. Tahan ⌃⌥ untuk memakai keduanya dengan mouse. Game dikenali dari kategori aplikasinya atau dari folder Steam. Tombol yang ditahan dan kapan notch terkunci diatur di **Perilaku > Saat main game**.
+**Saat main game**, klik menembus notch dan lirik yang melayang, dan kursor yang lewat tidak membuka notch. Tahan ⌃⌥ untuk memakai keduanya dengan mouse. Game dikenali dari kategori aplikasinya atau dari folder Steam. Tombol yang ditahan dan kapan notch terkunci diatur di **Game & Layar Penuh > Saat main game**.
 
 ### Pengaturan
 
-Bagiannya dikelompokkan di sidebar: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin). Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
+Bagiannya dikelompokkan di sidebar: **Umum**, **Notch** (Tampilan, Letak & Ukuran, Perilaku, Game & Layar Penuh), **Musik** (Pemutar, Lirik, Lirik Melayang), **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin), dan **Tentang**. Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
 
 Di **Pemutar**, **Tampilkan pemutar** menyembunyikan sampul, visualizer, dan tombolnya, jadi hanya liriknya yang tampil. **Tema pemutar** memilih isi notch yang terbuka: **Lengkap**, **Hanya tombol**, atau **Mengapit lirik**, dengan sampul di kiri, tombol di kanan, dan lirik di antaranya.
 
@@ -140,7 +138,7 @@ Pilihan di **Lirik**:
 - **Baris berikutnya**: sampai 3 baris di bawah baris yang sedang dinyanyikan, diatur terpisah untuk notch tertutup dan terbuka.
 - **Arah gulir**: dari bawah ke atas, atau dari kanan ke kiri dengan baris berikutnya di sebelah kanan.
 - **Perkecil baris berikutnya**: mati sejak awal, jadi semua baris memakai ukuran font yang sama. Baris yang terlalu panjang tetap mengecil supaya muat saat bergulir ke atas, atau bergeser sendiri saat bergulir ke kiri.
-- **Ukuran font** diatur terpisah untuk notch tertutup, notch terbuka, dan lirik melayang.
+- **Ukuran font** diatur terpisah untuk notch tertutup, notch terbuka, dan lirik melayang. Yang terakhir ada di bagian **Lirik Melayang**.
 - **Jenis font** dan **Tebal huruf**: semua font yang terpasang, dengan font Mandarin di urutan atas. Pinyin dan artinya selalu memakai font bawaan sistem.
 - **Warna** lirik, pinyin, dan artinya, dan **Garis tepi huruf** dengan warnanya sendiri. Tebal garisnya 0% sampai 15% dari ukuran font, dan 0% berarti tanpa garis. Garis tepi membuat lirik tetap terbaca di latar yang tembus pandang, misalnya di atas game.
 

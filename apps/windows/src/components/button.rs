@@ -36,6 +36,9 @@ pub mod icons {
     // Bagian-bagian jendela pengaturan.
     pub const TOUCH: char = '\u{e815}';
     pub const PALETTE: char = '\u{e790}';
+    pub const MOVE: char = '\u{e7c2}';
+    pub const GAME: char = '\u{e7fc}';
+    pub const OVERLAY: char = '\u{e8a7}';
     pub const PLAYER: char = '\u{e93c}';
     pub const LYRICS: char = '\u{e90b}';
     pub const INFO: char = '\u{e946}';

@@ -26,7 +26,7 @@ use crate::utils::drawing::{Canvas, Font, Writer};
 use crate::utils::palette::{Palette, Theme};
 
 const MARGIN: f64 = 24.0;
-const SIDEBAR_WIDTH: f64 = 180.0;
+const SIDEBAR_WIDTH: f64 = 200.0;
 const SIDEBAR_MARGIN: f64 = 10.0;
 const SIDEBAR_ROW: f64 = 30.0;
 const SIDEBAR_TITLE: f64 = 26.0;
@@ -85,6 +85,8 @@ pub struct View {
     facts: Facts,
     page: Page,
     scroll: Animated<f64>,
+    /// Gulungan sidebar, di jendela yang terlalu pendek untuk semua bagiannya.
+    sidebar_scroll: Animated<f64>,
     mouse: Option<Point>,
     /// Yang sedang ditekan dengan mouse.
     held: Option<Target>,
@@ -114,6 +116,7 @@ impl View {
             facts: Facts::new(&PLATFORM),
             page: Page::default(),
             scroll: Animated::new(0.0, now),
+            sidebar_scroll: Animated::new(0.0, now),
             mouse: None,
             held: None,
             grip: None,
@@ -137,6 +140,7 @@ impl View {
         }
         (self.size, self.pixels) = (size, pixels);
         self.close_popups();
+        self.reveal(self.section, Curve::Jump, now);
         self.arrange(now)
     }
 
@@ -277,15 +281,39 @@ impl View {
 
     pub fn is_moving(&self, now: Instant) -> bool {
         let sliding = self.sliding.as_ref();
-        self.scroll.is_moving(now) || sliding.is_some_and(|(_, knob)| knob.is_moving(now))
+        self.scroll.is_moving(now)
+            || self.sidebar_scroll.is_moving(now)
+            || sliding.is_some_and(|(_, knob)| knob.is_moving(now))
     }
 
     // Letak setiap bagian.
 
-    /// Baris sidebar, dari atas ke bawah.
-    fn sidebar(&self) -> impl Iterator<Item = (Section, Rect)> {
+    /// Baris sidebar, dari atas ke bawah, di letaknya sekarang.
+    fn sidebar(&self, now: Instant) -> impl Iterator<Item = (Section, Rect)> {
+        let scroll = (self.sidebar_scroll.at(now) * self.pixels).round() / self.pixels;
+        self.sections().map(move |(section, row)| {
+            let y = row.y + TITLE_BAR - scroll;
+            (section, Rect { y, ..row })
+        })
+    }
+
+    /// Tempat baris sidebar yang terlihat.
+    fn sidebar_viewport(&self) -> Rect {
+        Rect::new(0.0, TITLE_BAR, SIDEBAR_WIDTH, self.size.height - TITLE_BAR)
+    }
+
+    fn most_sidebar_scroll(&self) -> f64 {
+        let bottom = self.sections().last().map(|(_, row)| row.y + row.height);
+        scroller::most(
+            self.sidebar_viewport(),
+            bottom.unwrap_or(0.0) + SIDEBAR_MARGIN,
+        )
+    }
+
+    /// Setiap bagian, dan barisnya dihitung dari bagian paling atas.
+    fn sections(&self) -> impl Iterator<Item = (Section, Rect)> {
         let text = self.text();
-        let mut y = TITLE_BAR;
+        let mut y = 0.0;
         PLATFORM.sections().map(move |section| {
             if section.heading(&PLATFORM, text).is_some() {
                 y += SIDEBAR_TITLE;
@@ -335,8 +363,10 @@ impl View {
         if self.close_button().contains(point) {
             return Some(Target::Close);
         }
-        if let Some((section, _)) = self.sidebar().find(|(_, row)| row.contains(point)) {
-            return Some(Target::Section(section));
+        if self.sidebar_viewport().contains(point) {
+            let mut rows = self.sidebar(now);
+            let found = rows.find(|(_, row)| row.contains(point));
+            return found.map(|(section, _)| Target::Section(section));
         }
         if !self.viewport().contains(point) {
             return None;
@@ -513,7 +543,34 @@ impl View {
         }
         // Trackpad mengirim banyak geseran kecil, yang sudah halus dengan sendirinya.
         let curve = SCROLLING.when(change.abs() >= LINE);
+        // Di atas sidebar yang semua barisnya terlihat, yang digulir tetap isi bagiannya.
+        let over_sidebar = self.mouse.is_some_and(|mouse| mouse.x < SIDEBAR_WIDTH);
+        if over_sidebar && self.most_sidebar_scroll() > 0.0 {
+            self.scroll_sidebar(self.sidebar_scroll.target() + change, curve, now);
+            return;
+        }
         self.scroll_to(self.scroll.target() + change, curve, now);
+    }
+
+    fn scroll_sidebar(&mut self, scroll: f64, curve: Curve, now: Instant) {
+        let scroll = scroll.clamp(0.0, self.most_sidebar_scroll());
+        if scroll != self.sidebar_scroll.target() {
+            self.sidebar_scroll.go(scroll, curve, now);
+        }
+    }
+
+    /// Baris bagian itu terlihat di sidebar, beserta judul kelompoknya.
+    fn reveal(&mut self, section: Section, curve: Curve, now: Instant) {
+        let Some((_, row)) = self.sections().find(|(found, _)| *found == section) else {
+            return;
+        };
+        let bottom = row.y + row.height + SIDEBAR_MARGIN;
+        let (above, below) = (
+            row.y - SIDEBAR_TITLE,
+            bottom - self.sidebar_viewport().height,
+        );
+        let scroll = self.sidebar_scroll.target().max(below).min(above);
+        self.scroll_sidebar(scroll, curve, now);
     }
 
     fn scroll_to(&mut self, scroll: f64, curve: Curve, now: Instant) {
@@ -603,6 +660,7 @@ impl View {
         self.shows_focus = true;
         if next != index {
             self.show_section(all[next], now)?;
+            self.reveal(all[next], SCROLLING, now);
         }
         Ok(None)
     }
@@ -855,7 +913,6 @@ impl View {
             canvas, palette, ..
         } = tools;
         let height = self.size.height;
-        let text = self.text();
         canvas.rounded(
             Rect::new(0.0, 0.0, SIDEBAR_WIDTH, height),
             0.0,
@@ -866,8 +923,16 @@ impl View {
             0.0,
             palette.line,
         );
+        canvas.within(self.sidebar_viewport(), |_| self.draw_sections(tools, now))
+    }
+
+    fn draw_sections(&self, tools: &Tools, now: Instant) -> Result<()> {
+        let &Tools {
+            canvas, palette, ..
+        } = tools;
+        let text = self.text();
         let hovered = self.mouse.and_then(|mouse| self.target_at(mouse, now));
-        for (section, row) in self.sidebar() {
+        for (section, row) in self.sidebar(now) {
             if let Some(heading) = section.heading(&PLATFORM, text) {
                 let heading = self.writer.line(heading, HEADING)?;
                 let y = row.y - heading.size.height - 3.0;
@@ -907,10 +972,13 @@ impl View {
 fn glyph(section: Section) -> char {
     match section {
         Section::General => icons::SETTINGS,
-        Section::Behavior => icons::TOUCH,
         Section::Appearance => icons::PALETTE,
+        Section::Placement => icons::MOVE,
+        Section::Behavior => icons::TOUCH,
+        Section::Games => icons::GAME,
         Section::Player => icons::PLAYER,
         Section::Lyrics => icons::LYRICS,
+        Section::Overlay => icons::OVERLAY,
         Section::Hud => icons::LOUD,
         Section::Battery => icons::BATTERY,
         Section::Shelf => icons::SHELF,
@@ -931,10 +999,21 @@ impl View {
         self.facts = facts;
     }
 
-    pub fn section_row(&self, section: Section) -> Point {
-        let row = self.sidebar().find(|(found, _)| *found == section);
+    /// Menggulir sidebar sampai bagian itu terlihat, lalu memberi tahu letaknya.
+    pub fn section_row(&mut self, section: Section, now: Instant) -> Point {
+        self.reveal(section, Curve::Jump, now);
+        let row = self.sidebar(now).find(|(found, _)| *found == section);
         let (_, row) = row.expect("semua bagian ada di sidebar");
         Point::new(row.x + 20.0, row.y + 10.0)
+    }
+
+    /// Bagian yang dipilih terlihat di sidebar.
+    pub fn check_section(&self, now: Instant) {
+        let section = self.section;
+        let row = self.sidebar(now).find(|(found, _)| *found == section);
+        let (_, Rect { y, height, .. }) = row.expect("semua bagian ada di sidebar");
+        let inside = y >= TITLE_BAR && y + height <= self.size.height;
+        assert!(inside, "{section:?} di {y}");
     }
 
     pub fn control(&self, title: &str, now: Instant) -> Option<Point> {

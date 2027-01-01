@@ -14,6 +14,8 @@ use crate::strings::{LANGUAGE_NAMES, Strings};
 /// Yang dipilih pengguna.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Choice {
+    /// Menampilkan pemutar, atau hanya liriknya.
+    Player,
     ClosedLyrics,
     Overlay,
     /// Lirik yang melayang bisa diklik dan digeser.
@@ -60,11 +62,11 @@ pub struct Facts<'a> {
 pub fn items(facts: Facts) -> Vec<Item> {
     let settings = facts.settings;
     let text = settings.language.strings();
-    let entry = |icon, title, choice| Item::Entry {
+    let entry = |icon, title, choice, enabled| Item::Entry {
         icon,
         title,
         choice,
-        enabled: true,
+        enabled,
         closes: true,
     };
     let switch = |icon, title, choice, on| Item::Switch {
@@ -82,6 +84,8 @@ pub fn items(facts: Facts) -> Vec<Item> {
             details: status.collect(),
         },
         Item::Line,
+        Item::Group(text.groups.shown),
+        switch(Icon::Play, text.player, Choice::Player, settings.player),
         switch(
             Icon::Lyrics,
             text.closed_lyrics,
@@ -103,8 +107,25 @@ pub fn items(facts: Facts) -> Vec<Item> {
             settings.overlay_clickable,
         ));
     }
+    items.push(switch(
+        Icon::Pinyin,
+        "Pinyin",
+        Choice::Pinyin,
+        settings.pinyin,
+    ));
+
+    // Tanpa lagu barisnya tetap ada, supaya yang lain tidak bergeser saat lagunya berganti.
+    let has_song = facts.has_song;
     items.extend([
-        switch(Icon::Pinyin, "Pinyin", Choice::Pinyin, settings.pinyin),
+        Item::Line,
+        Item::Group(text.lyrics),
+        entry(Icon::Edit, text.edit_lyrics, Choice::Edit, has_song),
+        entry(
+            Icon::Refresh,
+            text.refetch_lyrics,
+            Choice::Refetch,
+            has_song,
+        ),
         Item::Stepper {
             icon: Icon::Clock,
             title: text.offset,
@@ -115,18 +136,13 @@ pub fn items(facts: Facts) -> Vec<Item> {
             choices: [Choice::Later, Choice::Sooner],
         },
     ]);
-    if facts.has_song {
-        items.extend([
-            entry(Icon::Edit, text.edit_lyrics, Choice::Edit),
-            entry(Icon::Refresh, text.refetch_lyrics, Choice::Refetch),
-        ]);
-    }
 
     let languages = Language::ALL.into_iter().zip(LANGUAGE_NAMES);
     let is_used = |language: &Language| *language == settings.language;
+    let version = format!("{} {}", text.version, update::version_name());
     items.extend([
         Item::Line,
-        entry(Icon::Settings, text.settings, Choice::Settings),
+        Item::Group(text.groups.app),
         Item::Options {
             icon: Icon::Globe,
             title: text.language,
@@ -148,13 +164,14 @@ pub fn items(facts: Facts) -> Vec<Item> {
             settings.auto_update,
         ),
         update_entry(text, facts.update, facts.updatable),
+        Item::Note(match facts.update.note(text) {
+            Some(note) => format!("{version} · {note}"),
+            None => version,
+        }),
+        Item::Line,
+        entry(Icon::Settings, text.settings, Choice::Settings, true),
+        entry(Icon::Close, text.close_app, Choice::Quit, true),
     ]);
-    let version = format!("{} {}", text.version, update::version_name());
-    items.push(Item::Note(match facts.update.note(text) {
-        Some(note) => format!("{version} · {note}"),
-        None => version,
-    }));
-    items.extend([Item::Line, entry(Icon::Close, text.close_app, Choice::Quit)]);
     items
 }
 
@@ -291,7 +308,7 @@ mod tests {
                 .iter()
                 .filter_map(|(_, choice)| Some(((*choice)?, true)))
                 .collect(),
-            Item::Heading { .. } | Item::Line | Item::Note(_) => Vec::new(),
+            Item::Heading { .. } | Item::Line | Item::Group(_) | Item::Note(_) => Vec::new(),
         });
         choices.collect()
     }
@@ -302,7 +319,27 @@ mod tests {
         for (index, choice) in found.iter().enumerate() {
             assert!(!found[..index].contains(choice), "{choice:?} dua kali");
         }
-        assert_eq!(found.len(), 14, "{found:?}");
+        assert_eq!(found.len(), 15, "{found:?}");
+    }
+
+    /// Setelah judulnya, setiap kelompok punya nama kecuali yang terakhir, dan tidak ada yang kosong.
+    #[test]
+    fn every_group_has_a_name_and_rows() {
+        let items = menu(&Status::Idle, true, true);
+        let groups: Vec<_> = items.split(|item| *item == Item::Line).collect();
+        let (last, named) = groups[1..].split_last().unwrap();
+        let text = Language::Indonesian.strings();
+        let names = [text.groups.shown, text.lyrics, text.groups.app];
+        assert_eq!(named.len(), names.len());
+        for (group, name) in named.iter().zip(names) {
+            assert_eq!(group[0], Item::Group(name));
+            assert!(choices(group).len() > 1, "{name}");
+        }
+        let last: Vec<_> = choices(last)
+            .into_iter()
+            .map(|(choice, _)| choice)
+            .collect();
+        assert_eq!(last, [Choice::Settings, Choice::Quit]);
     }
 
     #[test]
@@ -355,7 +392,7 @@ mod tests {
         for has_song in [true, false] {
             let found = choices(&menu(&Status::Idle, has_song, true));
             for choice in [Choice::Edit, Choice::Refetch] {
-                assert_eq!(found.contains(&(choice, true)), has_song, "{choice:?}");
+                assert!(found.contains(&(choice, has_song)), "{choice:?}");
             }
         }
     }

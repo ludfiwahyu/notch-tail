@@ -238,6 +238,8 @@ pub const ENGLISH: Strings = Strings {
 
     behavior: "Behavior",
     appearance: "Appearance",
+    placement: "Position & Size",
+    games: "Games & Full Screen",
     about: "About",
     login: "Open at login",
     display: "Display",
@@ -308,6 +310,7 @@ pub const ENGLISH: Strings = Strings {
         app: "App",
         music: "Music",
         features: "More features",
+        shown: "Show",
         theme: "Theme",
         open_notch: "Open notch",
         closed_notch: "Closed notch",

@@ -238,6 +238,8 @@ pub const INDONESIAN: Strings = Strings {
 
     behavior: "Perilaku",
     appearance: "Tampilan",
+    placement: "Letak & Ukuran",
+    games: "Game & Layar Penuh",
     about: "Tentang",
     login: "Buka saat login",
     display: "Layar",
@@ -313,6 +315,7 @@ pub const INDONESIAN: Strings = Strings {
         app: "Aplikasi",
         music: "Musik",
         features: "Fitur lain",
+        shown: "Tampilkan",
         theme: "Tema",
         open_notch: "Notch terbuka",
         closed_notch: "Notch tertutup",

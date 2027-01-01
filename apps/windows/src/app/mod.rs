@@ -949,6 +949,7 @@ impl App {
 
     fn choose(&self, choice: Choice) {
         match choice {
+            Choice::Player => self.change(|settings| settings.player = !settings.player),
             Choice::ClosedLyrics => self.change(|settings| {
                 settings.closed_lyrics = !settings.closed_lyrics;
             }),

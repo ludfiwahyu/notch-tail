@@ -85,8 +85,9 @@ impl Desk {
     }
 
     fn show(&mut self, section: Section) {
-        let row = self.view.section_row(section);
+        let row = self.view.section_row(section, self.now);
         self.click(row);
+        self.view.left();
         assert_eq!(self.view.section(), section);
     }
 
@@ -132,6 +133,41 @@ fn rows_never_run_into_their_controls() {
             }
         }
     }
+}
+
+/// Jendela yang pendek tidak memuat semua bagian sekaligus.
+#[test]
+fn every_section_can_be_reached_in_a_short_window() {
+    let mut desk = Desk::new(DARK, SMALLEST, defaults());
+    for section in PLATFORM.sections() {
+        assert_eq!(desk.view.section(), section);
+        desk.view.check_section(desk.now);
+        desk.key(VK_DOWN);
+    }
+    // Dengan mouse, sidebarnya digulir dulu.
+    let over_sidebar = Point::new(40.0, 200.0);
+    desk.view.moved(over_sidebar, desk.now);
+    desk.view.wheel(-1_000.0, desk.now);
+    desk.now += Duration::from_secs(1);
+    desk.click(Point::new(40.0, 50.0));
+    assert_eq!(desk.view.section(), Section::General);
+    desk.view.wheel(1_000.0, desk.now);
+    desk.now += Duration::from_secs(1);
+    desk.click(Point::new(40.0, SMALLEST.height - 20.0));
+    assert_eq!(desk.view.section(), Section::About);
+
+    // Jendela yang memuat semuanya tidak menggulir sidebarnya.
+    let mut desk = Desk::new(DARK, WINDOW, defaults());
+    desk.show(Section::Lyrics);
+    let (row, control) = (
+        desk.view.section_row(Section::General, desk.now),
+        desk.control("Ukuran font"),
+    );
+    desk.view.moved(over_sidebar, desk.now);
+    desk.view.wheel(200.0, desk.now);
+    desk.now += Duration::from_secs(1);
+    assert_eq!(desk.view.section_row(Section::General, desk.now), row);
+    assert!(desk.control("Ukuran font").y < control.y);
 }
 
 #[test]
@@ -271,10 +307,10 @@ fn a_color_changes_while_it_is_being_picked() {
 #[test]
 fn everything_can_be_reached_with_the_keyboard() {
     let mut desk = Desk::new(DARK, SMALLEST, defaults());
-    for _ in 0..4 {
+    while desk.view.section() != Section::Lyrics {
+        assert_ne!(desk.view.section(), Section::About);
         desk.key(VK_DOWN);
     }
-    assert_eq!(desk.view.section(), Section::Lyrics);
     // Lirik tertutup, letaknya, lalu banyaknya baris.
     for _ in 0..3 {
         desk.key(VK_TAB);

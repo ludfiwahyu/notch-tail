@@ -183,6 +183,9 @@ pub struct Strings {
     // Bagian-bagian lain di jendela pengaturan.
     pub behavior: &'static str,
     pub appearance: &'static str,
+    /// Layar, letak, dan ukuran notch-nya.
+    pub placement: &'static str,
+    pub games: &'static str,
     pub about: &'static str,
     pub login: &'static str,
     pub display: &'static str,
@@ -269,6 +272,9 @@ pub struct Groups {
     pub app: &'static str,
     pub music: &'static str,
     pub features: &'static str,
+
+    // Di menu.
+    pub shown: &'static str,
 
     // Di dalam setiap bagian.
     pub theme: &'static str,

@@ -24,6 +24,9 @@ const ICON_COLUMN: f64 = 28.0;
 const GAP: f64 = 16.0;
 /// Tinggi pemisah, yang garisnya ada di tengah.
 const LINE: f64 = 9.0;
+/// Tinggi nama kelompok, dan jarak tulisannya dari baris di bawahnya.
+const GROUP: f64 = 22.0;
+const GROUP_GAP: f64 = 3.0;
 /// Kotak ikon di samping judul, dan jaraknya dari judul serta dari baris di sekitarnya.
 const TILE: f64 = 36.0;
 const TILE_GAP: f64 = 12.0;
@@ -43,6 +46,7 @@ const BUTTON_GAP: f64 = 8.0;
 const TEXT: Font = Font::Regular(13.0);
 const TITLE: Font = Font::Bold(14.0);
 const DETAIL: Font = Font::Regular(12.0);
+const CAPTION: Font = Font::Bold(11.0);
 const ICON: f64 = 14.0;
 const TILE_ICON: f64 = 18.0;
 const STEP_ICON: f64 = 10.0;
@@ -59,6 +63,8 @@ pub enum Item<C> {
         details: Vec<String>,
     },
     Line,
+    /// Nama kelompok untuk baris-baris di bawahnya.
+    Group(&'static str),
     /// Keterangan untuk baris di atasnya.
     Note(String),
     Entry {
@@ -108,7 +114,7 @@ impl<C> Item<C> {
                 let widest = details.fold(wide(title, TITLE), f64::max);
                 2.0 * INSET + TILE + TILE_GAP + widest
             }
-            Self::Line | Self::Note(_) => 0.0,
+            Self::Line | Self::Group(_) | Self::Note(_) => 0.0,
             Self::Entry { title, .. } => named(title, 0.0),
             Self::Switch { title, .. } => named(title, switch::SIZE.width),
             Self::Stepper { title, .. } => named(title, 2.0 * STEP + VALUE),
@@ -136,6 +142,7 @@ impl<C> Item<C> {
                 (height.max(TILE) + 2.0 * HEADING_GAP, Vec::new())
             }
             Self::Line => (LINE, Vec::new()),
+            Self::Group(_) => (GROUP, Vec::new()),
             Self::Note(text) => {
                 let size = ruler.measure(text, DETAIL, note_limit(width));
                 (size.height + NOTE_GAP, Vec::new())
@@ -485,7 +492,7 @@ impl<C: Clone + PartialEq> Sheet<C> {
 
     fn pick(&self, Spot { row, part }: Spot) -> Option<Pick<C>> {
         let (choice, closes) = match self.items.get(row)? {
-            Item::Heading { .. } | Item::Line | Item::Note(_) => return None,
+            Item::Heading { .. } | Item::Line | Item::Group(_) | Item::Note(_) => return None,
             Item::Entry { choice, closes, .. } => (Some(choice), *closes),
             Item::Switch { choice, .. } => (Some(choice), false),
             Item::Stepper { choices, .. } => (choices.get(part), false),
@@ -557,6 +564,13 @@ impl<C: Clone + PartialEq> Sheet<C> {
                 let (x, width) = (pen.origin.x + 1.0, self.size.width - 2.0);
                 let line = Rect::new(x, area.y + (LINE - 1.0) / 2.0, width, 1.0);
                 painter.rounded(line, 0.0, palette.line);
+            }
+            Item::Group(title) => {
+                let limit = Limit::Cut(area.width - 2.0 * INSET);
+                let height = painter.measure(title, CAPTION, limit).height;
+                let y = area.y + GROUP - GROUP_GAP - height;
+                let at = Point::new(area.x + INSET, y);
+                painter.write(title, CAPTION, limit, at, palette.secondary);
             }
             Item::Note(text) => {
                 let at = Point::new(area.x + INSET + ICON_COLUMN, area.y);
@@ -697,6 +711,10 @@ mod tests {
     use crate::utils::palette::Theme;
 
     const TALL: f64 = 2_000.0;
+    const DARK: Theme = Theme {
+        dark: true,
+        accent: Color(0, 120, 212),
+    };
 
     fn items(on: bool, selected: usize) -> Vec<Item<char>> {
         let entry = |title, choice, enabled, closes| Item::Entry {
@@ -868,6 +886,24 @@ mod tests {
     }
 
     #[test]
+    fn a_group_only_names_the_rows_below_it() {
+        let mut items = items(true, 0);
+        items.insert(2, Item::Group("Kelompok"));
+        let (sketch, palette) = (Sketch::default(), Palette::new(DARK));
+        let mut sheet = Sheet::new(&sketch, items, TALL);
+        let Rect { x, y, .. } = sheet.rows[2].area;
+        assert_eq!(click(&mut sheet, Point::new(x + 2.0, y + 2.0)), None);
+        sheet.left();
+        sheet.key(Key::Down);
+        assert_eq!(sheet.key(Key::Enter), picks('s', false), "dilewati");
+
+        sheet.draw(&sketch, &palette, Point::new(0.0, 0.0), Instant::now());
+        let texts = sketch.texts.borrow();
+        let (_, title, _) = texts.iter().find(|(text, ..)| text == "Kelompok").unwrap();
+        assert!(title.y >= y && title.y + title.height <= y + GROUP);
+    }
+
+    #[test]
     fn enter_answers_a_question_without_changing_anything() {
         let question = vec![
             Item::Heading {
@@ -895,12 +931,12 @@ mod tests {
 
     #[test]
     fn nothing_is_written_outside_the_popup() {
-        let sketch = Sketch::default();
-        let palette = Palette::new(Theme {
-            dark: true,
-            accent: Color(0, 120, 212),
-        });
+        let (sketch, palette) = (Sketch::default(), Palette::new(DARK));
         let mut items = items(true, 1);
+        items.insert(
+            2,
+            Item::Group("Kelompok dengan nama yang juga jauh terlalu panjang"),
+        );
         if let Item::Heading { title, details, .. } = &mut items[0] {
             *title = "Judul yang sangat panjang ".repeat(5);
             details.push("Keterangan yang sangat panjang ".repeat(5));

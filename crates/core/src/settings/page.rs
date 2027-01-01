@@ -54,10 +54,16 @@ impl Platform {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
     General,
-    Behavior,
     Appearance,
+    /// Layar, letak, dan ukuran notch-nya.
+    Placement,
+    Behavior,
+    /// Selama ada game atau aplikasi layar penuh.
+    Games,
     Player,
     Lyrics,
+    /// Lirik yang melayang.
+    Overlay,
     Hud,
     Battery,
     Shelf,
@@ -67,12 +73,15 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::General,
-        Self::Behavior,
         Self::Appearance,
+        Self::Placement,
+        Self::Behavior,
+        Self::Games,
         Self::Player,
         Self::Lyrics,
+        Self::Overlay,
         Self::Hud,
         Self::Battery,
         Self::Shelf,
@@ -84,10 +93,13 @@ impl Section {
     pub fn title(self, text: &Strings) -> &'static str {
         match self {
             Self::General => text.general,
-            Self::Behavior => text.behavior,
             Self::Appearance => text.appearance,
+            Self::Placement => text.placement,
+            Self::Behavior => text.behavior,
+            Self::Games => text.games,
             Self::Player => text.player,
             Self::Lyrics => text.lyrics,
+            Self::Overlay => text.overlay,
             Self::Hud => "HUD",
             Self::Battery => text.battery,
             Self::Shelf => text.tabs[1],
@@ -100,27 +112,30 @@ impl Section {
     /// Judul kelompoknya di sidebar. Kosong untuk bagian yang terpisah tanpa judul.
     fn group(self, text: &Strings) -> &'static str {
         match self {
-            Self::General | Self::Behavior | Self::Appearance => text.groups.app,
-            Self::Player | Self::Lyrics => text.groups.music,
+            Self::Appearance | Self::Placement | Self::Behavior | Self::Games => "Notch",
+            Self::Player | Self::Lyrics | Self::Overlay => text.groups.music,
             Self::Hud | Self::Battery | Self::Shelf | Self::Calendar | Self::Mirror => {
                 text.groups.features
             }
-            Self::About => "",
+            Self::General | Self::About => "",
         }
     }
 
-    /// Judul kelompok di sidebar yang dimulai oleh bagian ini.
+    /// Judul kelompok di sidebar yang dimulai oleh bagian ini. Kelompok tanpa judul di paling atas
+    /// tidak butuh jarak.
     pub fn heading(self, platform: &Platform, text: &Strings) -> Option<&'static str> {
         let group = self.group(text);
         let before = platform.sections().take_while(|section| *section != self);
-        let continued = before.last().is_some_and(|last| last.group(text) == group);
-        (!continued).then_some(group)
+        let last = before.last().map_or("", |last| last.group(text));
+        (last != group).then_some(group)
     }
 
     /// Yang diperlihatkan notch selama bagian ini tampil, sampai salah satu pengaturannya diubah.
     pub fn preview(self) -> Option<Preview> {
         match self {
-            Self::General | Self::Behavior | Self::Hud | Self::About => None,
+            Self::General | Self::Behavior | Self::Games | Self::Overlay => None,
+            Self::Hud | Self::About => None,
+            Self::Placement => Some(Preview::Closed),
             _ => Some(Preview::Open),
         }
     }
@@ -379,10 +394,13 @@ impl Form {
         };
         match section {
             Section::General => builder.general(),
-            Section::Behavior => builder.behavior(),
             Section::Appearance => builder.appearance(),
+            Section::Placement => builder.placement(),
+            Section::Behavior => builder.behavior(),
+            Section::Games => builder.games(),
             Section::Player => builder.player(),
             Section::Lyrics => builder.lyrics(),
+            Section::Overlay => builder.overlay(),
             Section::Hud => builder.hud(),
             Section::Battery => builder.battery(),
             Section::Shelf => builder.shelf(),
@@ -526,7 +544,10 @@ impl Builder<'_> {
         });
         self.toggle(Toggle::MenuIcon);
         self.add(text.login, Control::Login(facts.login));
+    }
 
+    fn placement(&mut self) {
+        let (text, facts, settings) = (self.text, self.facts, self.settings);
         self.group(text.display);
         let ids: Vec<Option<String>> = [None]
             .into_iter()
@@ -551,10 +572,6 @@ impl Builder<'_> {
         if settings.plain_height == Height::Custom {
             self.number(Number::CustomPlainHeight);
         }
-
-        self.group(text.groups.hiding);
-        self.choice(Choice::Fullscreen);
-        self.toggles(&[Toggle::HideInRecordings, Toggle::LockScreen]);
     }
 
     fn behavior(&mut self) {
@@ -563,22 +580,6 @@ impl Builder<'_> {
         self.toggle(Toggle::OpenOnHover);
         self.number(Number::HoverDelay);
         self.toggles(&[Toggle::Haptics, Toggle::RememberTab]);
-
-        self.group(text.groups.locking);
-        self.choice(Choice::Lock);
-        if self.facts.platform.shortcuts {
-            let settings = self.settings;
-            let name = match settings.unlock.name.as_str() {
-                "" => text.no_shortcut,
-                name => name,
-            };
-            // Lirik yang melayang juga tembus klik selama tidak terkunci.
-            let locks = settings.lock != Lock::Never;
-            let floats = settings.overlay && !settings.overlay_clickable;
-            self.add(text.unlock, Control::Chord(name.to_string()))
-                .when(locks || floats);
-            self.hint(text.unlock_hint);
-        }
 
         self.group(text.groups.scrolling);
         self.toggles(&[Toggle::Gestures, Toggle::CloseGesture]);
@@ -598,6 +599,29 @@ impl Builder<'_> {
                 Control::Shortcut(action, name),
             );
         }
+    }
+
+    fn games(&mut self) {
+        let (text, settings) = (self.text, self.settings);
+        self.group(text.groups.hiding);
+        self.choice(Choice::Fullscreen);
+        self.toggles(&[Toggle::HideInRecordings, Toggle::LockScreen]);
+
+        self.group(text.groups.locking);
+        self.choice(Choice::Lock);
+        if !self.facts.platform.shortcuts {
+            return;
+        }
+        let name = match settings.unlock.name.as_str() {
+            "" => text.no_shortcut,
+            name => name,
+        };
+        // Lirik yang melayang juga tembus klik selama tidak terkunci.
+        let locks = settings.lock != Lock::Never;
+        let floats = settings.overlay && !settings.overlay_clickable;
+        self.add(text.unlock, Control::Chord(name.to_string()))
+            .when(locks || floats);
+        self.hint(text.unlock_hint);
     }
 
     fn appearance(&mut self) {
@@ -725,7 +749,7 @@ impl Builder<'_> {
         .shown(Some(Preview::Closed));
         self.number(Number::ClosedFontSize);
 
-        let floats = !self.facts.platform.no_toggles.contains(&Toggle::Overlay);
+        let floats = !(self.facts.platform.no_sections).contains(&Section::Overlay);
         self.group(text.groups.open_notch);
         self.lines(settings.next_lines, |settings, lines| {
             settings.next_lines = lines;
@@ -735,23 +759,6 @@ impl Builder<'_> {
             self.hint(text.next_lines_hint);
         }
         self.number(Number::FontSize);
-
-        if floats {
-            self.group(text.overlay);
-            self.toggle(Toggle::Overlay);
-            self.hint(text.overlay_hint);
-            self.toggle(Toggle::OverlayClicks);
-            self.number(Number::OverlayFontSize);
-            self.number(Number::OverlayBackdrop);
-        }
-
-        self.group(text.groups.letters);
-        self.font();
-        self.choice(Choice::Weight);
-
-        self.group(text.groups.lines);
-        self.choice(Choice::Roll);
-        self.toggle(Toggle::SmallerNext);
 
         let translates = self.facts.platform.translates;
         self.group(if translates {
@@ -767,6 +774,14 @@ impl Builder<'_> {
                 settings.meaning = Meaning::ALL[index];
             });
         }
+
+        self.group(text.groups.lines);
+        self.choice(Choice::Roll);
+        self.toggle(Toggle::SmallerNext);
+
+        self.group(text.groups.letters);
+        self.font();
+        self.choice(Choice::Weight);
 
         self.group(text.groups.colors);
         self.color(text.text_color, settings.text_color, |settings, color| {
@@ -795,6 +810,16 @@ impl Builder<'_> {
             |settings, color| settings.outline_color = color,
         )
         .when(settings.outline_width > 0.0);
+    }
+
+    fn overlay(&mut self) {
+        let text = self.text;
+        self.group(text.overlay);
+        self.toggle(Toggle::Overlay);
+        self.hint(text.overlay_hint);
+        self.toggle(Toggle::OverlayClicks);
+        self.number(Number::OverlayFontSize);
+        self.number(Number::OverlayBackdrop);
     }
 
     /// Banyaknya baris berikutnya yang ikut tampil.
@@ -1132,8 +1157,8 @@ mod tests {
     #[test]
     fn what_a_platform_lacks_is_not_shown() {
         static PLATFORM: Platform = Platform {
-            no_sections: &[Section::Hud, Section::Battery],
-            no_toggles: &[Toggle::Overlay, Toggle::MenuIcon],
+            no_sections: &[Section::Overlay, Section::Hud, Section::Battery],
+            no_toggles: &[Toggle::MenuIcon],
             no_sources: &[Source::Spotify, Source::AppleMusic],
             no_controls: &[super::super::Control::Favorite],
             translates: false,
@@ -1154,11 +1179,12 @@ mod tests {
             rows.iter().any(|row| row.title == title)
         };
         assert!(!has(
-            Section::Lyrics,
-            text.toggles[Toggle::Overlay as usize]
+            Section::General,
+            text.toggles[Toggle::MenuIcon as usize]
         ));
-        assert!(!has(Section::Lyrics, text.overlay_hint));
+        assert!(!has(Section::Lyrics, text.next_lines_hint));
         assert!(!has(Section::Lyrics, text.meaning));
+        assert!(!has(Section::Games, text.unlock));
         assert!(!has(Section::Behavior, text.shortcuts[0]));
         assert!(has(Section::Lyrics, text.next_lines));
         let player = rows(Section::Player, &settings, &facts);
@@ -1178,7 +1204,9 @@ mod tests {
             .filter_map(|section| section.heading(&PLATFORM, text))
             .collect();
         let groups = &text.groups;
-        assert_eq!(headings, [groups.app, groups.music, groups.features, ""]);
+        assert_eq!(headings, ["Notch", groups.music, groups.features, ""]);
+        let first = PLATFORM.sections().next().unwrap();
+        assert_eq!(first.heading(&PLATFORM, text), None, "tanpa jarak di atas");
     }
 
     #[test]
@@ -1277,7 +1305,7 @@ mod tests {
         new.hover_delay = 0.8;
         assert!(form(&new, Section::Behavior).continues(&form(&old, Section::Behavior)));
         new.plain_height = Height::Custom;
-        assert!(!form(&new, Section::General).continues(&form(&old, Section::General)));
+        assert!(!form(&new, Section::Placement).continues(&form(&old, Section::Placement)));
         new.language = Language::English;
         assert!(!form(&new, Section::Behavior).continues(&form(&old, Section::Behavior)));
     }

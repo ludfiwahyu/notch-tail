@@ -43,6 +43,10 @@ impl Controller {
                 }
             }
             Item::Line => menu.addItem(&NSMenuItem::separatorItem(mtm)),
+            Item::Group(title) => {
+                let title = NSString::from_str(title);
+                menu.addItem(&NSMenuItem::sectionHeaderWithTitle(&title, mtm));
+            }
             Item::Note(note) => add_inactive_item(menu, note),
             Item::Entry {
                 title,
@@ -119,6 +123,7 @@ impl Controller {
 fn action(choice: Choice) -> (Sel, isize) {
     let toggle = |toggle: Toggle| (sel!(toggleSetting:), toggle as isize);
     match choice {
+        Choice::Player => toggle(Toggle::Player),
         Choice::ClosedLyrics => toggle(Toggle::ClosedLyrics),
         Choice::Overlay => toggle(Toggle::Overlay),
         Choice::OverlayClicks => toggle(Toggle::OverlayClicks),
