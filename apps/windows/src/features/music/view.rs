@@ -21,6 +21,8 @@ pub const GRAY: Paint = Paint::gray(1.0, 0.65);
 /// Slider yang bisa digeser di notch yang terbuka.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Slider {
+    /// Volume atau kecerahan di HUD.
+    Level,
     Position,
     Volume,
 }

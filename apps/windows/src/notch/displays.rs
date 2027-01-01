@@ -71,6 +71,15 @@ impl Place {
         }
     }
 
+    /// Titik di `notch::geometry` menjadi titik di layar.
+    pub fn on_screen(&self, point: Point) -> (i32, i32) {
+        let middle = f64::from(self.window.left + self.window.right) / 2.0;
+        (
+            (middle + point.x * self.pixels).round() as i32,
+            self.window.top + (point.y * self.pixels).round() as i32,
+        )
+    }
+
     /// Titik di layar menjadi titik di `notch::geometry`.
     pub fn locate(&self, point: POINT) -> Point {
         let middle = f64::from(self.window.left + self.window.right) / 2.0;

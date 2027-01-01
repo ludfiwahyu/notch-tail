@@ -14,13 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_H, VK_I};
 const FOLDER: &str = "notch-tail";
 
 pub static PLATFORM: Platform = Platform {
-    no_sections: &[
-        Section::Hud,
-        Section::Battery,
-        Section::Shelf,
-        Section::Calendar,
-        Section::Mirror,
-    ],
+    no_sections: &[Section::Shelf, Section::Calendar, Section::Mirror],
     no_toggles: &[
         // Aplikasi tidak bisa tampil di layar kunci Windows.
         Toggle::LockScreen,

@@ -20,6 +20,7 @@ use objc2_foundation::{NSString, NSURL, NSUserDefaults, ns_string};
 use crate::features::hud::Kind;
 use crate::features::hud::levels::Levels;
 use crate::settings::OptionKey;
+use notch_tail_core::features::hud::media_keys::{Action, Key, Steps, action};
 
 /// NSEventTypeSystemDefined, dan subtype tombol medianya.
 const SYSTEM_DEFINED: u32 = 14;
@@ -27,25 +28,17 @@ const MEDIA_KEY: i16 = 8;
 const PRESSED: isize = 0xA;
 /// macOS mematikan penyadap yang terlalu lama menjawab.
 const DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
-const STEP: f32 = 1.0 / 16.0;
 /// Option+Shift mengubah nilainya sedikit demi sedikit.
-const FINE_STEP: f32 = STEP / 4.0;
+const STEPS: Steps = Steps {
+    usual: 1.0 / 16.0,
+    fine: 1.0 / 64.0,
+};
 const FEEDBACK_SOUND: &str =
     "/System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/volume.aiff";
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const CFDictionary) -> u8;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Action {
-    Change(Kind, f32),
-    Mute,
-    /// Hanya menampilkan HUD.
-    Show(Kind),
-    OpenSettings(Kind),
-    Nothing,
 }
 
 struct State {
@@ -165,7 +158,8 @@ fn handle_key(state: &State, event: &CGEvent) -> Option<()> {
     ];
     let held = held.map(|flag| flags.contains(flag));
     let levels = &state.levels;
-    let changed = match action(event.data1(), held, state.option.get())? {
+    let key = pressed(event.data1())?;
+    let changed = match action(key, held, state.option.get(), STEPS) {
         Action::Change(kind, change) => {
             let value = levels.change(kind, change)?;
             if kind == Kind::Volume {
@@ -185,40 +179,20 @@ fn handle_key(state: &State, event: &CGEvent) -> Option<()> {
     Some(())
 }
 
-/// `data1` milik NSEvent, dan apakah Option, Shift, serta Command sedang ditekan. `None` untuk
-/// tombol lain dan untuk tombol yang dilepas.
-fn action(data1: isize, held: [bool; 3], option_key: OptionKey) -> Option<Action> {
+/// Tombol di `data1` milik NSEvent. `None` untuk tombol lain dan untuk tombol yang dilepas.
+fn pressed(data1: isize) -> Option<Key> {
     if (data1 >> 8) & 0xFF != PRESSED {
         return None;
     }
-    let [option, shift, command] = held;
-    // Command mengalihkan tombol kecerahan ke lampu keyboard.
-    let screen = if command {
-        Kind::Keyboard
-    } else {
-        Kind::Brightness
-    };
-    let (kind, direction) = match (data1 >> 16) & 0xFFFF {
-        0 => (Kind::Volume, 1.0),
-        1 => (Kind::Volume, -1.0),
-        2 => (screen, 1.0),
-        3 => (screen, -1.0),
-        7 => (Kind::Volume, 0.0),
-        21 => (Kind::Keyboard, 1.0),
-        22 => (Kind::Keyboard, -1.0),
+    Some(match (data1 >> 16) & 0xFFFF {
+        0 => Key::VolumeUp,
+        1 => Key::VolumeDown,
+        2 => Key::BrightnessUp,
+        3 => Key::BrightnessDown,
+        7 => Key::Mute,
+        21 => Key::KeyboardUp,
+        22 => Key::KeyboardDown,
         _ => return None,
-    };
-    Some(if option && !shift {
-        match option_key {
-            OptionKey::OpenSettings => Action::OpenSettings(kind),
-            OptionKey::ShowHud => Action::Show(kind),
-            OptionKey::Nothing => Action::Nothing,
-        }
-    } else if direction == 0.0 {
-        Action::Mute
-    } else {
-        let step = if option { FINE_STEP } else { STEP };
-        Action::Change(kind, direction * step)
     })
 }
 
@@ -257,42 +231,12 @@ fn open_settings(kind: Kind) {
 mod tests {
     use super::*;
 
-    const NONE: [bool; 3] = [false; 3];
-
-    /// `data1` saat tombol itu ditekan.
-    fn press(key: isize) -> isize {
-        key << 16 | PRESSED << 8
-    }
-
-    #[test]
-    fn keys_change_the_right_level() {
-        let act = |key, held| action(press(key), held, OptionKey::OpenSettings);
-        assert_eq!(act(0, NONE), Some(Action::Change(Kind::Volume, STEP)));
-        assert_eq!(act(3, NONE), Some(Action::Change(Kind::Brightness, -STEP)));
-        assert_eq!(act(22, NONE), Some(Action::Change(Kind::Keyboard, -STEP)));
-        assert_eq!(act(7, NONE), Some(Action::Mute));
-        let command = [false, false, true];
-        assert_eq!(act(2, command), Some(Action::Change(Kind::Keyboard, STEP)));
-        let fine = [true, true, false];
-        assert_eq!(act(0, fine), Some(Action::Change(Kind::Volume, STEP / 4.0)));
-    }
-
-    #[test]
-    fn option_key_follows_the_setting() {
-        let option = [true, false, false];
-        let act = |setting| action(press(1), option, setting);
-        assert_eq!(
-            act(OptionKey::OpenSettings),
-            Some(Action::OpenSettings(Kind::Volume))
-        );
-        assert_eq!(act(OptionKey::ShowHud), Some(Action::Show(Kind::Volume)));
-        assert_eq!(act(OptionKey::Nothing), Some(Action::Nothing));
-    }
-
     #[test]
     fn other_keys_reach_macos() {
-        let act = |data1| action(data1, NONE, OptionKey::OpenSettings);
-        assert_eq!(act(press(16)), None, "putar/jeda");
-        assert_eq!(act(0xB << 8), None, "tombol dilepas");
+        let press = |key: isize| pressed(key << 16 | PRESSED << 8);
+        assert_eq!(press(1), Some(Key::VolumeDown));
+        assert_eq!(press(21), Some(Key::KeyboardUp));
+        assert_eq!(press(16), None, "putar/jeda");
+        assert_eq!(pressed(0xB << 8), None, "tombol dilepas");
     }
 }

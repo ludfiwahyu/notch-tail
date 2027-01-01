@@ -14,6 +14,7 @@ pub struct Brush<'a> {
 /// Kode ikonnya di Segoe Fluent Icons. Kodenya sama di Segoe MDL2 Assets.
 fn glyph(icon: Icon) -> char {
     match icon {
+        Icon::Battery => '\u{e83f}',
         Icon::Check => '\u{e73e}',
         Icon::Clock => '\u{e916}',
         Icon::Close => '\u{e711}',

@@ -28,8 +28,8 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::components::scrubber::Scrubber;
 use crate::features::calendar;
-use crate::features::hud::Kind;
 use crate::features::hud::media_keys::{self, MediaKeys};
+use crate::features::hud::{Kind, SAMPLE_LEVEL};
 use crate::features::lyrics::editor::Editor;
 use crate::features::lyrics::overlay::Overlay;
 use crate::features::music::{self, Command, Playback};
@@ -50,8 +50,6 @@ use notch_tail_core::features::music::sync;
 /// Jarak antar pengecekan baris lirik dan kursor.
 pub const TICK_SECONDS: f64 = 0.05;
 const OFFSET_STEP_MS: i64 = 100;
-/// Contoh volume di HUD saat tampilannya diatur.
-const SAMPLE_LEVEL: f32 = 0.6;
 /// Tombol mundur dan maju.
 const SKIP_MS: i64 = 15_000;
 /// Izin Accessibility bisa diberikan atau dicabut kapan saja.

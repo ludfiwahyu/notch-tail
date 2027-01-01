@@ -1,9 +1,13 @@
 //! HUD volume, kecerahan layar, dan lampu keyboard: yang diubah, lama tampilnya, ikon, dan tulisannya.
 
+pub mod media_keys;
+
 use std::time::Duration;
 
 use crate::strings::Strings;
 
+/// Volume contoh saat tampilan HUD-nya diatur.
+pub const SAMPLE_LEVEL: f32 = 0.6;
 /// Lama HUD tampil setelah nilainya berubah.
 pub const DURATION: Duration = Duration::from_millis(1500);
 

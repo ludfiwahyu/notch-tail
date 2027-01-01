@@ -3,6 +3,7 @@
 
 use crate::components::painter::Icon;
 use crate::components::sheet;
+use crate::features::battery::Battery;
 use crate::features::update::{self, Status};
 use crate::settings::{Language, Settings};
 use crate::strings::{LANGUAGE_NAMES, Strings};
@@ -20,6 +21,8 @@ pub enum Choice {
     /// Lirik hasil edit boleh dibuang.
     Discard,
     Settings,
+    /// Pengaturan baterai milik sistem.
+    BatterySettings,
     Language(Language),
     OpenAtLogin,
     AutoUpdate,
@@ -171,6 +174,26 @@ pub fn discard_question(text: &Strings) -> Vec<Item> {
             (text.fetch_again, Some(Choice::Discard)),
             (text.cancel, None),
         ]),
+    ]
+}
+
+/// Rincian baterai, yang terbuka saat baterainya diklik.
+pub fn battery(battery: Battery, text: &Strings) -> Vec<Item> {
+    let details = battery.details(text).into_iter();
+    vec![
+        Item::Heading {
+            icon: Icon::Battery,
+            title: battery.title(text),
+            details: details.map(|(_, detail)| detail).collect(),
+        },
+        Item::Line,
+        Item::Entry {
+            icon: Icon::Settings,
+            title: text.battery_settings,
+            choice: Choice::BatterySettings,
+            enabled: true,
+            closes: true,
+        },
     ]
 }
 

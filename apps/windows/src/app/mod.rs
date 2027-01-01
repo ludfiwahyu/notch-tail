@@ -17,7 +17,7 @@ use notch_tail_core::app::menu::{self, Choice};
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, LPARAM, LRESULT, POINT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -25,6 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Owned, Result, init_sta, w};
 
 use crate::components::popup::{Place, Popup};
+use crate::features::battery;
+use crate::features::hud::media_keys::{self, MediaKeys};
+use crate::features::hud::{Kind, SAMPLE_LEVEL, levels};
 use crate::features::music::{self, Command, Playback};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
@@ -47,13 +50,17 @@ const SHORTEST_FRAME: Duration = Duration::from_millis(4);
 const OFFSET_STEP_MS: i64 = 100;
 
 pub struct App {
+    /// Jendela notch pertama, yang menerima pesan dari timer, tray, dan pintasan.
+    window: HWND,
     /// Diberikan ke jendela yang dibuat belakangan, supaya pesannya sampai ke sini.
     me: Rc<OnceCell<Weak<Self>>>,
     tray: Tray,
     autostart: Autostart,
     shortcuts: Shortcuts,
-    /// Satu untuk setiap layar yang dipakai. Yang pertama selalu ada, dan jendelanya juga menerima
-    /// pesan dari timer, tray, dan pintasan.
+    /// Ada selama HUD-nya menyala dan notch terlihat.
+    media_keys: RefCell<Option<MediaKeys>>,
+    brightness: RefCell<levels::Watch>,
+    /// Satu untuk setiap layar yang dipakai. Yang pertama selalu ada.
     notches: RefCell<Vec<Notch>>,
     /// Jendela pengaturan, sejak pertama kali dibuka.
     preferences: OnceCell<Preferences>,
@@ -72,6 +79,8 @@ pub struct App {
     popup: OnceCell<Popup<Choice>>,
     /// ID lagu yang lirik hasil editnya akan dibuang, selama pengguna belum menjawab.
     discarding: RefCell<Option<String>>,
+    /// Popup-nya berisi rincian baterai.
+    battery_open: Cell<bool>,
     /// Windows sedang menjalankan pemindahan jendela, jadi `listen` berhenti.
     waiting: Cell<bool>,
     updater: Updater,
@@ -124,10 +133,13 @@ impl App {
         sync.lock().unwrap().source = settings.source;
         let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
         let app = Rc::new(Self {
+            window,
             me: Rc::clone(&me),
             tray: Tray::new(window, settings.menu_icon),
             autostart: Autostart::new(),
             shortcuts: Shortcuts::new(window),
+            media_keys: RefCell::default(),
+            brightness: RefCell::default(),
             notches: RefCell::new(vec![Notch::new(panel)?]),
             preferences: OnceCell::new(),
             settings: RefCell::new(settings),
@@ -139,6 +151,7 @@ impl App {
             failed: Cell::default(),
             popup: OnceCell::new(),
             discarding: RefCell::default(),
+            battery_open: Cell::default(),
             waiting: Cell::default(),
             updater,
             quiet: RefCell::default(),
@@ -174,6 +187,34 @@ impl App {
             self.shortcuts.set(&[]);
         } else {
             self.shortcuts.set(&self.settings.borrow().shortcuts);
+        }
+    }
+
+    /// Mengambil alih tombol volume selama HUD-nya menyala, dan menampilkan kecerahan yang baru
+    /// diubah. Selama notch tersembunyi, tombolnya kembali ke Windows.
+    fn follow_levels(&self) {
+        let wanted =
+            self.settings.borrow().hud && !self.notches.borrow().iter().all(Notch::is_hidden);
+        let mut keys = self.media_keys.borrow_mut();
+        if wanted != keys.is_some() {
+            *keys = wanted.then(|| MediaKeys::start(self.window));
+        }
+        drop(keys);
+        if !wanted {
+            return;
+        }
+        let now = Instant::now();
+        let read = || levels::read(Kind::Brightness);
+        let changed = self.brightness.borrow_mut().update(read, now);
+        if let Some(level) = changed {
+            self.show_level(Kind::Brightness, level, now);
+        }
+    }
+
+    /// Menampilkan volume atau kecerahan di semua notch. `level` antara 0 dan 1.
+    fn show_level(&self, kind: Kind, level: f32, now: Instant) {
+        for notch in &mut *self.notches.borrow_mut() {
+            notch.show_level(kind, level, now);
         }
     }
 
@@ -270,6 +311,7 @@ impl App {
                 {
                     eprintln!("notch gagal dipindah: {error}");
                 }
+                self.follow_levels();
                 self.tick();
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN if self.open_popup_now().is_some() => {
@@ -297,7 +339,12 @@ impl App {
                 match shortcuts::pressed(wparam) {
                     Some(ShortcutAction::Peek) => self.with_notch(|notch| notch.toggle_peek(now)),
                     Some(ShortcutAction::Open) => self.with_notch(|notch| notch.toggle_open(now)),
-                    None => {}
+                    None => {
+                        let option_key = self.settings.borrow().option_key;
+                        if let Some((kind, level)) = media_keys::handle(wparam, option_key) {
+                            self.show_level(kind, level, now);
+                        }
+                    }
                 }
                 self.tick();
             }
@@ -384,13 +431,7 @@ impl App {
         match request {
             Request::Change(change) => self.change(change),
             Request::Login(on) => self.open_at_login(on),
-            Request::Visit(address) => {
-                let address = HSTRING::from(address);
-                // SAFETY: alamatnya ada sampai fungsinya selesai.
-                unsafe {
-                    ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL);
-                }
-            }
+            Request::Visit(address) => visit(address),
             // Belum ada fitur di Windows yang membutuhkan izin.
             Request::Permit(_) => {}
             Request::Close => {
@@ -486,6 +527,20 @@ impl App {
                 self.sync.lock().unwrap().set_volume(percent);
                 self.send(Command::Volume(percent));
             }
+            Action::Level(kind, percent) => {
+                let level = percent as f32 / 100.0;
+                levels::set(kind, level);
+                if kind == Kind::Brightness {
+                    self.brightness.borrow_mut().set(level);
+                }
+            }
+            Action::Battery => {
+                let below = self.with_notch(|notch| notch.below_battery());
+                if let Some((x, y)) = below {
+                    self.battery_open.set(true);
+                    self.open_popup(Place::Top(x, y));
+                }
+            }
             Action::OpenPlayer => {
                 let song = self.sync.lock().unwrap().playback().cloned();
                 if let Some(song) = song {
@@ -499,6 +554,7 @@ impl App {
 
     fn open_menu(&self, (x, y): (i32, i32)) {
         self.discarding.take();
+        self.battery_open.set(false);
         self.open_popup(Place::Corner(x, y));
     }
 
@@ -532,6 +588,9 @@ impl App {
         let text = settings.language.strings();
         if self.discarding.borrow().is_some() {
             return menu::discard_question(text);
+        }
+        if let Some(battery) = battery::read().filter(|_| self.battery_open.get()) {
+            return menu::battery(battery, text);
         }
         let state = self.sync.lock().unwrap();
         menu::items(menu::Facts {
@@ -578,6 +637,7 @@ impl App {
             // Belum ada di menu Windows.
             Choice::Overlay | Choice::Edit => {}
             Choice::Settings => self.open_settings(),
+            Choice::BatterySettings => visit("ms-settings:batterysaver"),
             Choice::Language(language) => self.change(|settings| settings.language = language),
             Choice::OpenAtLogin => self.open_at_login(!self.autostart.is_on()),
             Choice::AutoUpdate => {
@@ -615,8 +675,13 @@ impl App {
         if screens(&old) != screens(&new) {
             self.screens_changed.set(true);
         }
-        if new.sample_since(&old) == Some(Sample::Title) {
-            self.with_notch(|notch| notch.show_title(Instant::now()));
+        let now = Instant::now();
+        match new.sample_since(&old) {
+            Some(Sample::Title) => self.with_notch(|notch| notch.show_title(now)),
+            Some(Sample::Level) => {
+                self.with_notch(|notch| notch.show_level(Kind::Volume, SAMPLE_LEVEL, now));
+            }
+            None => {}
         }
         self.follow_shortcuts();
         self.refresh_preferences();
@@ -705,6 +770,13 @@ fn panel(me: &Rc<OnceCell<Weak<App>>>, index: usize) -> Result<Panel> {
         let app = receiver.get()?.upgrade()?;
         app.receive(index, message, wparam, lparam)
     }))
+}
+
+/// Membuka sebuah alamat, atau halaman pengaturan Windows.
+fn visit(address: &str) {
+    let address = HSTRING::from(address);
+    // SAFETY: alamatnya ada sampai fungsinya selesai.
+    unsafe { ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL) };
 }
 
 /// Letak kursor di layar, untuk membuka menu di sana.

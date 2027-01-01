@@ -240,7 +240,7 @@ pub const ENGLISH: Strings = Strings {
         "Song title position",
         "Music source",
         "HUD position",
-        "Option key",
+        "Option (Alt) key",
         "Lyric position",
         "Scroll direction",
         "Weight",
@@ -254,7 +254,7 @@ pub const ENGLISH: Strings = Strings {
     overlay_hint: "Or drag the lyrics off the notch. Drag them back to the notch to return them.",
     any_app: "Any app",
     youtube_hint: "Needs the YouTube Music app (th-ch) with its API Server plugin",
-    option_choices: ["Open System Settings", "Show the HUD", "Nothing"],
+    option_choices: ["Open the system settings", "Show the HUD", "Nothing"],
     numbers: [
         "Hover delay",
         "Scroll distance",

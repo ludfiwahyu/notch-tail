@@ -240,7 +240,7 @@ pub const INDONESIAN: Strings = Strings {
         "Letak judul lagu",
         "Sumber musik",
         "Letak HUD",
-        "Tombol Option",
+        "Tombol Option (Alt)",
         "Letak lirik",
         "Arah gulir",
         "Tebal huruf",
@@ -254,7 +254,7 @@ pub const INDONESIAN: Strings = Strings {
     overlay_hint: "Atau seret liriknya keluar dari notch. Seret lagi ke notch untuk mengembalikannya.",
     any_app: "Aplikasi apa pun",
     youtube_hint: "Butuh aplikasi YouTube Music (th-ch) dengan plugin API Server",
-    option_choices: ["Buka System Settings", "Tampilkan HUD", "Tidak ada"],
+    option_choices: ["Buka pengaturan sistem", "Tampilkan HUD", "Tidak ada"],
     numbers: [
         "Jeda sebelum terbuka",
         "Jarak gulir",

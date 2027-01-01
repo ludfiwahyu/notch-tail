@@ -9,10 +9,12 @@ use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync::{self, Lyrics, State};
 use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
 use notch_tail_core::notch::closed::{TitlePlace, title_place};
+use notch_tail_core::notch::geometry::notice_sides;
 use windows::Win32::Foundation::RECT;
 use windows::core::init_mta;
 
 use super::*;
+use crate::features::battery::Battery;
 use crate::features::music;
 use crate::settings::{self, MAX_NEXT_LINES, PeekStyle, Roll, Source, Weight};
 
@@ -375,6 +377,92 @@ fn the_volume_slider_opens_beside_its_button() {
     assert_eq!(covered.map(|button| button.action), None);
 }
 
+const CHARGING: Battery = Battery {
+    level: 70,
+    charging: true,
+    plugged_in: true,
+    low_power: false,
+    minutes_to_full: None,
+};
+
+#[test]
+fn the_battery_is_shown_and_can_be_clicked_in_the_open_notch() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = Settings::default();
+    scenery.notch.battery = battery::Watch::new(None);
+    scenery.picture(&settings, true, AWAY);
+    let alone = scenery.notch.home.as_ref().unwrap();
+    assert_eq!(alone.battery, None);
+    let edge = alone.header.last().unwrap().rect;
+
+    scenery.notch.battery = battery::Watch::new(Some(CHARGING));
+    let picture = scenery.picture(&settings, true, AWAY);
+    let home = scenery.notch.home.as_ref().unwrap();
+    let (area, _) = home.battery.unwrap();
+    assert!(picture.has_ink(area));
+    let middle = Point::new(area.x + area.width / 2.0, area.y + area.height / 2.0);
+    assert_eq!(scenery.notch.button_at(middle), Some(Action::Battery));
+    let gear = home.header.last().unwrap().rect;
+    assert!(gear.x < edge.x, "tombol pengaturan bergeser memberi tempat");
+    // Rinciannya terbuka tepat di bawahnya.
+    scenery.notch.place = Some(scenery.place.clone());
+    let (x, y) = scenery.notch.below_battery().unwrap();
+    let below = scenery.place.locate(POINT { x, y });
+    assert_eq!(below, Point::new(middle.x, area.y + area.height));
+}
+
+#[test]
+fn power_news_replaces_the_sides_of_the_closed_notch() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = Settings::default();
+    let picture = battery::Picture {
+        battery: CHARGING,
+        percentage: true,
+        icons: true,
+    };
+    let text = settings.language.strings().charging;
+    scenery.notch.notice.show(text, picture, Instant::now());
+    let picture = scenery.picture(&settings, false, AWAY);
+    let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+    assert_eq!(layout.sides, Sides::Notice);
+    for side in notice_sides(scenery.place.closed) {
+        assert!(picture.has_ink(side));
+    }
+}
+
+#[test]
+fn the_level_can_be_dragged_wherever_it_is_shown() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    for (hud_style, open) in [
+        (PeekStyle::Below, false),
+        (PeekStyle::Beside, false),
+        (PeekStyle::Below, true),
+    ] {
+        let settings = Settings {
+            hud_style,
+            hud_gradient: true,
+            hud_glow: true,
+            hud_percentage: true,
+            ..Settings::default()
+        };
+        scenery.notch.show_level(Kind::Volume, 0.6, Instant::now());
+        let picture = scenery.picture(&settings, open, AWAY);
+        let level = |notch: &Notch| notch.slider(|slider, _| slider == Slider::Level);
+        let (_, area, max) = level(&scenery.notch).expect("slidernya tampil");
+        assert_eq!(max, 100);
+        assert!(picture.has_ink(area), "{hud_style:?}, terbuka: {open}");
+        let action = scenery.notch.live(Slider::Level, 30);
+        assert_eq!(action, Some(Action::Level(Kind::Volume, 30)));
+        if open {
+            let home = scenery.notch.home.as_ref().unwrap();
+            assert!(home.header.is_empty(), "HUD menggantikan tombolnya");
+        }
+        scenery.notch.hud = Hud::new(Instant::now());
+        scenery.picture(&settings, open, AWAY);
+        assert_eq!(level(&scenery.notch), None);
+    }
+}
+
 #[test]
 fn turning_the_wheel_opens_and_closes_the_notch() {
     let settings = Settings {
@@ -501,6 +589,66 @@ fn save_pictures() {
         let mut idle = Scenery::new(None, dpi);
         settings.face = true;
         save(&mut idle, &format!("wajah-{scale}"), &settings, false, AWAY);
+    }
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut scenery = Scenery::new(Some(song(true)), dpi);
+        let mut settings = below.clone();
+        settings.hud_percentage = true;
+        for (name, battery) in [
+            ("isi", CHARGING),
+            (
+                "colok",
+                Battery {
+                    level: 100,
+                    charging: false,
+                    ..CHARGING
+                },
+            ),
+            (
+                "lemah",
+                Battery {
+                    level: 12,
+                    charging: false,
+                    plugged_in: false,
+                    ..CHARGING
+                },
+            ),
+        ] {
+            scenery.notch.battery = battery::Watch::new(Some(battery));
+            let name = format!("baterai-{name}-{scale}");
+            save(&mut scenery, &name, &settings, true, AWAY);
+        }
+        let picture = battery::Picture {
+            battery: CHARGING,
+            percentage: true,
+            icons: true,
+        };
+        let text = settings.language.strings().charging;
+        scenery.notch.notice.show(text, picture, Instant::now());
+        save(
+            &mut scenery,
+            &format!("kabar-{scale}"),
+            &settings,
+            false,
+            AWAY,
+        );
+        scenery.notch.notice = Notice::new(Instant::now());
+        for (hud_style, fancy, open) in [
+            (PeekStyle::Below, false, false),
+            (PeekStyle::Beside, true, false),
+            (PeekStyle::Below, true, true),
+        ] {
+            settings.hud_style = hud_style;
+            (
+                settings.hud_gradient,
+                settings.hud_glow,
+                settings.hud_accent,
+            ) = (fancy, fancy, fancy);
+            let notch = &mut scenery.notch;
+            notch.show_level(Kind::Volume, 0.6, Instant::now());
+            let name = format!("hud-{hud_style:?}-{open}-{scale}");
+            save(&mut scenery, &name, &settings, open, AWAY);
+        }
     }
     let mut silent = Scenery::new(None, 96);
     save(&mut silent, "kosong-tertutup", &below, false, AWAY);

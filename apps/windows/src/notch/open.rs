@@ -22,6 +22,8 @@ pub struct Home {
     pub player: Option<PlayerView>,
     /// Tombol di samping notch asli.
     pub header: Vec<Button<Action>>,
+    /// Baterai di tepi kanannya.
+    pub battery: Option<(Rect, battery::Picture)>,
     message: (Rect, &'static str),
     /// Keterangan di tempat lirik.
     note: (Rect, &'static str),
@@ -44,6 +46,9 @@ impl Home {
         }
         for button in &self.header {
             button.draw(canvas, writer)?;
+        }
+        if let Some((area, picture)) = self.battery {
+            picture.draw(canvas, writer, area, 1.0)?;
         }
         for ((rect, text), paint) in [(self.message, WHITE), (self.note, GRAY)] {
             if !text.is_empty() {
@@ -103,11 +108,29 @@ impl Notch {
         } else {
             text.nothing_playing
         };
+        // HUD menggantikan semua yang ada di kanan atas.
+        let hud = settings.hud_open && self.is_showing_level(now);
+        let battery = self.battery.battery().filter(|_| settings.battery);
+        let parts = Header::new(place.notch).with(battery.is_some(), settings.gear, false);
+        let battery = battery.filter(|_| !hud).map(|battery| {
+            let picture = battery::Picture {
+                battery,
+                percentage: settings.battery_percentage,
+                icons: settings.power_icons,
+            };
+            (parts.battery, picture)
+        });
+        let header = if hud {
+            Vec::new()
+        } else {
+            header(parts, settings.gear, song.map(|_| state.lyrics), touch)
+        };
         let (tint, accent) = (self.tint, self.accent);
         let home = Home {
             player: song
                 .map(|song| PlayerView::new(columns.player, settings, song, tint, accent, touch)),
-            header: header(place, settings.gear, song.map(|_| state.lyrics), touch),
+            header,
+            battery,
             message: (columns.message(), message),
             note: (layout.note(), note),
         };
@@ -119,8 +142,7 @@ impl Notch {
 }
 
 /// Tombol pengaturan bila `gear`, dan tombol yang mengambil ulang lirik bila ada lagu.
-fn header(place: &Place, gear: bool, lyrics: Option<Lyrics>, touch: Touch) -> Vec<Button<Action>> {
-    let parts = Header::new(place.notch).with(false, gear, false);
+fn header(parts: Header, gear: bool, lyrics: Option<Lyrics>, touch: Touch) -> Vec<Button<Action>> {
     let button = |rect: Rect, icon, ink, action| Button {
         rect,
         icon,

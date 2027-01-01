@@ -50,13 +50,17 @@ Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel vol
 
 Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server** yang menyala, karena pemutar lain tidak menyediakannya di Windows.
 
-Yang mati sampai dinyalakan di Pengaturan: judul lagu saat lagu berganti, wajah kecil selama tidak ada lagu, notch di semua layar, dan notch yang tidak ikut terekam saat layar dibagikan.
+**Baterai** laptop ada di kanan atas notch yang terbuka. Klik untuk melihat rinciannya. Keterangan singkat tampil saat pengisi daya dipasang atau dilepas.
+
+**HUD** volume dan kecerahan di notch menggantikan milik Windows, setelah dinyalakan di Pengaturan. Tombol volume mengubah volume 2% sekali tekan, atau 1% bersama Alt+Shift. Windows tidak mengizinkan aplikasi mengambil alih tombol kecerahan, jadi HUD bawaannya tetap ikut tampil untuk kecerahan. Selama notch tersembunyi, tombol volume kembali ke Windows.
+
+Yang juga mati sampai dinyalakan di Pengaturan: judul lagu saat lagu berganti, wajah kecil selama tidak ada lagu, notch di semua layar, dan notch yang tidak ikut terekam saat layar dibagikan.
 
 Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, lirik di `%LOCALAPPDATA%\notch-tail\cache`.
 
 ### Pengaturan di Windows
 
-Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
+Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
 Pilihan di **Lirik**:
 
@@ -223,7 +227,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | pencarian, LRC, pinyin, susunan baris | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
-| `features/hud/` | pilihan ikon dan angka HUD | volume dan kecerahan, baru di macOS |
+| `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | lembar menu, pemilih warna, sakelar | tombol, slider, dan alat gambar untuk komponen `core` |

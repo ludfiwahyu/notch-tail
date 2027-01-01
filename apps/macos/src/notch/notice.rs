@@ -1,20 +1,20 @@
 //! Keterangan sesaat di kiri dan kanan notch yang tertutup, misalnya saat pengisi daya dipasang.
 
 use std::cell::Cell;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2_app_kit::{NSColor, NSFont, NSImage};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 
+use crate::features::battery::NOTICE_DURATION;
 use crate::notch::geometry::{InWindow, Size, notice_sides};
 use crate::utils::animation::{change, fade};
 use crate::utils::drawing::medium;
 use crate::utils::drawing::{draw_text, image, text_size};
 use notch_tail_core::utils::time::Brief;
 
-const DURATION: Duration = Duration::from_secs(3);
 const FONT_SIZE: f64 = 12.0;
 
 pub struct NoticeView {
@@ -52,7 +52,7 @@ impl NoticeView {
                 unsafe { layer.setContents(Some(image)) };
             }
         });
-        self.active.start(DURATION, now);
+        self.active.start(NOTICE_DURATION, now);
     }
 
     pub fn is_active(&self, now: Instant) -> bool {

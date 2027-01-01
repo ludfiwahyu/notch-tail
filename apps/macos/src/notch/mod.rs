@@ -29,7 +29,7 @@ use objc2_quartz_core::{CALayer, CAShapeLayer};
 
 use crate::components::container::{fill, host};
 use crate::components::panel::{floating_panel, hide_in_recordings};
-use crate::features::battery::{self, Battery};
+use crate::features::battery;
 use crate::features::calendar::view::CalendarView;
 use crate::features::hud::Hud;
 use crate::features::hud::Kind;
@@ -66,7 +66,6 @@ const ART_RADII: (f64, f64) = (13.0, 4.0);
 /// Cahaya sewarna sampul di belakangnya.
 const GLOW_RADIUS: f64 = 32.0;
 const GLOW_OPACITY: f32 = 0.55;
-const BATTERY_INTERVAL: Duration = Duration::from_secs(1);
 const SHADOW_RADIUS: f64 = 6.0;
 const SHADOW_OPACITY: f32 = 0.7;
 /// Isi notch muncul sambil membesar dari ukuran ini.
@@ -162,8 +161,7 @@ pub struct Notch {
     artwork: RefCell<Option<String>>,
     tint: RefCell<Retained<NSColor>>,
     tab: Cell<Tab>,
-    battery: Cell<Option<Battery>>,
-    battery_read_at: Cell<Option<Instant>>,
+    battery: Cell<battery::Watch>,
 }
 
 impl Notch {
@@ -278,8 +276,7 @@ impl Notch {
             artwork: RefCell::default(),
             tint: RefCell::new(NSColor::whiteColor()),
             tab: Cell::default(),
-            battery: Cell::new(battery::read()),
-            battery_read_at: Cell::default(),
+            battery: Cell::new(battery::Watch::new(battery::read())),
         };
         this.show_picture(None);
         this
@@ -421,17 +418,14 @@ impl Notch {
     }
 
     fn watch_battery(&self, settings: &Settings, now: Instant) {
-        let read_at = self.battery_read_at.get();
-        if read_at.is_some_and(|read_at| now - read_at < BATTERY_INTERVAL) {
-            return;
-        }
-        self.battery_read_at.set(Some(now));
-        let new = battery::read();
-        if let (Some(old), Some(new)) = (self.battery.replace(new), new)
+        let mut watch = self.battery.get();
+        let news = watch.update(battery::read, settings.language.strings(), now);
+        self.battery.set(watch);
+        if let (Some(news), Some(battery)) = (news, watch.battery())
             && settings.power_notices
-            && let Some(news) = new.news(old, settings.language.strings())
         {
-            self.notice.show(news, &new.image(true, true), now);
+            let image = battery::image(battery, true, true);
+            self.notice.show(news, &image, now);
         }
     }
 

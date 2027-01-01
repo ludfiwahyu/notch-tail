@@ -131,6 +131,7 @@ fn action(choice: Choice) -> (Sel, isize) {
         // Pertanyaannya diurus `refetchLyrics:`.
         Choice::Refetch | Choice::Discard => (sel!(refetchLyrics:), 0),
         Choice::Settings => (sel!(openSettings:), 0),
+        Choice::BatterySettings => (sel!(openBatterySettings:), 0),
         Choice::Language(language) => {
             let index = Language::ALL.iter().position(|other| *other == language);
             (sel!(useLanguage:), index.unwrap_or(0) as isize)

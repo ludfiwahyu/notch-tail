@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use notch_tail_core::notch::closed::{News, Song, announce, song_sides, title_place};
+use notch_tail_core::notch::closed::{News, Song, announce, meter, song_sides, title_place};
 use notch_tail_core::notch::geometry::{
     Below, Block, CLOSED_LYRICS_WIDTH, Lane, Layout, Sides, closed_lyrics_width, lane_width,
-    widest_lane,
+    notice_sides, widest_lane,
 };
 use windows::core::Result;
 
@@ -40,25 +40,46 @@ impl Notch {
             (song, Below::Nothing)
         };
         let title = self.peek.is_active(now) && playback.is_some();
-        let news = News::first(false, false, title);
+        let news = News::first(
+            self.notice.is_active(now),
+            self.is_showing_level(now),
+            title,
+        );
         let (sides, below) = announce(news, settings, song, shown);
         Ok(Layout::closed(place.closed, sides, below))
     }
 
-    /// Judul lagu yang baru diputar.
+    /// Kabar baterai, HUD, dan judul lagu yang baru diputar.
     pub(super) fn show_news(&mut self, layout: Layout, tick: &Tick) -> Result<()> {
         let &Tick {
             state,
+            settings,
             place,
             reduce_motion,
             now,
             ..
         } = tick;
-        let title = title_place(layout, place.closed);
+        let animated = !reduce_motion;
+        let noticed = layout.sides == Sides::Notice;
+        let sides = notice_sides(place.closed);
+        self.dirty |= self.notice.arrange(noticed, sides, animated, now);
+        let hud = self.is_showing_level(now);
+        let meter = hud.then(|| meter(settings, layout, place.closed, place.notch));
+        let dragged = self.dragged.filter(|(slider, _)| *slider == Slider::Level);
+        let dragged = dragged.map(|(_, percent)| percent);
+        let accent = settings.accent.map_or(self.accent, Paint::from);
+        self.dirty |= self
+            .hud
+            .arrange(meter.flatten(), dragged, settings, accent, animated, now);
+        let title = if hud {
+            None
+        } else {
+            title_place(layout, place.closed)
+        };
         let song = state.playback().map(|song| &song.track);
         self.dirty |= self
             .peek
-            .arrange(&self.writer, title, song, !reduce_motion, now)?;
+            .arrange(&self.writer, title, song, animated, now)?;
         Ok(())
     }
 

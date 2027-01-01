@@ -6,6 +6,7 @@ use crate::utils::drawing::{Font, Limit, Paint};
 /// Gambar kecil di menu dan tombol. Setiap platform memakai ikon bawaannya sendiri.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Icon {
+    Battery,
     Check,
     Clock,
     Close,

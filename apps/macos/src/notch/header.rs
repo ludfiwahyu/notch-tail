@@ -14,7 +14,7 @@ use objc2_foundation::{NSArray, NSEdgeInsets, NSPoint, NSRect, NSRectEdge, NSSiz
 use objc2_quartz_core::CALayer;
 
 use crate::components::button::{IconButton, Ink, Look};
-use crate::features::battery::Battery;
+use crate::features::battery::{self, Battery};
 use crate::notch::geometry::{self, InWindow, Point, Size, Tab};
 use crate::settings::Settings;
 use crate::utils::animation::{SMOOTH, animate, change};
@@ -155,7 +155,7 @@ impl HeaderView {
         if self.drawn.replace(drawn) != drawn
             && let Some((battery, (percentage, icons))) = drawn
         {
-            let image = battery.image(percentage, icons);
+            let image = battery::image(battery, percentage, icons);
             let mut frame = parts.battery.in_window(window);
             // Rata kanan, berapa pun lebar persentasenya.
             let width = image.size().width;
@@ -163,8 +163,7 @@ impl HeaderView {
             frame.size.width = width;
             change(None, || self.battery.setFrame(frame));
             self.battery.setImage(Some(&image));
-            self.battery
-                .set_label(&format!("{} {}%", text.battery, battery.level));
+            self.battery.set_label(&battery.title(text));
         }
     }
 
@@ -242,10 +241,14 @@ fn details(parent: &NSView, battery: Battery, text: &Strings) -> Retained<NSStac
         bottom: 14.0,
         right: 16.0,
     });
-    let title = format!("{} {}%", text.battery, battery.level);
-    stack.addArrangedSubview(&label(&title, bold));
-    for (icon, detail) in battery.details(text) {
-        let icon = symbol(icon, 13.0, regular, &NSColor::labelColor());
+    stack.addArrangedSubview(&label(&battery.title(text), bold));
+    for (sign, detail) in battery.details(text) {
+        let icon = symbol(
+            battery::symbol_name(sign),
+            13.0,
+            regular,
+            &NSColor::labelColor(),
+        );
         let icon = NSImageView::imageViewWithImage(&icon, mtm);
         let detail = label(&detail, regular);
         let row =

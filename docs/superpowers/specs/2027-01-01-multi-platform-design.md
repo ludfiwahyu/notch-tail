@@ -14,7 +14,7 @@ Yang diminta pengguna:
 ## Bukan tujuan sekarang
 
 - Aplikasi Android. Yang disiapkan hanya batas `core`-nya.
-- Di Windows: arti lirik, rak file, kalender, cermin, HUD, baterai, editor lirik, dan lirik melayang.
+- Di Windows, pada versi pertama: arti lirik, rak file, kalender, cermin, HUD, baterai, editor lirik, dan lirik melayang. HUD dan baterai sudah ditambahkan setelah itu.
 - Mengubah tampilan atau perilaku versi macOS, selain menambahkan auto-update.
 
 ## Batasan
@@ -48,7 +48,7 @@ Isi `crates/core` dan setiap folder di `apps/` memakai susunan dan nama yang sam
 | `features/music/` | tipe lagu, sinkronisasi, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | LRC, pencarian, pinyin | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, memverifikasi | memasang dan memulai ulang |
-| `features/hud/` | pilihan ikon dan angka HUD | volume dan kecerahan |
+| `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
 | `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | tidak ada |
 | `components/` | lembar menu, pemilih warna, sakelar | komponen UI, dan alat gambar untuk komponen `core` |
@@ -101,6 +101,7 @@ Yang diminta pengguna: popup yang tidak memakai tampilan bawaan Windows, fitur y
 - Isi jendela pengaturan disusun sekali di `core/src/settings/page.rs`: bagian, kelompok, baris, serta akibat setiap kontrolnya. Di Windows barisnya digambar sendiri, di macOS dijadikan kontrol AppKit.
 - Fitur yang baru ada di satu platform dipindahkan bertahap. Logika dan pengaturannya masuk ke `core`, dan yang tersisa di aplikasinya hanya API platform.
 - Isi notch tertutup dipilih sekali di `core/src/notch/closed.rs`. Wajah, teks berjalan, gerakan menggulir, dan susunan tombol pemutar juga dihitung di `core`.
+- HUD di Windows mengambil tombol volume dengan pintasan Windows (`RegisterHotKey`), bukan dengan penyadap keyboard. Aplikasi jadi tidak pernah melihat tombol lain. Tombol kecerahan tidak sampai ke aplikasi, sehingga perubahannya dibaca berkala dari layar bawaan laptop.
 - Yang tidak bisa disamakan di Windows: getaran trackpad dan layar kunci tidak punya API untuk aplikasi biasa, dan AirDrop hanya ada di perangkat Apple.
 
 ## Release

@@ -27,7 +27,7 @@ impl Notch {
         let tab = self.tab.get();
         let tabs = settings.shelf && (settings.always_tabs || !self.shelf.is_empty());
         let hud = settings.hud_open && self.hud.is_active(now);
-        let battery = self.battery.get();
+        let battery = self.battery.get().battery();
         let lyrics = state.playback().map(|_| state.lyrics);
         self.header
             .show(text, settings, tab, lyrics, battery, mouse, tabs, hud);

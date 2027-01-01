@@ -21,6 +21,9 @@ pub mod icons {
     pub const QUIET: char = '\u{e993}';
     pub const MEDIUM: char = '\u{e994}';
     pub const LOUD: char = '\u{e995}';
+    // Kecerahan layar.
+    pub const DIM: char = '\u{ec8a}';
+    pub const BRIGHT: char = '\u{e706}';
     pub const BACK: char = '\u{eb9e}';
     pub const FORWARD: char = '\u{eb9d}';
     pub const HEART: char = '\u{eb51}';
