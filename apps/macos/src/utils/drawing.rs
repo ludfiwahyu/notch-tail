@@ -1,20 +1,88 @@
 //! Menggambar teks, ikon, dan bentuk menjadi gambar.
 
+use std::collections::HashSet;
 use std::ptr;
 
-use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSBezierPath, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSFont, NSFontAttributeName,
-    NSFontWeight, NSFontWeightMedium, NSForegroundColorAttributeName, NSGraphicsContext, NSImage,
+    NSFontCharacterSetAttribute, NSFontDescriptor, NSFontFamilyAttribute, NSFontManager,
+    NSFontTraitMask, NSFontWeight, NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular,
+    NSFontWeightSemibold, NSForegroundColorAttributeName, NSGraphicsContext, NSImage,
     NSImageSymbolConfiguration, NSLineBreakMode, NSMutableParagraphStyle,
     NSParagraphStyleAttributeName, NSStringDrawing, NSStringDrawingOptions,
     NSStringNSExtendedStringDrawing, NSTextAlignment,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGImage, CGPath};
-use objc2_foundation::{NSArray, NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSArray, NSCharacterSet, NSDictionary, NSPoint, NSRect, NSSet, NSSize, NSString,
+};
+
+use crate::settings::page::{Family, HAN};
+use crate::settings::{Typeface, Weight};
+
+/// Font untuk menulis lirik. Font yang sudah dihapus diganti dengan font bawaan sistem.
+pub fn font(typeface: &Typeface, size: f64) -> Retained<NSFont> {
+    // Font bawaan memakai semibold, karena tebal yang sebenarnya terlalu berat untuk lirik. Angkanya
+    // skala NSFontManager, dari 0 sampai 15.
+    // SAFETY: konstanta AppKit.
+    let (system, weight) = unsafe {
+        match typeface.weight {
+            Weight::Light => (NSFontWeightLight, 3),
+            Weight::Regular => (NSFontWeightRegular, 5),
+            Weight::Bold => (NSFontWeightSemibold, 9),
+        }
+    };
+    let family = typeface.family.as_deref().zip(MainThreadMarker::new());
+    let font = family.and_then(|(family, mtm)| {
+        NSFontManager::sharedFontManager(mtm).fontWithFamily_traits_weight_size(
+            &NSString::from_str(family),
+            NSFontTraitMask::empty(),
+            weight,
+            size,
+        )
+    });
+    font.unwrap_or_else(|| NSFont::systemFontOfSize_weight(size, system))
+}
+
+/// Semua font teks yang terpasang, menurut abjad. Huruf Mandarin di font yang tidak memilikinya
+/// diambil dari font bawaan macOS.
+pub fn families(mtm: MainThreadMarker) -> Vec<Family> {
+    let han = NSString::from_str(&String::from_iter(HAN));
+    let han = NSCharacterSet::characterSetWithCharactersInString(&han);
+    // SAFETY: konstanta AppKit, dan nilai atribut itu memang NSCharacterSet.
+    let (descriptor, key) = unsafe {
+        let attribute = NSFontCharacterSetAttribute;
+        let attributes = NSDictionary::from_slices(&[attribute], &[&**han as &AnyObject]);
+        let descriptor = NSFontDescriptor::fontDescriptorWithFontAttributes(Some(&attributes));
+        (descriptor, NSFontFamilyAttribute)
+    };
+    // Ditanyakan sekaligus ke daftar font milik macOS, tanpa membuka setiap filenya.
+    let matching =
+        descriptor.matchingFontDescriptorsWithMandatoryKeys(Some(&NSSet::from_slice(&[
+            // SAFETY: konstanta AppKit.
+            unsafe { NSFontCharacterSetAttribute },
+        ])));
+    let with_han: HashSet<String> = matching
+        .iter()
+        .filter_map(|font| font.objectForKey(key)?.downcast::<NSString>().ok())
+        .map(|name| name.to_string())
+        .collect();
+    let names = NSFontManager::sharedFontManager(mtm).availableFontFamilies();
+    let mut families: Vec<_> = names
+        .iter()
+        .map(|name| name.to_string())
+        .map(|name| Family {
+            han: with_han.contains(&name),
+            name,
+        })
+        .collect();
+    families.sort_by_key(|family| family.name.to_lowercase());
+    families
+}
 
 /// Persegi bersudut bulat.
 pub fn rounded(rect: NSRect, radius: f64) -> CFRetained<CGPath> {

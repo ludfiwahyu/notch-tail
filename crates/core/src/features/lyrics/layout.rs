@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use crate::notch::geometry::Point;
-use crate::settings::{Color, Roll, Settings};
+use crate::settings::{Color, Roll, Settings, Typeface};
 
 // Ukuran berikut relatif terhadap ukuran font baris yang sedang dinyanyikan.
 pub const LINE_HEIGHT: f64 = 1.18;
@@ -37,6 +37,9 @@ pub const PAN_STEP: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
+    /// Huruf untuk liriknya, dan untuk pinyin serta artinya.
+    pub words: Typeface,
+    pub small: Typeface,
     pub font_size: f64,
     /// Lebar tempat liriknya, paling banyak.
     pub max_width: f64,
@@ -63,7 +66,10 @@ impl Style {
         still: bool,
         pixels: f64,
     ) -> Self {
+        let [words, small] = settings.typefaces();
         Self {
+            words,
+            small,
             font_size,
             max_width,
             next_lines,

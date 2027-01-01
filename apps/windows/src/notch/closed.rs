@@ -11,7 +11,6 @@ use windows::core::Result;
 
 use super::*;
 use crate::features::lyrics::layout::Style;
-use crate::features::lyrics::view::Lettering;
 use crate::features::lyrics::{self, Content, split};
 use crate::settings::{PeekStyle, Preview};
 
@@ -76,10 +75,8 @@ impl Notch {
             let room = widest_lane(place.notch, song, None);
             let style = style(room, 0);
             let (current, next) = split(content);
-            let lettering = Lettering::new(style.clone(), settings);
-            self.dirty |= current_view.show(writer, &lettering, &current, progress, now)?;
-            let lettering = Lettering::new(style.for_next(), settings);
-            self.dirty |= next_view.show(writer, &lettering, &next, 0.0, now)?;
+            self.dirty |= current_view.show(writer, &style, &current, progress, now)?;
+            self.dirty |= next_view.show(writer, &style.for_next(), &next, 0.0, now)?;
             let widest = current_view.widest().max(next_view.widest());
             let lane = Lane {
                 width: lane_width(widest, room),
@@ -89,10 +86,9 @@ impl Notch {
             (Sides::Lyrics(lane), Below::Nothing)
         } else {
             let style = style(CLOSED_LYRICS_WIDTH, next_lines);
-            let lettering = Lettering::new(style.clone(), settings);
             let nothing = Content::default();
-            self.dirty |= current_view.show(writer, &lettering, &content, progress, now)?;
-            self.dirty |= next_view.show(writer, &lettering, &nothing, 0.0, now)?;
+            self.dirty |= current_view.show(writer, &style, &content, progress, now)?;
+            self.dirty |= next_view.show(writer, &style, &nothing, 0.0, now)?;
             let block = Block {
                 width: closed_lyrics_width(current_view.widest()),
                 height: style.height(content.pinyin, content.meaning),

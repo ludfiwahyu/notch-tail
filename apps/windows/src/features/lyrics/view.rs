@@ -14,31 +14,12 @@ use crate::features::lyrics::layout::{
     Style, distances, length, travel,
 };
 use crate::features::lyrics::{Content, Line, Shown};
-use crate::settings::{Color, Roll, Settings, Typeface};
+use crate::settings::{Color, Roll, Typeface};
 use crate::utils::animation::{Animated, Curve};
 use crate::utils::drawing::{Canvas, Paint, Text, Writer};
 
-/// Ukuran, susunan, dan huruf liriknya.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Lettering {
-    style: Style,
-    words: Typeface,
-    pinyin: Typeface,
-}
-
-impl Lettering {
-    pub fn new(style: Style, settings: &Settings) -> Self {
-        let [words, pinyin] = settings.typefaces();
-        Self {
-            style,
-            words,
-            pinyin,
-        }
-    }
-}
-
 pub struct LyricView {
-    lettering: Option<Lettering>,
+    style: Option<Style>,
     content: Content,
     blocks: Vec<Block>,
     /// Baris yang sedang bergulir keluar.
@@ -54,7 +35,7 @@ pub struct LyricView {
 impl LyricView {
     pub fn new(now: Instant) -> Self {
         Self {
-            lettering: None,
+            style: None,
             content: Content::default(),
             blocks: Vec::new(),
             leaving: Vec::new(),
@@ -70,22 +51,21 @@ impl LyricView {
         self.area.go(area, curve, now);
     }
 
-    /// Dipanggil tiap tick. Menyusun ulang semuanya bila `lettering` berubah, selain itu hanya
+    /// Dipanggil tiap tick. Menyusun ulang semuanya bila `style` berubah, selain itu hanya
     /// memindahkan baris. `progress` adalah bagian baris sekarang yang sudah dinyanyikan.
     /// Mengembalikan `true` bila gambarnya berubah.
     pub fn show(
         &mut self,
         writer: &Writer,
-        lettering: &Lettering,
+        style: &Style,
         content: &Content,
         progress: f64,
         now: Instant,
     ) -> Result<bool> {
-        let style = &lettering.style;
         self.leaving.retain(|block| block.is_moving(now));
-        let restyled = self.lettering.as_ref() != Some(lettering);
+        let restyled = self.style.as_ref() != Some(style);
         if restyled {
-            self.lettering = Some(lettering.clone());
+            self.style = Some(style.clone());
             self.leaving.clear();
             self.blocks.clear();
             self.widest = 0.0;
@@ -94,12 +74,7 @@ impl LyricView {
         if changed {
             self.content = content.clone();
             let skipped = mem::take(&mut self.skips_roll);
-            self.arrange(
-                writer,
-                lettering,
-                !restyled && !style.still && !skipped,
-                now,
-            )?;
+            self.arrange(writer, style, !restyled && !style.still && !skipped, now)?;
         }
         let window = self.area.target().width;
         let target = style.pan(spans(&self.blocks), window, progress);
@@ -140,13 +115,12 @@ impl LyricView {
     fn arrange(
         &mut self,
         writer: &Writer,
-        lettering: &Lettering,
+        style: &Style,
         animated: bool,
         now: Instant,
     ) -> Result<()> {
-        let style = &lettering.style;
         let stack = style.stack(self.content.pinyin, self.content.meaning);
-        let pen = Pen { writer, lettering };
+        let pen = Pen { writer, style };
 
         let mut old = mem::take(&mut self.blocks);
         let before: Vec<Placed> = old
@@ -235,7 +209,7 @@ impl LyricView {
 
     /// `opacity` berlaku untuk semua barisnya.
     pub fn draw(&self, canvas: &Canvas, opacity: f64, now: Instant) -> Result<()> {
-        let Some(Lettering { style, .. }) = &self.lettering else {
+        let Some(style) = &self.style else {
             return Ok(());
         };
         if opacity <= 0.0 || (self.blocks.is_empty() && self.leaving.is_empty()) {
@@ -291,14 +265,10 @@ struct Block {
 impl Block {
     fn new(shown: &Shown, pen: &Pen, now: Instant) -> Result<Self> {
         let line = &shown.line;
-        let Lettering {
-            style,
-            words,
-            pinyin: small,
-        } = pen.lettering;
-        let mut rows = vec![pen.row(&line.text, words, 1.0, style.text_color)?];
+        let style = pen.style;
+        let mut rows = vec![pen.row(&line.text, &style.words, 1.0, style.text_color)?];
         if let Some(pinyin) = &line.pinyin {
-            rows.push(pen.row(pinyin, small, PINYIN_SCALE, style.pinyin_color)?);
+            rows.push(pen.row(pinyin, &style.small, PINYIN_SCALE, style.pinyin_color)?);
         }
         Ok(Self {
             index: shown.index,
@@ -330,8 +300,8 @@ impl Block {
         self.meaning_opacity = Animated::new(0.0, now);
         self.meaning = meaning
             .map(|meaning| {
-                let Lettering { style, pinyin, .. } = pen.lettering;
-                pen.row(meaning, pinyin, MEANING_SCALE, style.meaning_color)
+                let style = pen.style;
+                pen.row(meaning, &style.small, MEANING_SCALE, style.meaning_color)
             })
             .transpose()?;
         Ok(())
@@ -397,12 +367,12 @@ struct Row {
 /// Menyusun teks menurut sebuah gaya.
 struct Pen<'a> {
     writer: &'a Writer,
-    lettering: &'a Lettering,
+    style: &'a Style,
 }
 
 impl Pen<'_> {
     fn row(&self, text: &str, typeface: &Typeface, scale: f64, color: Color) -> Result<Row> {
-        let style = &self.lettering.style;
+        let style = self.style;
         let font_size = style.font_size * scale;
         let (mut fitted, widest) = (font_size, style.max_width);
         let mut line = self.writer.typed(text, typeface, fitted)?;
@@ -422,7 +392,7 @@ impl Pen<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Weight;
+    use crate::settings::{Settings, Weight};
 
     fn line(index: usize, slot: usize, text: &str) -> Shown {
         Shown {
@@ -444,16 +414,13 @@ mod tests {
         }
     }
 
-    fn lettering(settings: &Settings, width: f64) -> Lettering {
-        Lettering::new(Style::new(settings, 20.0, width, 1, false, 1.0), settings)
+    fn style(settings: &Settings, width: f64) -> Style {
+        Style::new(settings, 20.0, width, 1, false, 1.0)
     }
 
     #[test]
     fn the_next_line_rolls_up_and_the_old_one_leaves() {
-        let (writer, style) = (
-            Writer::new().unwrap(),
-            lettering(&Settings::default(), 500.0),
-        );
+        let (writer, style) = (Writer::new().unwrap(), style(&Settings::default(), 500.0));
         let start = Instant::now();
         let mut view = LyricView::new(start);
         let first = content(&[line(0, 0, "故事的小黄花"), line(1, 1, "从出生那年就飘着")]);
@@ -481,8 +448,8 @@ mod tests {
         let words = content(&[line(0, 0, "mimimi")]);
         let mut settings = Settings::default();
         let mut width = |settings: &Settings| {
-            let lettering = lettering(settings, 500.0);
-            assert!(view.show(&writer, &lettering, &words, 0.0, now).unwrap());
+            let style = style(settings, 500.0);
+            assert!(view.show(&writer, &style, &words, 0.0, now).unwrap());
             assert!(!view.is_moving(now));
             let rows = &view.blocks[0].rows;
             (rows[0].text.size.width, rows[1].text.size.width)
@@ -499,10 +466,7 @@ mod tests {
 
     #[test]
     fn long_lines_shrink_until_they_fit() {
-        let (writer, style) = (
-            Writer::new().unwrap(),
-            lettering(&Settings::default(), 120.0),
-        );
+        let (writer, style) = (Writer::new().unwrap(), style(&Settings::default(), 120.0));
         let now = Instant::now();
         let mut view = LyricView::new(now);
         let long = content(&[line(0, 0, "这一行歌词实在是太长了所以一定放不下")]);

@@ -48,7 +48,7 @@ Isi `crates/core` dan setiap folder di `apps/` memakai susunan dan nama yang sam
 | `features/music/` | tipe lagu, sinkronisasi, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | LRC, pencarian, pinyin | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, memverifikasi | memasang dan memulai ulang |
-| `settings/` | pengaturan semua platform | pengaturan khusus platform itu, dan jendelanya di `window/` |
+| `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | tidak ada |
 | `components/` | lembar menu, pemilih warna, sakelar | komponen UI, dan alat gambar untuk komponen `core` |
 | `utils/` | palet warna, animasi, dan alat bantu lain tanpa API platform | alat bantu dengan API platform |
@@ -67,7 +67,7 @@ Aturan batasnya:
 - `core` tidak memakai `cfg(target_os)` dan tidak bergantung pada crate `objc2` atau `windows`.
 - Yang berbeda antar platform masuk ke `core` sebagai trait: pembaca lagu, penerjemah, pemasang pembaruan, serta alat ukur dan gambar komponen. Implementasinya ada di folder aplikasinya.
 - `core` memakai tipe titik, ukuran, dan kotak miliknya sendiri. Setiap aplikasi mengubahnya ke tipe platformnya.
-- Pengaturan khusus platform tetap berada di file TOML yang sama, di tingkat yang sama, supaya file lama tetap terbaca.
+- Semua pengaturan ada di satu struct di `core` dan satu file TOML, di tingkat yang sama, supaya file lama tetap terbaca. Setiap aplikasi hanya menentukan bawaannya, dan daftar `PLATFORM` berisi yang belum ada di sana.
 
 ## Aplikasi Windows, versi pertama
 
@@ -97,6 +97,7 @@ Yang diminta pengguna: popup yang tidak memakai tampilan bawaan Windows, fitur y
 - Isi menu disusun sekali di `core/src/app/menu.rs`. Di Windows barisnya digambar sendiri, di macOS dijadikan `NSMenu` karena menu bawaannya sudah mengikuti tampilan sistem.
 - Komponen di `core/src/components/` mengurus susunan, mouse, keyboard, dan gambarnya lewat trait `Ruler` dan `Painter`. Aplikasi hanya menyediakan jendela dan alat gambarnya.
 - Menu, pertanyaan sebelum lirik hasil edit dihapus, dan pemilih warna di Windows memakai komponen itu. Seperti jendela pengaturannya, isinya belum bisa dibaca pembaca layar.
+- Isi jendela pengaturan disusun sekali di `core/src/settings/page.rs`: bagian, kelompok, baris, serta akibat setiap kontrolnya. Di Windows barisnya digambar sendiri, di macOS dijadikan kontrol AppKit.
 - Fitur yang baru ada di satu platform dipindahkan bertahap. Logika dan pengaturannya masuk ke `core`, dan yang tersisa di aplikasinya hanya API platform.
 
 ## Release

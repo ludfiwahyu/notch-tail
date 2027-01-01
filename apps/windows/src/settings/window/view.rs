@@ -10,12 +10,12 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::core::Result;
 
-use super::form::{Control, Page, TEXT, Tools, Touch, slider_value, snapped};
+use super::form::{Page, TEXT, Tools, Touch, slider_value};
 use super::list::{List, Released};
-use super::sections::{self, Facts, Section};
 use crate::components::button::icons;
 use crate::components::{card, key};
-use crate::settings::{Preview, Settings};
+use crate::settings::page::{Control, Facts, Form, Request, Section};
+use crate::settings::{PLATFORM, Preview, Settings};
 use crate::utils::animation::{Animated, Curve};
 use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
 use crate::utils::palette::{Palette, Theme};
@@ -45,15 +45,6 @@ const HEADING: Font = Font::Bold(11.0);
 
 const SCROLLING: Curve = Curve::Ease(Duration::from_millis(160));
 const SLIDING: Curve = Curve::Ease(Duration::from_millis(160));
-
-/// Yang diminta pengguna, dan dikerjakan oleh `app`.
-pub enum Request {
-    Change(Box<dyn FnOnce(&mut Settings)>),
-    /// Membuka aplikasi saat login.
-    Login(bool),
-    Visit(&'static str),
-    Close,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Target {
@@ -118,7 +109,7 @@ impl View {
             pixels: 1.0,
             section: Section::General,
             settings: Settings::default(),
-            facts: Facts::default(),
+            facts: Facts::new(&PLATFORM),
             page: Page::default(),
             scroll: Animated::new(0.0, now),
             mouse: None,
@@ -202,7 +193,7 @@ impl View {
         if self.section == Section::Lyrics && self.facts.families.is_empty() {
             self.facts.families = self.writer.families()?.into();
         }
-        let form = sections::form(self.section, &self.settings, &self.facts);
+        let form = Form::new(self.section, &self.settings, &self.facts);
         let width = self.size.width - SIDEBAR_WIDTH - 2.0 * MARGIN;
         let left = SIDEBAR_WIDTH + MARGIN;
         let page = Page::new(&self.writer, form, left, width)?;
@@ -258,8 +249,8 @@ impl View {
     fn sidebar(&self) -> impl Iterator<Item = (Section, Rect)> {
         let text = self.text();
         let mut y = TITLE_BAR;
-        Section::ALL.into_iter().map(move |section| {
-            if section.heading(text).is_some() {
+        PLATFORM.sections().map(move |section| {
+            if section.heading(&PLATFORM, text).is_some() {
                 y += SIDEBAR_TITLE;
             }
             let width = SIDEBAR_WIDTH - 2.0 * SIDEBAR_MARGIN;
@@ -442,10 +433,10 @@ impl View {
             }
             Target::Control(index) => {
                 let placed = &self.page.rows[index];
-                let Control::Slider { range, .. } = placed.row.control else {
+                let Control::Slider(number, _) = placed.row.control else {
                     return None;
                 };
-                self.slide_to(index, slider_value(placed.control, range, point.x))
+                self.slide_to(index, slider_value(placed.control, number, point.x))
             }
             Target::Close | Target::Section(_) => None,
         }
@@ -544,7 +535,7 @@ impl View {
     }
 
     fn sidebar_key(&mut self, key: VIRTUAL_KEY, now: Instant) -> Result<Option<Request>> {
-        let all = Section::ALL;
+        let all: Vec<Section> = PLATFORM.sections().collect();
         let index = all.iter().position(|section| *section == self.section);
         let index = index.unwrap_or(0);
         let next = match key {
@@ -567,9 +558,9 @@ impl View {
             _ => 0.0,
         };
         match &self.page.rows.get(index)?.row.control {
-            Control::Slider { value, range, .. } if steps != 0.0 => {
-                let value = snapped(value + steps * range.2, *range);
-                self.slide_to(index, value)
+            Control::Slider(number, value) if steps != 0.0 => {
+                let (_, _, step) = number.range();
+                self.slide_to(index, value + steps * step)
             }
             Control::Popup { .. } if matches!(key, VK_UP | VK_DOWN) => {
                 self.open_list(index, None, now);
@@ -677,67 +668,38 @@ impl View {
         if outcome.closes {
             self.colors = None;
         }
-        let color = outcome.color?;
-        let Control::Color(_, set) = &self.page.rows.get(row)?.row.control else {
-            return None;
-        };
-        let set = set.clone();
+        let request = self.page.rows.get(row)?.row.colored(outcome.color?);
         self.show_result(row);
-        Some(Request::Change(Box::new(move |settings| {
-            set(settings, color);
-        })))
+        request
     }
 
     /// Memilih satu isi popup di baris itu.
     fn choose(&mut self, row: usize, index: usize) -> Option<Request> {
         self.list = None;
-        let Control::Popup { selected, set, .. } = &self.page.rows.get(row)?.row.control else {
-            return None;
-        };
-        let set = set.clone();
-        let changed = index != *selected;
+        let request = self.page.rows.get(row)?.row.chosen(index);
         self.show_result(row);
-        changed.then(|| Request::Change(Box::new(move |settings| set(settings, index))))
+        request
     }
 
     fn slide_to(&mut self, row: usize, value: f64) -> Option<Request> {
-        let Control::Slider {
-            value: current,
-            set,
-            ..
-        } = &self.page.rows[row].row.control
-        else {
-            return None;
-        };
-        let set = set.clone();
-        let changed = value != *current;
+        let request = self.page.rows.get(row)?.row.slid(value);
         self.show_result(row);
-        changed.then(|| Request::Change(Box::new(move |settings| set(settings, value))))
+        request
     }
 
     fn activate(&mut self, index: usize, now: Instant) -> Option<Request> {
-        let request = match &self.page.rows.get(index)?.row.control {
-            Control::Switch(on, set) => {
-                let (on, set) = (!on, set.clone());
-                Request::Change(Box::new(move |settings| set(settings, on)))
-            }
-            Control::Login(on) => Request::Login(!on),
-            Control::Link(address) => Request::Visit(address),
-            Control::Popup { .. } => {
-                self.open_list(index, None, now);
-                return None;
-            }
-            Control::Color(..) => {
-                self.open_colors(index, now);
-                self.show_result(index);
-                return None;
-            }
-            Control::Slider { .. } | Control::Fact(_) | Control::Hint | Control::Icon => {
-                return None;
-            }
-        };
-        self.show_result(index);
-        Some(request)
+        let row = &self.page.rows.get(index)?.row;
+        let request = row.pressed();
+        match row.control {
+            Control::Popup { .. } => self.open_list(index, None, now),
+            Control::Color(..) => self.open_colors(index, now),
+            _ if request.is_none() => return None,
+            _ => {}
+        }
+        if !matches!(self.page.rows[index].row.control, Control::Popup { .. }) {
+            self.show_result(index);
+        }
+        request
     }
 
     /// Notch memperlihatkan hasil pengaturan di baris itu.
@@ -852,7 +814,7 @@ impl View {
         );
         let hovered = self.mouse.and_then(|mouse| self.target_at(mouse, now));
         for (section, row) in self.sidebar() {
-            if let Some(heading) = section.heading(text) {
+            if let Some(heading) = section.heading(&PLATFORM, text) {
                 let heading = self.writer.line(heading, HEADING)?;
                 let y = row.y - heading.size.height - 3.0;
                 canvas.write(&heading, Point::new(row.x + 8.0, y), palette.secondary);
@@ -868,7 +830,7 @@ impl View {
                 palette.label
             };
             let icon = Rect::new(row.x + 6.0, row.y, 24.0, row.height);
-            tools.icon(section.icon(), 14.0, icon, paint)?;
+            tools.icon(glyph(section), 14.0, icon, paint)?;
             let title = self.writer.line(section.title(text), TEXT)?;
             let y = row.y + (row.height - title.size.height) / 2.0;
             canvas.write(&title, Point::new(row.x + 36.0, y), paint);
@@ -884,6 +846,23 @@ impl View {
             }
         }
         Ok(())
+    }
+}
+
+/// Ikon bagian itu di sidebar.
+fn glyph(section: Section) -> char {
+    match section {
+        Section::General => icons::SETTINGS,
+        Section::Behavior => icons::TOUCH,
+        Section::Appearance => icons::PALETTE,
+        Section::Player => icons::PLAYER,
+        Section::Lyrics => icons::LYRICS,
+        Section::Hud => icons::VOLUME,
+        Section::Battery => icons::BATTERY,
+        Section::Shelf => icons::SHELF,
+        Section::Calendar => icons::CALENDAR,
+        Section::Mirror => icons::CAMERA,
+        Section::About => icons::INFO,
     }
 }
 

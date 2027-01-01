@@ -51,7 +51,7 @@ use crate::notch::geometry::{
 use crate::notch::header::HeaderView;
 use crate::notch::notice::NoticeView;
 use crate::notch::panel::NotchView;
-use crate::settings::{FONT_SIZES, MAX_NEXT_LINES, Preview, Roll, Settings};
+use crate::settings::{FONT_SIZES, MAX_NEXT_LINES, Preview, Roll, Settings, accent_color};
 use crate::utils::animation::{change, reduce_motion};
 use crate::utils::drawing::{bitmap, symbol};
 use notch_tail_core::features::music::sync::State;
@@ -318,7 +318,7 @@ impl Notch {
         hide_in_recordings(&self.panel, settings.hide_in_recordings);
         let menu = lyrics::menu(self.panel.mtm(), settings);
         self.view.ivars().menu.replace(Some(menu));
-        self.shelf.set_accent(settings.accent_color());
+        self.shelf.set_accent(accent_color(settings));
         self.shelf
             .set_service(&settings.share_service, settings.language.strings());
     }
@@ -619,13 +619,10 @@ fn vibrate() {
 /// Tinggi lirik paling banyak yang bisa dipilih di pengaturan.
 pub fn tallest_lyrics() -> f64 {
     let tallest = Settings {
-        common: notch_tail_core::settings::Settings {
-            font_size: FONT_SIZES.1,
-            next_lines: MAX_NEXT_LINES,
-            roll: Roll::Up,
-            smaller_next: false,
-            ..Default::default()
-        },
+        font_size: FONT_SIZES.1,
+        next_lines: MAX_NEXT_LINES,
+        roll: Roll::Up,
+        smaller_next: false,
         ..Settings::default()
     };
     open_style(&tallest, false, 1.0).height(true, true)

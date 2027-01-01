@@ -181,7 +181,10 @@ fn modifiers(shortcut: &Shortcut) -> u32 {
 }
 
 pub struct RecorderState {
-    shortcut: RefCell<Shortcut>,
+    /// Tulisan untuk pintasan yang sekarang.
+    name: RefCell<String>,
+    /// Yang baru direkam, sampai diambil oleh `take`.
+    recorded: RefCell<Option<Shortcut>>,
     recording: Cell<bool>,
     text: &'static Strings,
 }
@@ -234,13 +237,14 @@ define_class!(
 impl Recorder {
     pub fn new(
         mtm: MainThreadMarker,
-        shortcut: Shortcut,
+        name: &str,
         target: &AnyObject,
         action: Sel,
         text: &'static Strings,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(RecorderState {
-            shortcut: RefCell::new(shortcut),
+            name: RefCell::new(name.to_string()),
+            recorded: RefCell::default(),
             recording: Cell::default(),
             text,
         });
@@ -257,8 +261,14 @@ impl Recorder {
         this
     }
 
-    pub fn shortcut(&self) -> Shortcut {
-        self.ivars().shortcut.borrow().clone()
+    /// Pintasan yang baru direkam. `None` bila rekamannya dibatalkan.
+    pub fn take(&self) -> Option<Shortcut> {
+        self.ivars().recorded.take()
+    }
+
+    pub fn set_name(&self, name: &str) {
+        self.ivars().name.replace(name.to_string());
+        self.show();
     }
 
     /// Kombinasi berikutnya yang ditekan menggantikan yang sekarang.
@@ -295,7 +305,7 @@ impl Recorder {
         match event.keyCode() {
             ESCAPE if plain => {}
             DELETE if plain => {
-                self.ivars().shortcut.take();
+                self.ivars().recorded.replace(Some(Shortcut::default()));
             }
             // Tanpa modifier, tombolnya tidak bisa lagi dipakai mengetik di aplikasi lain.
             _ if plain => {
@@ -303,7 +313,7 @@ impl Recorder {
                 return;
             }
             _ => {
-                self.ivars().shortcut.replace(shortcut);
+                self.ivars().recorded.replace(Some(shortcut));
             }
         }
         self.finish();
@@ -314,8 +324,7 @@ impl Recorder {
         let title = if state.recording.get() {
             state.text.press_keys.to_string()
         } else {
-            let shortcut = state.shortcut.borrow().describe();
-            shortcut.unwrap_or_else(|| state.text.no_shortcut.to_string())
+            state.name.borrow().clone()
         };
         self.setTitle(&NSString::from_str(&title));
     }

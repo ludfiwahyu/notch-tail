@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
-    NSColor, NSFont, NSFontAttributeName, NSFontWeightSemibold, NSForegroundColorAttributeName,
-    NSStringDrawing,
+    NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSStringDrawing,
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString};
@@ -26,9 +25,9 @@ use crate::features::lyrics::layout::{
 };
 use crate::features::lyrics::{Content, Line, Shown};
 use crate::notch::geometry::Point;
-use crate::settings::{Color, Roll, WithAlpha};
+use crate::settings::{Color, Roll, Typeface, WithAlpha};
 use crate::utils::animation::{Spring, animate, change, fade_after, scaling};
-use crate::utils::drawing::bitmap;
+use crate::utils::drawing::{bitmap, font};
 
 /// Ruang di sekeliling teks untuk bagian huruf yang keluar dari kotaknya.
 const BLEED: f64 = 0.1;
@@ -305,9 +304,9 @@ impl Block {
     fn new(shown: &Shown, pen: &Pen) -> Self {
         let layer = CALayer::new();
         let line = &shown.line;
-        let mut rows = vec![pen.row(&line.text, 1.0, pen.0.text_color)];
+        let mut rows = vec![pen.row(&line.text, &pen.0.words, 1.0, pen.0.text_color)];
         if let Some(pinyin) = &line.pinyin {
-            rows.push(pen.row(pinyin, PINYIN_SCALE, pen.0.pinyin_color));
+            rows.push(pen.row(pinyin, &pen.0.small, PINYIN_SCALE, pen.0.pinyin_color));
         }
         layer.addSublayer(&pen.image(&rows, 0.0));
         Self {
@@ -342,7 +341,7 @@ impl Block {
         self.meaning_visible = false;
         self.widths.1 = 0.0;
         if let Some(meaning) = meaning {
-            let row = pen.row(meaning, MEANING_SCALE, pen.0.meaning_color);
+            let row = pen.row(meaning, &pen.0.small, MEANING_SCALE, pen.0.meaning_color);
             self.widths.1 = row.size.width;
             let above = line_height(self.line.pinyin.is_some());
             let image = pen.image(&[row], above * pen.0.font_size);
@@ -404,17 +403,16 @@ fn widest(rows: &[Row]) -> f64 {
 struct Pen<'a>(&'a Style);
 
 impl Pen<'_> {
-    fn row(&self, text: &str, scale: f64, color: Color) -> Row {
+    fn row(&self, text: &str, typeface: &Typeface, scale: f64, color: Color) -> Row {
         let text = NSString::from_str(text);
         let font_size = self.0.font_size * scale;
         let measure = |font_size: f64| {
+            let font = font(typeface, font_size);
             // SAFETY: konstanta AppKit, dan nilai NSFontAttributeName memang NSFont.
-            unsafe {
-                let font = NSFont::systemFontOfSize_weight(font_size, NSFontWeightSemibold);
-                let size =
-                    text.sizeWithAttributes(Some(&attributes(&[(NSFontAttributeName, &font)])));
-                (font, size)
-            }
+            let size = unsafe {
+                text.sizeWithAttributes(Some(&attributes(&[(NSFontAttributeName, &font)])))
+            };
+            (font, size)
         };
         let (mut font, mut size) = measure(font_size);
         // Huruf kecil relatif lebih lebar, jadi sekali mengecilkan belum tentu cukup.

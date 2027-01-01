@@ -1,11 +1,18 @@
-//! Pengaturan yang berlaku di semua platform. Pengaturan khusus platform ada di folder `settings`
-//! milik aplikasinya, dan ditulis di file TOML yang sama.
+//! Semua pengaturan, di satu file TOML yang susunannya sama di setiap platform. Yang belum ada di
+//! sebuah platform tetap tersimpan, tetapi tidak tampil di jendela pengaturannya.
+//!
+//! `options.rs` berisi daftar pengaturan yang bisa diubah, dan `page.rs` isi jendela pengaturannya.
+
+mod options;
+pub mod page;
+
+pub use options::*;
 
 use std::fs;
 use std::path::Path;
 
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
 
 pub const MAX_NEXT_LINES: usize = 3;
 
@@ -25,9 +32,12 @@ pub struct Settings {
     /// Lirik juga tampil di notch yang tertutup.
     pub closed_lyrics: bool,
     pub closed_place: PeekStyle,
-    /// Baris berikutnya ikut tampil di bawah notch yang tertutup. Di samping notch selalu tampil.
-    pub closed_next: bool,
+    /// Baris berikutnya yang ikut tampil di bawah notch yang tertutup. Di samping notch selalu satu.
+    pub closed_next_lines: usize,
     pub closed_font_size: f64,
+    /// Nama font lirik. `None` berarti font bawaan sistem.
+    pub font: Option<String>,
+    pub weight: Weight,
     pub pinyin: bool,
     pub meaning: Meaning,
     pub roll: Roll,
@@ -64,6 +74,88 @@ pub struct Settings {
     pub closed_song: bool,
     /// Detik sebelum keduanya hilang setelah lagu dijeda.
     pub pause_delay: f64,
+    /// Lirik dilepas dari notch dan melayang di layar.
+    pub overlay: bool,
+    pub overlay_font_size: f64,
+    /// Kepekatan latar lirik yang melayang, dalam persen.
+    pub overlay_backdrop: f64,
+    /// Titik tengah atas lirik yang melayang, dalam koordinat layar platformnya.
+    pub overlay_position: Option<[f64; 2]>,
+    pub battery: bool,
+    pub battery_percentage: bool,
+    /// Keterangan di samping notch saat pengisi daya dipasang atau dilepas.
+    pub power_notices: bool,
+    pub shelf: bool,
+    /// Rak langsung tampil saat notch dibuka, selama ada isinya.
+    pub open_shelf: bool,
+    /// File yang dibawa dari rak selalu disalin, tidak pernah dipindah.
+    pub copy_on_drag: bool,
+    pub remove_after_drag: bool,
+    /// Nama layanan berbagi di samping rak. Kosong berarti menu Bagikan milik sistem.
+    pub share_service: String,
+    /// Kalender dan pengingat di samping pemutar.
+    pub calendar: bool,
+    pub hide_completed: bool,
+    pub hide_all_day: bool,
+    /// Judul acara ditulis lengkap, berapa pun barisnya.
+    pub full_titles: bool,
+    /// Langsung menggulir ke acara yang sedang atau akan berlangsung.
+    pub scroll_to_next: bool,
+    /// ID kalender dan daftar pengingat yang tidak ditampilkan.
+    pub hidden_calendars: Vec<String>,
+    /// Tombol cermin di atas notch yang terbuka.
+    pub mirror: bool,
+    pub round_mirror: bool,
+    pub menu_icon: bool,
+    /// Satu notch di setiap layar.
+    pub all_displays: bool,
+    /// ID layar pilihan: UUID di macOS, dan nama seperti `\\.\DISPLAY2` di Windows. `None` berarti
+    /// layar yang punya notch, atau layar utama.
+    pub display: Option<String>,
+    /// Pindah ke layar lain selama layar pilihan tidak terpasang.
+    pub switch_display: bool,
+    /// Tinggi notch yang tertutup di layar dengan notch asli, dan di layar lain.
+    pub notch_height: Height,
+    pub custom_height: f64,
+    pub plain_height: Height,
+    pub custom_plain_height: f64,
+    pub haptics: bool,
+    /// Notch dibuka lagi di tab yang terakhir.
+    pub remember_tab: bool,
+    /// Menggulir ke bawah membuka notch.
+    pub gestures: bool,
+    /// Menggulir ke atas menutupnya.
+    pub close_gesture: bool,
+    /// Jarak gulir sampai notch membuka atau menutup, dalam poin.
+    pub gesture_distance: f64,
+    pub hide_in_recordings: bool,
+    pub lock_screen: bool,
+    pub fullscreen: Fullscreen,
+    /// Urutannya sama dengan `ShortcutAction::ALL`.
+    pub shortcuts: Vec<Shortcut>,
+    /// Tab tampil walaupun rak kosong.
+    pub always_tabs: bool,
+    pub gear: bool,
+    /// Wajah kecil di samping notch selama tidak ada lagu.
+    pub face: bool,
+    /// Judul lagu tampil sebentar saat lagu berganti.
+    pub peek: bool,
+    pub peek_style: PeekStyle,
+    pub source: Source,
+    /// Pengganti HUD volume dan kecerahan milik sistem.
+    pub hud: bool,
+    pub hud_style: PeekStyle,
+    pub hud_gradient: bool,
+    pub hud_glow: bool,
+    pub hud_accent: bool,
+    pub hud_percentage: bool,
+    pub hud_open: bool,
+    pub hud_open_percentage: bool,
+    pub option_key: OptionKey,
+    /// Notch membuka saat file dibawa ke sekitarnya, bukan hanya ke atasnya.
+    pub wide_drop: bool,
+    /// Gambar petir atau colokan di baterai.
+    pub power_icons: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,6 +248,68 @@ pub enum Meaning {
 #[serde(try_from = "String", into = "String")]
 pub struct Color(pub u8, pub u8, pub u8);
 
+/// Tebal huruf lirik.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weight {
+    Light,
+    /// Huruf Mandarin yang tebal goresannya saling menempel di layar biasa.
+    #[default]
+    Regular,
+    Bold,
+}
+
+/// Huruf untuk menulis lirik.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typeface {
+    /// `None` berarti font bawaan sistem.
+    pub family: Option<String>,
+    pub weight: Weight,
+}
+
+/// Kapan notch yang tertutup menyembunyikan isinya di layar penuh.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fullscreen {
+    Always,
+    /// Hanya bila yang memenuhi layar adalah aplikasi pemutarnya.
+    Player,
+    Never,
+}
+
+/// Yang terjadi saat tombol volume atau kecerahan ditekan bersama Option.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionKey {
+    #[default]
+    OpenSettings,
+    ShowHud,
+    Nothing,
+}
+
+/// Kombinasi tombol yang berlaku di semua aplikasi.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcut {
+    /// Kode tombol milik sistemnya. `None` berarti pintasannya dimatikan.
+    pub key: Option<u16>,
+    /// Tombol Windows di Windows.
+    pub command: bool,
+    pub shift: bool,
+    /// Alt di Windows.
+    pub option: bool,
+    pub control: bool,
+    /// Nama tombolnya, untuk ditampilkan.
+    pub name: String,
+}
+
+/// Yang dijalankan oleh pintasan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShortcutAction {
+    Peek,
+    Open,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -163,8 +317,10 @@ impl Default for Settings {
             auto_update: true,
             closed_lyrics: true,
             closed_place: PeekStyle::Below,
-            closed_next: false,
+            closed_next_lines: 1,
             closed_font_size: 16.0,
+            font: None,
+            weight: Weight::default(),
             pinyin: true,
             meaning: Meaning::Indonesian,
             roll: Roll::Up,
@@ -193,42 +349,127 @@ impl Default for Settings {
             accent: None,
             closed_song: true,
             pause_delay: 3.0,
+            overlay: false,
+            overlay_font_size: 28.0,
+            overlay_backdrop: 70.0,
+            overlay_position: None,
+            battery: true,
+            battery_percentage: true,
+            power_notices: true,
+            shelf: true,
+            open_shelf: true,
+            copy_on_drag: false,
+            remove_after_drag: false,
+            share_service: "AirDrop".into(),
+            calendar: false,
+            hide_completed: true,
+            hide_all_day: false,
+            full_titles: false,
+            scroll_to_next: true,
+            hidden_calendars: Vec::new(),
+            mirror: false,
+            round_mirror: false,
+            menu_icon: true,
+            all_displays: false,
+            display: None,
+            switch_display: true,
+            notch_height: Height::Notch,
+            custom_height: 32.0,
+            plain_height: Height::MenuBar,
+            custom_plain_height: 32.0,
+            haptics: true,
+            remember_tab: false,
+            gestures: true,
+            close_gesture: true,
+            gesture_distance: 200.0,
+            hide_in_recordings: false,
+            lock_screen: false,
+            fullscreen: Fullscreen::Player,
+            shortcuts: vec![Shortcut::default(); ShortcutAction::ALL.len()],
+            always_tabs: true,
+            gear: true,
+            face: false,
+            peek: false,
+            peek_style: PeekStyle::Below,
+            source: Source::Spotify,
+            hud: false,
+            hud_style: PeekStyle::Below,
+            hud_gradient: false,
+            hud_glow: false,
+            hud_accent: false,
+            hud_percentage: false,
+            hud_open: true,
+            hud_open_percentage: true,
+            option_key: OptionKey::OpenSettings,
+            wide_drop: true,
+            power_icons: true,
         }
     }
 }
 
 impl Settings {
-    /// Nilai yang diedit langsung di file harus tetap muat di jendela notch.
-    pub fn clamp(&mut self) {
-        self.next_lines = self.next_lines.min(MAX_NEXT_LINES);
-        for (value, (min, max, _)) in [
-            (&mut self.font_size, FONT_SIZES),
-            (&mut self.closed_font_size, CLOSED_FONT_SIZES),
-            (&mut self.hover_delay, HOVER_DELAYS),
-            (&mut self.pause_delay, PAUSE_DELAYS),
-        ] {
-            *value = value.clamp(min, max);
+    /// Pengaturan di file itu. Yang tidak ada di sana, atau semuanya bila filenya tidak valid, sama
+    /// dengan `defaults`.
+    pub fn load(path: &Path, defaults: &Self) -> Self {
+        let Ok(text) = fs::read_to_string(path) else {
+            return defaults.clone();
+        };
+        let mut settings = merge(&text, defaults).unwrap_or_else(|error| {
+            eprintln!("{} tidak valid, memakai bawaan: {error}", path.display());
+            defaults.clone()
+        });
+        settings.clamp();
+        settings
+    }
+
+    pub fn save(&self, path: &Path) {
+        let text = toml::to_string(self).expect("semua field bisa ditulis sebagai TOML");
+        let dir = path.parent().expect("path file selalu punya folder");
+        if let Err(error) = fs::create_dir_all(dir).and_then(|()| fs::write(path, text)) {
+            eprintln!("gagal menyimpan {}: {error}", path.display());
         }
     }
-}
 
-/// Isi file pengaturan, atau bawaannya bila filenya tidak ada atau tidak valid.
-pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Ok(text) = fs::read_to_string(path) else {
-        return T::default();
-    };
-    toml::from_str(&text).unwrap_or_else(|error| {
-        eprintln!("{} tidak valid, memakai bawaan: {error}", path.display());
-        T::default()
-    })
-}
-
-pub fn save<T: Serialize>(settings: &T, path: &Path) {
-    let text = toml::to_string(settings).expect("semua field bisa ditulis sebagai TOML");
-    let dir = path.parent().expect("path file selalu punya folder");
-    if let Err(error) = fs::create_dir_all(dir).and_then(|()| fs::write(path, text)) {
-        eprintln!("gagal menyimpan {}: {error}", path.display());
+    /// Nilai yang diedit langsung di file harus tetap muat di jendela notch.
+    pub fn clamp(&mut self) {
+        for lines in [&mut self.next_lines, &mut self.closed_next_lines] {
+            *lines = (*lines).min(MAX_NEXT_LINES);
+        }
+        for number in Number::ALL {
+            let (min, max, _) = number.range();
+            let value = number.of(self);
+            *value = value.clamp(min, max);
+        }
+        let actions = ShortcutAction::ALL.len();
+        self.shortcuts.resize(actions, Shortcut::default());
     }
+
+    /// Lirik tampil di notch yang tertutup.
+    pub fn shows_closed_lyrics(&self) -> bool {
+        self.closed_lyrics && !self.overlay
+    }
+
+    /// Huruf untuk lirik, dan huruf untuk pinyin-nya. Banyak font Mandarin menulis nada pinyin selebar
+    /// satu huruf Han, jadi pinyin selalu memakai font bawaan sistem.
+    pub fn typefaces(&self) -> [Typeface; 2] {
+        [self.font.clone(), None].map(|family| Typeface {
+            family,
+            weight: self.weight,
+        })
+    }
+}
+
+/// Isi file di atas pengaturan bawaannya.
+fn merge(text: &str, defaults: &Settings) -> Result<Settings, toml::de::Error> {
+    let mut file: Table = text.parse()?;
+    // Dulu baris berikutnya di notch yang tertutup hanya bisa dinyalakan atau dimatikan.
+    if let Some(Value::Boolean(on)) = file.remove("closed_next") {
+        let lines = file.entry("closed_next_lines");
+        lines.or_insert(Value::Integer(on.into()));
+    }
+    let mut table = Table::try_from(defaults).expect("semua field bisa ditulis sebagai TOML");
+    table.extend(file);
+    table.try_into()
 }
 
 impl Control {
@@ -288,6 +529,36 @@ impl Meaning {
     }
 }
 
+impl Weight {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Regular, Self::Bold];
+}
+
+impl Fullscreen {
+    pub const ALL: [Self; 3] = [Self::Always, Self::Player, Self::Never];
+}
+
+impl OptionKey {
+    pub const ALL: [Self; 3] = [Self::OpenSettings, Self::ShowHud, Self::Nothing];
+}
+
+impl ShortcutAction {
+    pub const ALL: [Self; 2] = [Self::Peek, Self::Open];
+}
+
+impl Shortcut {
+    /// `signs` adalah tulisan untuk Control, Option, Shift, dan Command.
+    pub fn describe(&self, signs: [&str; 4]) -> Option<String> {
+        self.key?;
+        let held = [self.control, self.option, self.shift, self.command];
+        let signs = signs.into_iter().zip(held);
+        let held: String = signs
+            .filter(|(_, held)| *held)
+            .map(|(sign, _)| sign)
+            .collect();
+        Some(held + &self.name)
+    }
+}
+
 impl TryFrom<String> for Color {
     type Error = String;
 
@@ -315,29 +586,51 @@ mod tests {
         std::env::temp_dir().join(name)
     }
 
+    fn load(path: &Path) -> Settings {
+        Settings::load(path, &Settings::default())
+    }
+
     #[test]
     fn auto_update_is_on_by_default() {
         assert!(Settings::default().auto_update);
         let path = temporary("old");
         fs::write(&path, "pinyin = false\n").unwrap();
-        let settings: Settings = load(&path);
+        let settings = load(&path);
         assert!(settings.auto_update, "file dari versi sebelum auto-update");
         fs::remove_file(&path).unwrap();
     }
 
+    /// Bawaan yang berbeda di sebuah platform berlaku sampai pengguna mengubahnya.
     #[test]
-    fn settings_of_another_platform_are_ignored() {
-        let path = temporary("other");
-        fs::write(
-            &path,
-            "haptics = false\nlanguage = \"en\"\nsource = \"apple_music\"\n\n[[shortcuts]]\nkey = 4\n",
-        )
-        .unwrap();
-        let expected = Settings {
-            language: Language::English,
+    fn a_platform_has_its_own_defaults() {
+        let path = temporary("platform");
+        let defaults = Settings {
+            source: Source::NowPlaying,
+            fullscreen: Fullscreen::Always,
             ..Settings::default()
         };
-        assert_eq!(load::<Settings>(&path), expected);
+        assert_eq!(Settings::load(&path, &defaults), defaults, "tanpa file");
+        fs::write(&path, "fullscreen = \"never\"\nunknown = 1\n").unwrap();
+        let expected = Settings {
+            fullscreen: Fullscreen::Never,
+            ..defaults.clone()
+        };
+        assert_eq!(Settings::load(&path, &defaults), expected);
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_old_switch_for_the_next_line_is_still_read() {
+        let path = temporary("next");
+        for (text, lines) in [
+            ("closed_next = true\n", 1),
+            ("closed_next = false\n", 0),
+            ("closed_next = false\nclosed_next_lines = 3\n", 3),
+            ("", 1),
+        ] {
+            fs::write(&path, text).unwrap();
+            assert_eq!(load(&path).closed_next_lines, lines, "{text}");
+        }
         fs::remove_file(&path).unwrap();
     }
 
@@ -345,9 +638,9 @@ mod tests {
     fn an_invalid_file_falls_back_to_the_defaults() {
         let path = temporary("invalid");
         fs::write(&path, "language = \"jp\"\n").unwrap();
-        assert_eq!(load::<Settings>(&path), Settings::default());
+        assert_eq!(load(&path), Settings::default());
         fs::remove_file(&path).unwrap();
-        assert_eq!(load::<Settings>(&path), Settings::default(), "tidak ada");
+        assert_eq!(load(&path), Settings::default(), "tidak ada");
     }
 
     #[test]
@@ -358,6 +651,7 @@ mod tests {
             hover_delay: -1.0,
             pause_delay: 99.0,
             next_lines: 9,
+            closed_next_lines: 9,
             ..Settings::default()
         };
         settings.clamp();
@@ -366,9 +660,238 @@ mod tests {
         assert_eq!(settings.hover_delay, HOVER_DELAYS.0);
         assert_eq!(settings.pause_delay, PAUSE_DELAYS.1);
         assert_eq!(settings.next_lines, MAX_NEXT_LINES);
+        assert_eq!(settings.closed_next_lines, MAX_NEXT_LINES);
         let mut defaults = Settings::default();
         defaults.clamp();
         assert_eq!(defaults, Settings::default());
+    }
+
+    #[test]
+    fn survives_a_round_trip() {
+        let dir = std::env::temp_dir().join(format!("notch-tail-settings-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        assert_eq!(load(&path), Settings::default());
+
+        let settings = Settings {
+            auto_update: false,
+            language: Language::English,
+            closed_lyrics: false,
+            closed_place: PeekStyle::Beside,
+            closed_next_lines: 2,
+            font: Some("KaiTi".into()),
+            weight: Weight::Bold,
+            closed_font_size: 20.0,
+            pinyin: false,
+            meaning: Meaning::Off,
+            roll: Roll::Left,
+            next_lines: 3,
+            smaller_next: true,
+            text_color: Color(0, 128, 255),
+            pinyin_color: Color(1, 2, 3),
+            meaning_color: Color(255, 255, 255),
+            font_size: 18.0,
+            offset_ms: -300,
+            controls: Control::ALL[5..].try_into().unwrap(),
+            glow: false,
+            tint: false,
+            open_on_hover: false,
+            hover_delay: 0.5,
+            shadow: false,
+            big_corners: false,
+            colored_bars: false,
+            slider_color: SliderColor::Accent,
+            accent: Some(Color(255, 0, 0)),
+            closed_song: false,
+            pause_delay: 5.0,
+            overlay: true,
+            overlay_font_size: 40.0,
+            overlay_backdrop: 25.0,
+            overlay_position: Some([700.5, 300.0]),
+            battery: false,
+            battery_percentage: false,
+            power_notices: false,
+            shelf: false,
+            open_shelf: false,
+            copy_on_drag: true,
+            remove_after_drag: true,
+            share_service: "Mail".into(),
+            calendar: true,
+            hide_completed: false,
+            hide_all_day: true,
+            full_titles: true,
+            scroll_to_next: false,
+            hidden_calendars: vec!["kerja".into()],
+            mirror: true,
+            round_mirror: true,
+            menu_icon: false,
+            all_displays: true,
+            display: Some("37D8832A-2D66-02CA-B9F7-8F30A301B230".into()),
+            switch_display: false,
+            notch_height: Height::Custom,
+            custom_height: 40.0,
+            plain_height: Height::Notch,
+            custom_plain_height: 20.0,
+            haptics: false,
+            remember_tab: true,
+            gestures: false,
+            close_gesture: false,
+            gesture_distance: 300.0,
+            hide_in_recordings: true,
+            lock_screen: true,
+            fullscreen: Fullscreen::Never,
+            shortcuts: vec![
+                Shortcut::default(),
+                Shortcut {
+                    key: Some(49),
+                    control: true,
+                    option: true,
+                    name: "Space".into(),
+                    ..Shortcut::default()
+                },
+            ],
+            always_tabs: false,
+            gear: false,
+            face: true,
+            peek: true,
+            peek_style: PeekStyle::Beside,
+            source: Source::NowPlaying,
+            hud: true,
+            hud_style: PeekStyle::Beside,
+            hud_gradient: true,
+            hud_glow: true,
+            hud_accent: true,
+            hud_percentage: true,
+            hud_open: false,
+            hud_open_percentage: false,
+            option_key: OptionKey::Nothing,
+            wide_drop: false,
+            power_icons: false,
+        };
+        settings.save(&path);
+        assert_eq!(load(&path), settings);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Pengaturan spotify-lyric bisa disalin apa adanya: field yang tidak dipakai lagi diabaikan.
+    #[test]
+    fn reads_settings_from_spotify_lyric() {
+        let path = std::env::temp_dir().join(format!("notch-tail-old-{}", std::process::id()));
+        let old = r##"
+            language = "en"
+            visible = false
+            pinyin = false
+            meaning = "en"
+            next_lines = 2
+            same_size = true
+            text_color = "#00FF7D"
+            pinyin_color = "#64FFFF"
+            meaning_color = "#C5B0FF"
+            background_color = "#000000"
+            text_transparency = 0.41225
+            background_transparency = 0.73177734375
+            hotkey = "control-command"
+            offset_ms = -200
+
+            [frame]
+            x = 465.0
+            y = 134.0
+            width = 481.0
+            height = 129.0
+        "##;
+        fs::write(&path, old).unwrap();
+        let expected = Settings {
+            language: Language::English,
+            closed_lyrics: true,
+            pinyin: false,
+            meaning: Meaning::English,
+            next_lines: 2,
+            text_color: Color(0, 255, 125),
+            pinyin_color: Color(100, 255, 255),
+            meaning_color: Color(197, 176, 255),
+            font_size: 22.0,
+            offset_ms: -200,
+            ..Settings::default()
+        };
+        assert_eq!(load(&path), expected);
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn edited_values_stay_within_the_window() {
+        let path = std::env::temp_dir().join(format!("notch-tail-edited-{}", std::process::id()));
+        let edited = "font_size = 400.0\nnext_lines = 9\nhover_delay = -1.0\nshortcuts = []\n";
+        fs::write(&path, edited).unwrap();
+        let settings = load(&path);
+        assert_eq!(settings.hover_delay, 0.0);
+        assert_eq!(settings.shortcuts, vec![Shortcut::default(); 2]);
+        assert_eq!(settings.font_size, FONT_SIZES.1);
+        assert_eq!(settings.next_lines, MAX_NEXT_LINES);
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn every_choice_can_be_set_and_read_back() {
+        let mut settings = Settings::default();
+        for choice in Choice::ALL {
+            choice.set(&mut settings, 1);
+            assert_eq!(choice.get(&settings), 1, "{choice:?}");
+        }
+    }
+
+    #[test]
+    fn floating_lyrics_leave_the_notch() {
+        let mut settings = Settings::default();
+        assert!(Toggle::ClosedLyrics.applies(&settings));
+        assert!(!Number::OverlayFontSize.applies(&settings));
+        settings.overlay = true;
+        assert!(!settings.shows_closed_lyrics());
+        assert!(!Toggle::ClosedLyrics.applies(&settings));
+        assert!(!Choice::ClosedPlace.applies(&settings));
+        assert!(Number::OverlayFontSize.applies(&settings));
+    }
+
+    #[test]
+    fn numbers_stay_within_their_range() {
+        for number in Number::ALL {
+            let (min, max, step) = number.range();
+            let default = *number.of(&mut Settings::default());
+            assert!(min < max && step > 0.0, "{number:?}");
+            assert!((min..=max).contains(&default), "{number:?}");
+        }
+    }
+
+    #[test]
+    fn toggles_are_listed_in_order() {
+        for (index, toggle) in Toggle::ALL.into_iter().enumerate() {
+            assert_eq!(toggle as usize, index, "{toggle:?}");
+        }
+    }
+
+    #[test]
+    fn shortcuts_are_written_with_their_signs() {
+        let shortcut = Shortcut {
+            key: Some(4),
+            command: true,
+            shift: true,
+            name: "H".into(),
+            ..Shortcut::default()
+        };
+        let text = shortcut.describe(["⌃", "⌥", "⇧", "⌘"]);
+        assert_eq!(text.as_deref(), Some("⇧⌘H"));
+        assert_eq!(Shortcut::default().describe([""; 4]), None);
+    }
+
+    #[test]
+    fn only_settings_of_the_notch_need_a_sample() {
+        let old = Settings::default();
+        let changed = |change: fn(&mut Settings)| {
+            let mut new = old.clone();
+            change(&mut new);
+            new.sample_since(&old)
+        };
+        assert_eq!(changed(|new| new.peek = true), Some(Sample::Title));
+        assert_eq!(changed(|new| new.hud_glow = true), Some(Sample::Level));
+        assert_eq!(changed(|new| new.pinyin = false), None);
     }
 
     #[test]

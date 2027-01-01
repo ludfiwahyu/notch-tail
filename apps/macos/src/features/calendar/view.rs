@@ -17,7 +17,7 @@ use objc2_quartz_core::CAGradientLayer;
 
 use crate::components::button::IconButton;
 use crate::features::calendar::{self, Access, Agenda, Event, Kind, List, Request};
-use crate::settings::{Color, Settings};
+use crate::settings::{Color, Settings, accent_color};
 use crate::utils::animation::change;
 use crate::utils::drawing::medium;
 use crate::utils::drawing::{Paragraph, image, rounded_fill, symbol, text_size};
@@ -286,7 +286,7 @@ impl CalendarView {
         }
         let same = (today, text.locale, settings.accent);
         let redraw_all = old.is_none_or(|old| (old.1, old.2, old.3) != same);
-        let accent = settings.accent_color();
+        let accent = accent_color(settings);
         for (index, day) in self.days.iter().enumerate() {
             let x = margin + index as f64 * DAY.width;
             day.setFrame(NSRect::new(NSPoint::new(x, size.height - DAY.height), DAY));

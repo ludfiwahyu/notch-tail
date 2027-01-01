@@ -17,9 +17,9 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy,
-    NSApplicationDelegate, NSApplicationTerminateReply, NSButton, NSColorWell, NSControl, NSEvent,
-    NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSPopUpButton, NSSlider, NSSquareStatusItemLength,
-    NSStatusBar, NSStatusItem, NSWindow, NSWindowDelegate, NSWorkspace,
+    NSApplicationDelegate, NSApplicationTerminateReply, NSButton, NSControl, NSEvent, NSImage,
+    NSMenu, NSMenuDelegate, NSMenuItem, NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
+    NSWindow, NSWindowDelegate, NSWorkspace,
 };
 use objc2_foundation::{
     NSNotification, NSObject, NSObjectProtocol, NSPoint, NSString, NSTimer, NSURL, ns_string,
@@ -27,6 +27,7 @@ use objc2_foundation::{
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::components::scrubber::Scrubber;
+use crate::features::calendar;
 use crate::features::hud::levels::Kind;
 use crate::features::hud::media_keys::{self, MediaKeys};
 use crate::features::lyrics::editor::Editor;
@@ -37,15 +38,14 @@ use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Bundle, Status, Updater, Version};
 use crate::notch::geometry::Tab;
 use crate::notch::{Notch, displays};
+use crate::settings::page::{Access, Facts, Family, Request, Section};
 use crate::settings::shortcuts::{Recorder, Shortcuts};
-use crate::settings::window::{self, Facts, Preferences, Section};
-use crate::settings::{
-    Choice, Color, Control, Language, Meaning, Number, Preview, Settings, Toggle,
-};
+use crate::settings::window::{self, Preferences};
+use crate::settings::{self, Language, PLATFORM, Preview, Sample, Settings, Toggle};
+use crate::utils::drawing::families;
 use crate::utils::spaces::{self, LockScreen, Spaces};
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
-use notch_tail_core::strings::AUTHOR_URL;
 
 /// Jarak antar pengecekan baris lirik dan kursor.
 pub const TICK_SECONDS: f64 = 0.05;
@@ -59,8 +59,6 @@ const KEYS_INTERVAL: Duration = Duration::from_secs(1);
 const FULLSCREEN_INTERVAL: Duration = Duration::from_millis(500);
 /// Layar kunci menghilang perlahan, dan notch menunggunya supaya tidak berkedip.
 const UNLOCK_DELAY: Duration = Duration::from_millis(150);
-/// Warna aksen pertama saat pengguna memilih sendiri.
-const FIRST_ACCENT: Color = Color(0, 122, 255);
 
 pub struct Ivars {
     /// Satu untuk setiap layar yang menampilkannya. Tidak pernah kosong.
@@ -80,6 +78,8 @@ pub struct Ivars {
     on_lock_screen: Cell<bool>,
     unlocked_at: Cell<Option<Instant>>,
     preferences: OnceCell<Preferences>,
+    /// Font yang terpasang, dibaca saat jendela pengaturan pertama kali dibuka.
+    families: OnceCell<Rc<[Family]>>,
     editor: RefCell<Option<Retained<Editor>>>,
     /// Lirik yang dilepas dari notch.
     overlay: Overlay,
@@ -259,31 +259,9 @@ define_class!(
             self.notch().calendar.toggle_reminder(index);
         }
 
-        // `tag` adalah letak kalendernya di `CalendarView::lists`.
-        #[unsafe(method(toggleCalendar:))]
-        fn toggle_calendar(&self, switch: &NSControl) {
-            let lists = self.first_notch().calendar.lists();
-            let Some(list) = lists.get(switch.tag() as usize) else {
-                return;
-            };
-            self.update(|settings| {
-                let hidden = &mut settings.hidden_calendars;
-                let count = hidden.len();
-                hidden.retain(|id| *id != list.id);
-                if hidden.len() == count {
-                    hidden.push(list.id.clone());
-                }
-            });
-        }
-
         #[unsafe(method(openCalendarAccess:))]
         fn open_calendar_access(&self, _sender: &AnyObject) {
             open_url(&privacy("Calendars"));
-        }
-
-        #[unsafe(method(openReminderAccess:))]
-        fn open_reminder_access(&self, _sender: &AnyObject) {
-            open_url(&privacy("Reminders"));
         }
 
         #[unsafe(method(toggleMirror:))]
@@ -319,25 +297,6 @@ define_class!(
                 let value = toggle.of(settings);
                 *value = !*value;
             });
-            self.show_result(toggle.preview());
-            if toggle == Toggle::Peek {
-                self.first_notch().show_title();
-            }
-            if toggle.is_for_hud() {
-                self.first_notch().show_level(Kind::Volume, SAMPLE_LEVEL);
-            }
-            if toggle == Toggle::AutoUpdate {
-                let automatic = self.ivars().settings.borrow().auto_update;
-                self.ivars().updater.set_automatic(automatic);
-            }
-            // Dialog izinnya hanya muncul saat pengguna menyalakan HUD, bukan setiap aplikasi dibuka.
-            if toggle == Toggle::Hud && self.ivars().settings.borrow().hud {
-                media_keys::is_permitted(true);
-            }
-            // Isi bagian-bagian ini bergantung pada pengaturannya.
-            if matches!(toggle, Toggle::Calendar | Toggle::Hud | Toggle::AllDisplays) {
-                self.refill_preferences();
-            }
         }
 
         /// Lirik diseret keluar dari notch, atau sedang melayang dan diseret ke tempat lain.
@@ -365,90 +324,10 @@ define_class!(
             });
         }
 
-        // `tag` adalah letaknya di `Choice::ALL`.
-        #[unsafe(method(chooseOption:))]
-        fn choose_option(&self, popup: &NSPopUpButton) {
-            let choice = Choice::ALL[popup.tag() as usize];
-            let index = popup.indexOfSelectedItem() as usize;
-            self.update(|settings| choice.set(settings, index));
-            self.show_result(choice.preview());
-            match choice {
-                Choice::PeekStyle => self.first_notch().show_title(),
-                Choice::HudStyle => {
-                    self.first_notch().show_level(Kind::Volume, SAMPLE_LEVEL);
-                }
-                // Baris di bawahnya bergantung pada pilihannya.
-                Choice::NotchHeight | Choice::PlainHeight | Choice::Source => {
-                    self.refill_preferences();
-                }
-                _ => {}
-            }
-        }
-
-        // `tag` adalah letaknya di `Number::ALL`.
-        #[unsafe(method(changeNumber:))]
-        fn change_number(&self, slider: &NSSlider) {
-            let number = Number::ALL[slider.tag() as usize];
-            let (_, _, step) = number.range();
-            let value = (slider.doubleValue() / step).round() * step;
-            self.update(|settings| *number.of(settings) = value);
-            self.show_result(number.preview());
-        }
-
-        // Pilihan pertama berarti otomatis.
-        #[unsafe(method(chooseDisplay:))]
-        fn choose_display(&self, popup: &NSPopUpButton) {
-            let index = popup.indexOfSelectedItem() as usize;
-            let displays = displays::list(self.mtm());
-            let id = index.checked_sub(1).and_then(|index| displays.get(index));
-            let id = id.map(|(id, _)| id.clone());
-            self.update(|settings| settings.display = id);
-        }
-
-        #[unsafe(method(chooseService:))]
-        fn choose_service(&self, popup: &NSPopUpButton) {
-            let mut services = service_names();
-            let service = services.swap_remove(popup.indexOfSelectedItem() as usize);
-            self.update(|settings| settings.share_service = service);
-        }
-
-        #[unsafe(method(chooseAccent:))]
-        fn choose_accent(&self, popup: &NSPopUpButton) {
-            let custom = popup.indexOfSelectedItem() == 1;
-            self.update(|settings| settings.accent = custom.then_some(FIRST_ACCENT));
-            self.refill_preferences();
-        }
-
-        #[unsafe(method(changeAccent:))]
-        fn change_accent(&self, well: &NSColorWell) {
-            self.update(|settings| settings.accent = Some(window::color_of(well)));
-        }
-
-        #[unsafe(method(toggleLogin:))]
-        fn toggle_login(&self, _sender: &AnyObject) {
-            // SAFETY: tanpa syarat.
-            let result = unsafe {
-                let service = SMAppService::mainAppService();
-                if opens_at_login() {
-                    service.unregisterAndReturnError()
-                } else {
-                    service.registerAndReturnError()
-                }
-            };
-            if let Err(error) = result {
-                eprintln!("buka saat login gagal diubah: {error}");
-            }
-            self.refill_preferences();
-        }
-
-        #[unsafe(method(openAuthor:))]
-        fn open_author(&self, _sender: &AnyObject) {
-            open_url(AUTHOR_URL);
-        }
-
-        #[unsafe(method(openAccessibilityAccess:))]
-        fn open_accessibility_access(&self, _sender: &AnyObject) {
-            open_url(&privacy("Accessibility"));
+        // `tag` pengirimnya adalah letak barisnya di jendela pengaturan.
+        #[unsafe(method(changeRow:))]
+        fn change_row(&self, sender: &NSControl) {
+            self.grant_row(sender);
         }
 
         // Pintasan yang lama dilepas dulu, supaya kombinasi yang sama bisa direkam lagi.
@@ -458,11 +337,11 @@ define_class!(
             recorder.start();
         }
 
-        // `tag` adalah letaknya di `ShortcutAction::ALL`.
         #[unsafe(method(changeShortcut:))]
         fn change_shortcut(&self, recorder: &Recorder) {
-            let index = recorder.tag() as usize;
-            self.update(|settings| settings.shortcuts[index] = recorder.shortcut());
+            self.grant_row(recorder);
+            // Pintasannya berlaku lagi, juga bila rekamannya dibatalkan.
+            self.apply_settings();
         }
 
         /// Slider di HUD digeser.
@@ -495,18 +374,11 @@ define_class!(
             self.ivars().unlocked_at.set(Some(Instant::now()));
         }
 
-        // `tag` adalah letak tombolnya di pemutar.
-        #[unsafe(method(chooseControl:))]
-        fn choose_control(&self, popup: &NSPopUpButton) {
-            let control = Control::ALL[popup.indexOfSelectedItem() as usize];
-            self.update(|settings| settings.controls[popup.tag() as usize] = control);
-        }
-
         #[unsafe(method(chooseSection:))]
         fn choose_section(&self, button: &NSButton) {
             if let Some(preferences) = self.ivars().preferences.get() {
                 preferences.set_section(Section::ALL[button.tag() as usize]);
-                self.fill_preferences(preferences);
+                self.refill_preferences();
             }
         }
 
@@ -583,45 +455,16 @@ define_class!(
             let preferences = ivars
                 .preferences
                 .get_or_init(|| Preferences::new(self.mtm(), ProtocolObject::from_ref(self)));
-            self.fill_preferences(preferences);
+            preferences.set_facts(self.facts());
+            preferences.refresh(self, &ivars.settings.borrow());
             preferences.open(self.first_notch().lowest());
-        }
-
-        #[unsafe(method(changeTextColor:))]
-        fn change_text_color(&self, well: &NSColorWell) {
-            self.update(|settings| settings.text_color = window::color_of(well));
-        }
-
-        #[unsafe(method(changePinyinColor:))]
-        fn change_pinyin_color(&self, well: &NSColorWell) {
-            self.update(|settings| settings.pinyin_color = window::color_of(well));
-        }
-
-        #[unsafe(method(changeMeaningColor:))]
-        fn change_meaning_color(&self, well: &NSColorWell) {
-            self.update(|settings| settings.meaning_color = window::color_of(well));
-        }
-
-        #[unsafe(method(chooseNextLines:))]
-        fn choose_next_lines(&self, popup: &NSPopUpButton) {
-            self.update(|settings| settings.next_lines = popup.indexOfSelectedItem() as usize);
-        }
-
-        #[unsafe(method(chooseMeaning:))]
-        fn choose_meaning(&self, popup: &NSPopUpButton) {
-            let meaning = Meaning::ALL[popup.indexOfSelectedItem() as usize];
-            self.update(|settings| settings.meaning = meaning);
-        }
-
-        #[unsafe(method(chooseLanguage:))]
-        fn choose_language(&self, popup: &NSPopUpButton) {
-            self.set_language(popup.indexOfSelectedItem());
         }
 
         // `tag` adalah letaknya di `Language::ALL`.
         #[unsafe(method(useLanguage:))]
         fn use_language(&self, item: &NSMenuItem) {
-            self.set_language(item.tag());
+            let language = Language::ALL[item.tag() as usize];
+            self.update(|settings| settings.language = language);
         }
     }
 
@@ -694,7 +537,7 @@ impl Controller {
             .expect("folder home pengguna")
             .join("Library");
         let settings_path = library.join("Application Support/notch-tail/settings.toml");
-        let settings = Settings::load(&settings_path);
+        let settings = Settings::load(&settings_path, &settings::defaults());
 
         let status_item =
             NSStatusBar::systemStatusBar().statusItemWithLength(NSSquareStatusItemLength);
@@ -731,6 +574,7 @@ impl Controller {
             on_lock_screen: Cell::default(),
             unlocked_at: Cell::default(),
             preferences: OnceCell::new(),
+            families: OnceCell::new(),
             editor: RefCell::default(),
             overlay: Overlay::new(mtm),
             status_item,
@@ -829,17 +673,53 @@ impl Controller {
     /// Notch memakai pengaturan yang baru di tick berikutnya.
     fn update(&self, change: impl FnOnce(&mut Settings)) {
         let ivars = self.ivars();
-        {
+        let (old, new) = {
             let mut settings = ivars.settings.borrow_mut();
+            let old = settings.clone();
             change(&mut settings);
             settings.save(&ivars.settings_path);
-        }
+            (old, settings.clone())
+        };
         self.apply_settings();
+        // Notch memperlihatkan contoh untuk pengaturan yang hasilnya tidak selalu tampil.
+        match new.sample_since(&old) {
+            Some(Sample::Title) => self.first_notch().show_title(),
+            Some(Sample::Level) => self.first_notch().show_level(Kind::Volume, SAMPLE_LEVEL),
+            None => {}
+        }
+        if new.auto_update != old.auto_update {
+            ivars.updater.set_automatic(new.auto_update);
+        }
+        // Dialog izinnya hanya muncul saat pengguna menyalakan HUD, bukan setiap aplikasi dibuka.
+        if new.hud && !old.hud {
+            media_keys::is_permitted(true);
+        }
     }
 
-    fn set_language(&self, index: isize) {
-        self.update(|settings| settings.language = Language::ALL[index as usize]);
-        self.refill_preferences();
+    /// Menjalankan yang diminta lewat kontrol di jendela pengaturan.
+    fn grant_row(&self, sender: &NSControl) {
+        let preferences = self.ivars().preferences.get();
+        if let Some(request) = preferences.and_then(|window| window.request(sender)) {
+            self.grant(request);
+        }
+    }
+
+    fn grant(&self, request: Request) {
+        match request {
+            Request::Change(change) => self.update(change),
+            Request::Login(on) => {
+                set_opens_at_login(on);
+                self.refill_preferences();
+            }
+            Request::Permit(access) => open_url(&privacy(match access {
+                Access::Accessibility => "Accessibility",
+                Access::Calendar => "Calendars",
+                Access::Reminders => "Reminders",
+            })),
+            Request::Visit(address) => open_url(address),
+            // Di macOS jendelanya ditutup lewat tombolnya sendiri.
+            Request::Close => {}
+        }
     }
 
     fn apply_settings(&self) {
@@ -854,8 +734,10 @@ impl Controller {
         ivars.overlay.configure(&settings);
         ivars.shortcuts.set(self.mtm(), &settings.shortcuts);
         ivars.status_item.setVisible(settings.menu_icon);
-        if let Some(preferences) = ivars.preferences.get() {
-            preferences.refresh(&settings);
+        if let Some(preferences) = ivars.preferences.get()
+            && preferences.is_open()
+        {
+            preferences.refresh(self, &settings);
         }
     }
 
@@ -910,32 +792,41 @@ impl Controller {
         alert.runModal() == NSAlertFirstButtonReturn
     }
 
-    fn fill_preferences(&self, preferences: &Preferences) {
-        let settings = self.ivars().settings.borrow();
-        let notch = self.first_notch();
-        let facts = Facts {
-            lists: notch.calendar.lists(),
-            access: notch.calendar.access(),
+    /// Keadaan Mac yang ikut tampil di jendela pengaturan.
+    fn facts(&self) -> Facts {
+        let calendar = &self.first_notch().calendar;
+        let mut denied = Vec::new();
+        if !media_keys::is_permitted(false) {
+            denied.push(Access::Accessibility);
+        }
+        let accesses = [Access::Calendar, Access::Reminders];
+        for (access, given) in accesses.into_iter().zip(calendar.access()) {
+            if given == calendar::Access::Denied {
+                denied.push(access);
+            }
+        }
+        let families = self
+            .ivars()
+            .families
+            .get_or_init(|| families(self.mtm()).into());
+        Facts {
             displays: displays::list(self.mtm()),
             login: opens_at_login(),
-            accessibility: media_keys::is_permitted(false),
-        };
-        preferences.fill(self, &settings, &facts);
-        preferences.refresh(&settings);
-    }
-
-    /// Notch memperlihatkan hasil pengaturan yang baru diubah di jendela pengaturan.
-    fn show_result(&self, preview: Option<Preview>) {
-        if let Some(preferences) = self.ivars().preferences.get() {
-            preferences.show_result(preview);
+            families: Rc::clone(families),
+            services: service_names(),
+            calendars: calendar.lists(),
+            denied,
+            ..Facts::new(&PLATFORM)
         }
     }
 
     fn refill_preferences(&self) {
-        if let Some(preferences) = self.ivars().preferences.get()
+        let ivars = self.ivars();
+        if let Some(preferences) = ivars.preferences.get()
             && preferences.is_open()
         {
-            self.fill_preferences(preferences);
+            preferences.set_facts(self.facts());
+            preferences.refresh(self, &ivars.settings.borrow());
         }
     }
 }
@@ -943,6 +834,21 @@ impl Controller {
 fn opens_at_login() -> bool {
     // SAFETY: tanpa syarat.
     unsafe { SMAppService::mainAppService().status() == SMAppServiceStatus::Enabled }
+}
+
+fn set_opens_at_login(on: bool) {
+    // SAFETY: tanpa syarat.
+    let result = unsafe {
+        let service = SMAppService::mainAppService();
+        if on {
+            service.registerAndReturnError()
+        } else {
+            service.unregisterAndReturnError()
+        }
+    };
+    if let Err(error) = result {
+        eprintln!("buka saat login gagal diubah: {error}");
+    }
 }
 
 fn open_app(id: &str) {

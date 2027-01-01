@@ -15,27 +15,18 @@ use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 use windows::core::{BOOL, HSTRING, Interface, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::settings::page::{Family, HAN};
 use crate::settings::{Typeface, Weight};
 
 /// Font teks. Huruf Mandarin dan Jepang diambil dari font lain oleh DirectWrite.
 const TEXT_FAMILY: &str = "Segoe UI";
 /// Font ikon di Windows 11, lalu di Windows 10. Kode ikonnya sama.
 const ICON_FAMILIES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
-/// Huruf yang ada di font Mandarin. Font Jepang dan Korea hanya punya bentuk tradisionalnya.
-const HAN: [char; 2] = ['们', '这'];
 
 /// Gamma dan kontras huruf. Lebih terang dari bawaan Windows, yang membuat goresan tipis di latar hitam
 /// hampir hilang.
 const GAMMA: f32 = 1.4;
 const CONTRAST: f32 = 1.0;
-
-/// Font yang terpasang di komputer ini.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Family {
-    pub name: String,
-    /// Punya huruf Mandarin sendiri. Di font lain huruf itu diambil dari font bawaan Windows.
-    pub han: bool,
-}
 
 /// Teks yang sudah disusun.
 #[derive(Clone)]
@@ -101,6 +92,7 @@ impl Writer {
     }
 
     /// Semua font teks yang terpasang, menurut abjad.
+    /// Huruf Mandarin di font yang tidak memilikinya diambil dari font bawaan Windows.
     pub fn families(&self) -> Result<Vec<Family>> {
         let mut families = Vec::new();
         let mut fonts = None;

@@ -1,0 +1,1141 @@
+//! Isi jendela pengaturan: bagian-bagiannya, dan baris di setiap bagian. Untuk menambah pengaturan,
+//! tambahkan barisnya di sini. Jendela dan gambarnya milik setiap aplikasi.
+
+use std::rc::Rc;
+
+use super::*;
+use crate::features::update;
+use crate::strings::{AUTHOR_URL, LANGUAGE_NAMES, Strings};
+
+/// Warna pertama setelah pengguna memilih warna aksennya sendiri.
+const FIRST_ACCENT: Color = Color(0, 122, 255);
+
+/// Yang berbeda di setiap platform. Daftar `no_…` berisi yang tidak ada di sana, jadi tidak tampil di
+/// jendela pengaturannya.
+#[derive(Debug)]
+pub struct Platform {
+    pub no_sections: &'static [Section],
+    pub no_toggles: &'static [Toggle],
+    pub no_choices: &'static [Choice],
+    pub no_numbers: &'static [Number],
+    pub no_sources: &'static [Source],
+    pub no_controls: &'static [super::Control],
+    /// Arti lirik bisa diterjemahkan.
+    pub translates: bool,
+    /// Pintasan keyboard yang berlaku di semua aplikasi.
+    pub shortcuts: bool,
+    /// Tulisan untuk tombol Control, Option, Shift, dan Command.
+    pub modifiers: [&'static str; 4],
+}
+
+impl Platform {
+    /// Platform yang punya semuanya.
+    pub const COMPLETE: Self = Self {
+        no_sections: &[],
+        no_toggles: &[],
+        no_choices: &[],
+        no_numbers: &[],
+        no_sources: &[],
+        no_controls: &[],
+        translates: true,
+        shortcuts: true,
+        modifiers: ["⌃", "⌥", "⇧", "⌘"],
+    };
+
+    /// Bagian jendela pengaturan, dari atas ke bawah.
+    pub fn sections(&self) -> impl Iterator<Item = Section> + use<> {
+        let missing = self.no_sections;
+        let all = Section::ALL.into_iter();
+        all.filter(move |section| !missing.contains(section))
+    }
+}
+
+/// Bagian jendela pengaturan, dipilih di sidebar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Section {
+    General,
+    Behavior,
+    Appearance,
+    Player,
+    Lyrics,
+    Hud,
+    Battery,
+    Shelf,
+    Calendar,
+    Mirror,
+    About,
+}
+
+impl Section {
+    pub const ALL: [Self; 11] = [
+        Self::General,
+        Self::Behavior,
+        Self::Appearance,
+        Self::Player,
+        Self::Lyrics,
+        Self::Hud,
+        Self::Battery,
+        Self::Shelf,
+        Self::Calendar,
+        Self::Mirror,
+        Self::About,
+    ];
+
+    pub fn title(self, text: &Strings) -> &'static str {
+        match self {
+            Self::General => text.general,
+            Self::Behavior => text.behavior,
+            Self::Appearance => text.appearance,
+            Self::Player => text.player,
+            Self::Lyrics => text.lyrics,
+            Self::Hud => "HUD",
+            Self::Battery => text.battery,
+            Self::Shelf => text.tabs[1],
+            Self::Calendar => text.calendar,
+            Self::Mirror => text.mirror,
+            Self::About => text.about,
+        }
+    }
+
+    /// Judul kelompoknya di sidebar. Kosong untuk bagian yang terpisah tanpa judul.
+    fn group(self, text: &Strings) -> &'static str {
+        match self {
+            Self::General | Self::Behavior | Self::Appearance => text.groups.app,
+            Self::Player | Self::Lyrics => text.groups.music,
+            Self::Hud | Self::Battery | Self::Shelf | Self::Calendar | Self::Mirror => {
+                text.groups.features
+            }
+            Self::About => "",
+        }
+    }
+
+    /// Judul kelompok di sidebar yang dimulai oleh bagian ini.
+    pub fn heading(self, platform: &Platform, text: &Strings) -> Option<&'static str> {
+        let group = self.group(text);
+        let before = platform.sections().take_while(|section| *section != self);
+        let continued = before.last().is_some_and(|last| last.group(text) == group);
+        (!continued).then_some(group)
+    }
+
+    /// Yang diperlihatkan notch selama bagian ini tampil, sampai salah satu pengaturannya diubah.
+    pub fn preview(self) -> Option<Preview> {
+        match self {
+            Self::General | Self::Behavior | Self::Hud | Self::About => None,
+            _ => Some(Preview::Open),
+        }
+    }
+}
+
+/// Keluarga font yang terpasang.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Family {
+    pub name: String,
+    /// Punya huruf Mandarin, yaitu semua huruf di `HAN`.
+    pub han: bool,
+}
+
+/// Huruf yang ada di font Mandarin. Font Jepang dan Korea hanya punya bentuk tradisionalnya.
+pub const HAN: [char; 2] = ['们', '这'];
+
+/// Kalender atau daftar pengingat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CalendarList {
+    pub id: String,
+    pub title: String,
+    pub reminders: bool,
+}
+
+/// Izin yang diberikan pengguna di pengaturan sistemnya.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Access {
+    Accessibility,
+    Calendar,
+    Reminders,
+}
+
+/// Keadaan komputer yang ikut tampil di jendela pengaturan.
+#[derive(Clone, Debug)]
+pub struct Facts {
+    pub platform: &'static Platform,
+    /// ID dan nama setiap layar.
+    pub displays: Vec<(String, String)>,
+    /// Aplikasi ini terbuka sendiri saat login.
+    pub login: bool,
+    pub families: Rc<[Family]>,
+    /// Layanan berbagi untuk `Settings::share_service`.
+    pub services: Vec<String>,
+    pub calendars: Vec<CalendarList>,
+    /// Izin yang ditolak pengguna.
+    pub denied: Vec<Access>,
+}
+
+impl Facts {
+    pub fn new(platform: &'static Platform) -> Self {
+        Self {
+            platform,
+            displays: Vec::new(),
+            login: false,
+            families: Rc::default(),
+            services: Vec::new(),
+            calendars: Vec::new(),
+            denied: Vec::new(),
+        }
+    }
+}
+
+/// Yang diminta pengguna di jendela pengaturan.
+pub enum Request {
+    Change(Box<dyn FnOnce(&mut Settings)>),
+    /// Membuka aplikasi saat login, yang tidak disimpan di file pengaturan.
+    Login(bool),
+    /// Membuka halaman izin itu di pengaturan sistem.
+    Permit(Access),
+    Visit(&'static str),
+    Close,
+}
+
+/// Mengubah sebuah pengaturan.
+pub type Set<T> = Rc<dyn Fn(&mut Settings, T)>;
+
+/// Satu pilihan di popup.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Item {
+    pub title: String,
+    /// Ditulis dengan huruf ini.
+    pub typeface: Typeface,
+    /// Judul kelompok yang dimulai pilihan ini.
+    pub heading: Option<&'static str>,
+}
+
+impl Item {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum Control {
+    Switch(bool, Set<bool>),
+    Login(bool),
+    Popup {
+        items: Rc<[Item]>,
+        selected: usize,
+        set: Set<usize>,
+    },
+    Slider(Number, f64),
+    Color(Color, Set<Color>),
+    /// Pintasan keyboard, dan tulisannya sekarang.
+    Shortcut(ShortcutAction, String),
+    /// Tombol yang membuka halaman izinnya.
+    Permit(Access, &'static str),
+    /// Tulisan yang membuka sebuah alamat.
+    Link(&'static str),
+    /// Tulisan yang tidak bisa diubah.
+    Fact(String),
+    /// Nama barisnya adalah keterangan untuk baris di atasnya.
+    Hint,
+    /// Ikon aplikasi.
+    Icon,
+}
+
+#[derive(Clone)]
+pub struct Row {
+    pub title: String,
+    pub control: Control,
+    /// Mengubahnya ada pengaruhnya, dengan pengaturan lain seperti sekarang.
+    pub applies: bool,
+    /// Keadaan notch yang memperlihatkan hasilnya. `None` bila tidak terlihat di notch, atau terlihat
+    /// di kedua keadaan.
+    pub preview: Option<Preview>,
+}
+
+impl Row {
+    fn when(&mut self, applies: bool) -> &mut Self {
+        self.applies = applies;
+        self
+    }
+
+    fn shown(&mut self, preview: Option<Preview>) -> &mut Self {
+        self.preview = preview;
+        self
+    }
+
+    /// Kontrolnya bisa diklik sekarang.
+    pub fn is_usable(&self) -> bool {
+        let fixed = matches!(
+            self.control,
+            Control::Fact(_) | Control::Hint | Control::Icon
+        );
+        self.applies && !fixed
+    }
+
+    /// Barisnya sama, mungkin dengan nilai yang berbeda. Kontrolnya cukup diperbarui di tempat.
+    pub fn continues(&self, old: &Self) -> bool {
+        let same_kind = match (&self.control, &old.control) {
+            (Control::Popup { items, .. }, Control::Popup { items: old, .. }) => items == old,
+            (Control::Fact(text), Control::Fact(old)) => text == old,
+            (now, old) => std::mem::discriminant(now) == std::mem::discriminant(old),
+        };
+        same_kind && self.title == old.title
+    }
+
+    // Permintaan saat kontrolnya dipakai. `None` bila tidak ada yang berubah.
+
+    /// Saklarnya dibalik, atau tombolnya ditekan.
+    pub fn pressed(&self) -> Option<Request> {
+        match &self.control {
+            Control::Switch(on, set) => {
+                let (on, set) = (!on, Rc::clone(set));
+                Some(change(move |settings| set(settings, on)))
+            }
+            Control::Login(on) => Some(Request::Login(!on)),
+            Control::Permit(access, _) => Some(Request::Permit(*access)),
+            Control::Link(address) => Some(Request::Visit(address)),
+            _ => None,
+        }
+    }
+
+    pub fn chosen(&self, index: usize) -> Option<Request> {
+        let Control::Popup { selected, set, .. } = &self.control else {
+            return None;
+        };
+        let set = Rc::clone(set);
+        (index != *selected).then(|| change(move |settings| set(settings, index)))
+    }
+
+    pub fn slid(&self, value: f64) -> Option<Request> {
+        let Control::Slider(number, old) = self.control else {
+            return None;
+        };
+        let value = number.snapped(value);
+        (value != old).then(|| change(move |settings| *number.of(settings) = value))
+    }
+
+    pub fn colored(&self, color: Color) -> Option<Request> {
+        let Control::Color(old, set) = &self.control else {
+            return None;
+        };
+        let set = Rc::clone(set);
+        (color != *old).then(|| change(move |settings| set(settings, color)))
+    }
+
+    pub fn recorded(&self, shortcut: Shortcut) -> Option<Request> {
+        let Control::Shortcut(action, _) = self.control else {
+            return None;
+        };
+        Some(change(move |settings| {
+            settings.shortcuts[action as usize] = shortcut;
+        }))
+    }
+}
+
+fn change(change: impl FnOnce(&mut Settings) + 'static) -> Request {
+    Request::Change(Box::new(change))
+}
+
+/// Semua kelompok, dari atas ke bawah. Kelompok yang kosong tidak ada di sini.
+#[derive(Default)]
+pub struct Form {
+    pub groups: Vec<(&'static str, Vec<Row>)>,
+}
+
+impl Form {
+    pub fn new(section: Section, settings: &Settings, facts: &Facts) -> Self {
+        let mut builder = Builder {
+            form: Self::default(),
+            text: settings.language.strings(),
+            settings,
+            facts,
+        };
+        match section {
+            Section::General => builder.general(),
+            Section::Behavior => builder.behavior(),
+            Section::Appearance => builder.appearance(),
+            Section::Player => builder.player(),
+            Section::Lyrics => builder.lyrics(),
+            Section::Hud => builder.hud(),
+            Section::Battery => builder.battery(),
+            Section::Shelf => builder.shelf(),
+            Section::Calendar => builder.calendar(),
+            Section::Mirror => {
+                builder.group(builder.text.mirror);
+                builder.toggles(&[Toggle::Mirror, Toggle::RoundMirror]);
+            }
+            Section::About => builder.about(),
+        }
+        let mut form = builder.form;
+        form.groups.retain(|(_, rows)| !rows.is_empty());
+        form
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.groups.iter().flat_map(|(_, rows)| rows)
+    }
+
+    /// Semua barisnya masih sama, jadi tidak perlu disusun ulang.
+    pub fn continues(&self, old: &Self) -> bool {
+        let titles = |form: &Self| -> Vec<(&str, usize)> {
+            let groups = form.groups.iter();
+            groups.map(|(title, rows)| (*title, rows.len())).collect()
+        };
+        titles(self) == titles(old)
+            && (self.rows().zip(old.rows())).all(|(now, old)| now.continues(old))
+    }
+}
+
+struct Builder<'a> {
+    form: Form,
+    text: &'static Strings,
+    settings: &'a Settings,
+    facts: &'a Facts,
+}
+
+impl Builder<'_> {
+    /// Baris-baris berikutnya masuk ke kelompok ini.
+    fn group(&mut self, title: &'static str) {
+        self.form.groups.push((title, Vec::new()));
+    }
+
+    fn add(&mut self, title: impl Into<String>, control: Control) -> &mut Row {
+        if self.form.groups.is_empty() {
+            self.group("");
+        }
+        let (_, rows) = self.form.groups.last_mut().expect("baru saja dibuat");
+        rows.push(Row {
+            title: title.into(),
+            control,
+            applies: true,
+            preview: None,
+        });
+        rows.last_mut().expect("baru saja ditambahkan")
+    }
+
+    fn toggle(&mut self, toggle: Toggle) {
+        if self.facts.platform.no_toggles.contains(&toggle) {
+            return;
+        }
+        let on = *toggle.of(&mut self.settings.clone());
+        let set = Rc::new(move |settings: &mut Settings, on| *toggle.of(settings) = on);
+        let applies = toggle.applies(self.settings);
+        self.add(self.text.toggles[toggle as usize], Control::Switch(on, set))
+            .when(applies)
+            .shown(toggle.preview());
+    }
+
+    fn toggles(&mut self, toggles: &[Toggle]) {
+        for toggle in toggles {
+            self.toggle(*toggle);
+        }
+    }
+
+    fn number(&mut self, number: Number) {
+        if self.facts.platform.no_numbers.contains(&number) {
+            return;
+        }
+        let value = *number.of(&mut self.settings.clone());
+        let applies = number.applies(self.settings);
+        self.add(
+            self.text.numbers[number as usize],
+            Control::Slider(number, value),
+        )
+        .when(applies)
+        .shown(number.preview());
+    }
+
+    /// Popup yang isinya ditentukan di sini.
+    fn popup(
+        &mut self,
+        title: impl Into<String>,
+        items: impl IntoIterator<Item = Item>,
+        selected: usize,
+        set: impl Fn(&mut Settings, usize) + 'static,
+    ) -> &mut Row {
+        let control = Control::Popup {
+            items: items.into_iter().collect(),
+            selected,
+            set: Rc::new(set),
+        };
+        self.add(title, control)
+    }
+
+    /// Popup untuk pengaturan di `Choice`.
+    fn choice(&mut self, choice: Choice) {
+        if self.facts.platform.no_choices.contains(&choice) {
+            return;
+        }
+        let names = choice.names(self.text).into_iter().map(Item::new);
+        let selected = choice.get(self.settings);
+        let applies = choice.applies(self.settings);
+        let title = self.text.choices[choice as usize];
+        self.popup(title, names, selected, move |settings, index| {
+            choice.set(settings, index);
+        })
+        .when(applies)
+        .shown(choice.preview());
+    }
+
+    fn color(&mut self, title: &str, color: Color, set: fn(&mut Settings, Color)) -> &mut Row {
+        self.add(title, Control::Color(color, Rc::new(set)))
+    }
+
+    fn hint(&mut self, text: &str) {
+        self.add(text, Control::Hint);
+    }
+
+    fn general(&mut self) {
+        let (text, facts, settings) = (self.text, self.facts, self.settings);
+        self.group(text.groups.app);
+        let names = LANGUAGE_NAMES.map(Item::new);
+        let selected = index(&Language::ALL, settings.language);
+        self.popup(text.language, names, selected, |settings, index| {
+            settings.language = Language::ALL[index];
+        });
+        self.toggle(Toggle::MenuIcon);
+        self.add(text.login, Control::Login(facts.login));
+
+        self.group(text.display);
+        let ids: Vec<Option<String>> = [None]
+            .into_iter()
+            .chain(facts.displays.iter().map(|(id, _)| Some(id.clone())))
+            .collect();
+        let names = facts.displays.iter().map(|(_, name)| name.as_str());
+        let items = [text.automatic].into_iter().chain(names).map(Item::new);
+        // Layar yang sedang dicabut tetap tersimpan, dan sementara itu dipilihkan otomatis.
+        let selected = index(&ids, settings.display.clone());
+        self.popup(text.shown_on, items, selected, move |settings, index| {
+            settings.display = ids[index].clone();
+        })
+        .when(!settings.all_displays);
+        self.toggles(&[Toggle::AllDisplays, Toggle::SwitchDisplay]);
+
+        self.group(text.groups.closed_size);
+        self.choice(Choice::NotchHeight);
+        if settings.notch_height == Height::Custom {
+            self.number(Number::CustomHeight);
+        }
+        self.choice(Choice::PlainHeight);
+        if settings.plain_height == Height::Custom {
+            self.number(Number::CustomPlainHeight);
+        }
+
+        self.group(text.groups.hiding);
+        self.choice(Choice::Fullscreen);
+        self.toggles(&[Toggle::HideInRecordings, Toggle::LockScreen]);
+    }
+
+    fn behavior(&mut self) {
+        let text = self.text;
+        self.group(text.groups.opening);
+        self.toggle(Toggle::OpenOnHover);
+        self.number(Number::HoverDelay);
+        self.toggles(&[Toggle::Haptics, Toggle::RememberTab]);
+
+        self.group(text.groups.scrolling);
+        self.toggles(&[Toggle::Gestures, Toggle::CloseGesture]);
+        self.number(Number::GestureDistance);
+
+        if !self.facts.platform.shortcuts {
+            return;
+        }
+        self.group(text.groups.shortcuts);
+        for action in ShortcutAction::ALL {
+            let shortcut = self.settings.shortcuts.get(action as usize);
+            let signs = self.facts.platform.modifiers;
+            let name = shortcut.and_then(|shortcut| shortcut.describe(signs));
+            let name = name.unwrap_or_else(|| text.no_shortcut.to_string());
+            self.add(
+                text.shortcuts[action as usize],
+                Control::Shortcut(action, name),
+            );
+        }
+    }
+
+    fn appearance(&mut self) {
+        let (text, settings) = (self.text, self.settings);
+        self.group(text.groups.open_notch);
+        self.toggles(&[
+            Toggle::AlwaysTabs,
+            Toggle::Gear,
+            Toggle::BigCorners,
+            Toggle::Shadow,
+        ]);
+
+        self.group(text.groups.closed_notch);
+        self.toggles(&[Toggle::ColoredBars, Toggle::Face]);
+
+        self.group(text.groups.colors);
+        self.choice(Choice::SliderColor);
+        // Warna aksen juga dipakai HUD.
+        let applies =
+            settings.slider_color == SliderColor::Accent || settings.hud && settings.hud_accent;
+        let names = text.accent_choices.map(Item::new);
+        let selected = settings.accent.is_some().into();
+        self.popup(text.accent, names, selected, |settings, index| {
+            settings.accent = (index == 1).then(|| settings.accent.unwrap_or(FIRST_ACCENT));
+        })
+        .when(applies)
+        .shown(Some(Preview::Open));
+        if let Some(accent) = settings.accent {
+            self.color(text.accent_color, accent, |settings, color| {
+                settings.accent = Some(color);
+            })
+            .when(applies)
+            .shown(Some(Preview::Open));
+        }
+    }
+
+    fn player(&mut self) {
+        let (text, settings) = (self.text, self.settings);
+        self.group(text.groups.source);
+        self.source();
+
+        self.group(text.groups.closed_notch);
+        self.toggle(Toggle::ClosedSong);
+        self.number(Number::PauseDelay);
+        self.toggle(Toggle::Peek);
+        self.choice(Choice::PeekStyle);
+
+        self.group(text.groups.open_notch);
+        self.toggles(&[Toggle::Glow, Toggle::Tint]);
+
+        self.group(text.groups.buttons);
+        let missing = self.facts.platform.no_controls;
+        let (controls, names): (Vec<_>, Vec<_>) = super::Control::ALL
+            .into_iter()
+            .zip(text.controls)
+            .filter(|(control, _)| !missing.contains(control))
+            .unzip();
+        for (slot, control) in settings.controls.into_iter().enumerate() {
+            let title = format!("{} {}", text.slot, slot + 1);
+            let selected = index(&controls, control);
+            let (items, controls) = (names.iter().copied().map(Item::new), controls.clone());
+            self.popup(title, items, selected, move |settings, index| {
+                settings.controls[slot] = controls[index];
+            })
+            .shown(Some(Preview::Open));
+        }
+    }
+
+    fn source(&mut self) {
+        let text = self.text;
+        let missing = self.facts.platform.no_sources;
+        let names = Choice::Source.names(text);
+        let (sources, names): (Vec<_>, Vec<_>) = Source::ALL
+            .into_iter()
+            .zip(names)
+            .filter(|(source, _)| !missing.contains(source))
+            .unzip();
+        let selected = index(&sources, self.settings.source);
+        let title = text.choices[Choice::Source as usize];
+        let items = names.into_iter().map(Item::new);
+        self.popup(title, items, selected, move |settings, index| {
+            settings.source = sources[index];
+        });
+        if self.settings.source == Source::YoutubeMusic {
+            self.hint(text.youtube_hint);
+        }
+    }
+
+    fn lyrics(&mut self) {
+        let (text, settings) = (self.text, self.settings);
+        self.group(text.groups.closed_notch);
+        self.toggle(Toggle::ClosedLyrics);
+        self.choice(Choice::ClosedPlace);
+        // Di samping notch selalu ada satu baris berikutnya.
+        let below = settings.closed_place == PeekStyle::Below;
+        self.lines(settings.closed_next_lines, |settings, lines| {
+            settings.closed_next_lines = lines;
+        })
+        .when(settings.shows_closed_lyrics() && below)
+        .shown(Some(Preview::Closed));
+        self.number(Number::ClosedFontSize);
+
+        let floats = !self.facts.platform.no_toggles.contains(&Toggle::Overlay);
+        self.group(text.groups.open_notch);
+        self.lines(settings.next_lines, |settings, lines| {
+            settings.next_lines = lines;
+        })
+        .shown((!settings.overlay).then_some(Preview::Open));
+        if floats {
+            self.hint(text.next_lines_hint);
+        }
+        self.number(Number::FontSize);
+
+        if floats {
+            self.group(text.overlay);
+            self.toggle(Toggle::Overlay);
+            self.hint(text.overlay_hint);
+            self.number(Number::OverlayFontSize);
+            self.number(Number::OverlayBackdrop);
+        }
+
+        self.group(text.groups.letters);
+        self.font();
+        self.choice(Choice::Weight);
+
+        self.group(text.groups.lines);
+        self.choice(Choice::Roll);
+        self.toggle(Toggle::SmallerNext);
+
+        let translates = self.facts.platform.translates;
+        self.group(if translates {
+            text.groups.words
+        } else {
+            "Pinyin"
+        });
+        self.toggle(Toggle::Pinyin);
+        if translates {
+            let selected = index(&Meaning::ALL, settings.meaning);
+            let names = text.meaning_choices.map(Item::new);
+            self.popup(text.meaning, names, selected, |settings, index| {
+                settings.meaning = Meaning::ALL[index];
+            });
+        }
+
+        self.group(text.groups.colors);
+        self.color(text.text_color, settings.text_color, |settings, color| {
+            settings.text_color = color;
+        });
+        self.color(
+            text.pinyin_color,
+            settings.pinyin_color,
+            |settings, color| settings.pinyin_color = color,
+        )
+        .when(settings.pinyin);
+        if translates {
+            self.color(
+                text.meaning_color,
+                settings.meaning_color,
+                |settings, color| settings.meaning_color = color,
+            )
+            .when(settings.meaning != Meaning::Off);
+        }
+    }
+
+    /// Banyaknya baris berikutnya yang ikut tampil.
+    fn lines(&mut self, lines: usize, set: fn(&mut Settings, usize)) -> &mut Row {
+        let items = self.text.next_lines_choices.map(Item::new);
+        self.popup(self.text.next_lines, items, lines, set)
+    }
+
+    /// Font yang punya huruf Mandarin lebih dulu. Setiap nama ditulis dengan font-nya sendiri.
+    fn font(&mut self) {
+        let text = &self.text.fonts;
+        let mut items = vec![Item::new(text.default)];
+        let mut names = vec![None];
+        for (han, heading) in [(true, text.chinese), (false, text.other)] {
+            let families = self.facts.families.iter();
+            let families = families.filter(|family| family.han == han);
+            for (index, family) in families.enumerate() {
+                names.push(Some(family.name.clone()));
+                items.push(Item {
+                    title: family.name.clone(),
+                    typeface: Typeface {
+                        family: Some(family.name.clone()),
+                        weight: Weight::Regular,
+                    },
+                    heading: (index == 0).then_some(heading),
+                });
+            }
+        }
+        // Font yang sudah dihapus diganti dengan font bawaannya.
+        let selected = index(&names, self.settings.font.clone());
+        self.popup(text.title, items, selected, move |settings, index| {
+            settings.font = names[index].clone();
+        });
+        self.hint(text.hint);
+    }
+
+    fn hud(&mut self) {
+        let text = self.text;
+        self.group("HUD");
+        self.toggle(Toggle::Hud);
+        if self.settings.hud {
+            self.permit(Access::Accessibility, text.accessibility_denied);
+        }
+        self.choice(Choice::OptionKey);
+
+        self.group(text.appearance);
+        self.toggles(&[Toggle::HudGradient, Toggle::HudGlow, Toggle::HudAccent]);
+
+        self.group(text.groups.closed_notch);
+        self.choice(Choice::HudStyle);
+        self.toggle(Toggle::HudPercentage);
+
+        self.group(text.groups.open_notch);
+        self.toggles(&[Toggle::HudOpen, Toggle::HudOpenPercentage]);
+    }
+
+    /// Tombol ke halaman izinnya, bila izinnya ditolak.
+    fn permit(&mut self, access: Access, title: &str) -> bool {
+        let denied = self.facts.denied.contains(&access);
+        if denied {
+            let button = Control::Permit(access, self.text.open_system_settings);
+            self.add(title, button);
+        }
+        denied
+    }
+
+    fn battery(&mut self) {
+        self.group(self.text.groups.open_notch);
+        self.toggles(&[
+            Toggle::Battery,
+            Toggle::BatteryPercentage,
+            Toggle::PowerIcons,
+        ]);
+        self.group(self.text.groups.closed_notch);
+        self.toggle(Toggle::PowerNotices);
+    }
+
+    fn shelf(&mut self) {
+        let text = self.text;
+        self.group(text.tabs[1]);
+        self.toggles(&[Toggle::Shelf, Toggle::OpenShelf, Toggle::WideDrop]);
+
+        self.group(text.groups.files);
+        self.toggles(&[Toggle::CopyOnDrag, Toggle::RemoveAfterDrag]);
+        let services = self.facts.services.clone();
+        if services.is_empty() {
+            return;
+        }
+        let chosen = index(&services, self.settings.share_service.clone());
+        // Nama kosong berarti menu Bagikan.
+        let names = services.iter().map(|name| match name.as_str() {
+            "" => text.share_menu,
+            name => name,
+        });
+        let items: Vec<_> = names.map(Item::new).collect();
+        self.popup(text.share_service, items, chosen, move |settings, index| {
+            settings.share_service = services[index].clone();
+        });
+    }
+
+    fn calendar(&mut self) {
+        let (text, settings) = (self.text, self.settings);
+        self.group(text.calendar);
+        self.toggles(&[
+            Toggle::Calendar,
+            Toggle::HideCompleted,
+            Toggle::HideAllDay,
+            Toggle::FullTitles,
+            Toggle::ScrollToNext,
+        ]);
+        if !settings.calendar {
+            return;
+        }
+        for (reminders, title, access, denied) in [
+            (
+                false,
+                text.calendars,
+                Access::Calendar,
+                text.calendar_denied,
+            ),
+            (
+                true,
+                text.reminder_lists,
+                Access::Reminders,
+                text.reminders_denied,
+            ),
+        ] {
+            self.group(title);
+            if self.permit(access, denied) {
+                continue;
+            }
+            let lists = self.facts.calendars.iter();
+            for list in lists.filter(|list| list.reminders == reminders) {
+                let id = list.id.clone();
+                let shown = !settings.hidden_calendars.contains(&id);
+                let set = Rc::new(move |settings: &mut Settings, on: bool| {
+                    settings.hidden_calendars.retain(|hidden| *hidden != id);
+                    if !on {
+                        settings.hidden_calendars.push(id.clone());
+                    }
+                });
+                self.add(list.title.as_str(), Control::Switch(shown, set));
+            }
+        }
+    }
+
+    fn about(&mut self) {
+        let text = self.text;
+        self.add("", Control::Icon);
+        self.add(text.app_name, Control::Fact("Notch Tail".to_string()));
+        self.add(text.version, Control::Fact(update::version_name()));
+        self.toggle(Toggle::AutoUpdate);
+        self.add(text.created_by, Control::Link(AUTHOR_URL));
+        self.add(text.license, Control::Fact("GPL-3.0".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> Facts {
+        let family = |name: &str, han| Family {
+            name: name.to_string(),
+            han,
+        };
+        let list = |id: &str, reminders| CalendarList {
+            id: id.to_string(),
+            title: id.to_string(),
+            reminders,
+        };
+        let displays = ["1", "2"].map(|name| (name.to_string(), format!("Layar {name}")));
+        Facts {
+            displays: displays.into(),
+            families: [
+                family("Arial", false),
+                family("KaiTi", true),
+                family("SimSun", true),
+            ]
+            .into(),
+            services: vec!["AirDrop".into(), "Mail".into(), String::new()],
+            calendars: vec![list("kerja", false), list("belanja", true)],
+            ..Facts::new(&Platform::COMPLETE)
+        }
+    }
+
+    /// Semua baris yang hanya tampil bila pengaturan lain dinyalakan ikut tampil.
+    fn everything() -> Settings {
+        Settings {
+            accent: Some(Color(1, 2, 3)),
+            slider_color: SliderColor::Accent,
+            notch_height: Height::Custom,
+            plain_height: Height::Custom,
+            hud: true,
+            calendar: true,
+            ..Settings::default()
+        }
+    }
+
+    fn rows(section: Section, settings: &Settings, facts: &Facts) -> Vec<Row> {
+        let form = Form::new(section, settings, facts);
+        form.groups.into_iter().flat_map(|(_, rows)| rows).collect()
+    }
+
+    fn named<'a>(rows: &'a [Row], title: &str) -> &'a Row {
+        rows.iter().find(|row| row.title == title).expect(title)
+    }
+
+    /// Setiap kontrol mengubah pengaturan yang ditampilkannya sendiri, dan nilainya selalu valid.
+    #[test]
+    fn every_control_shows_what_it_changed() {
+        let (settings, facts) = (everything(), facts());
+        for section in Section::ALL {
+            for (index, row) in rows(section, &settings, &facts).into_iter().enumerate() {
+                let name = format!("{section:?}: {}", row.title);
+                let after = |request: Option<Request>| {
+                    let Some(Request::Change(change)) = request else {
+                        panic!("{name} tidak mengubah apa-apa");
+                    };
+                    let mut changed = settings.clone();
+                    change(&mut changed);
+                    let mut valid = changed.clone();
+                    valid.clamp();
+                    assert_eq!(valid, changed, "{name}");
+                    // Yang muncul atau hilang karenanya selalu di bawahnya.
+                    let mut rows = rows(section, &changed, &facts);
+                    rows.swap_remove(index).control
+                };
+                match &row.control {
+                    Control::Switch(on, _) => {
+                        let now = after(row.pressed());
+                        assert!(
+                            matches!(now, Control::Switch(now, _) if now != *on),
+                            "{name}"
+                        );
+                    }
+                    Control::Popup {
+                        items, selected, ..
+                    } => {
+                        for choice in (0..items.len()).filter(|choice| choice != selected) {
+                            let Control::Popup { selected, .. } = after(row.chosen(choice)) else {
+                                panic!("{name}");
+                            };
+                            assert_eq!(selected, choice, "{name}");
+                        }
+                        assert!(row.chosen(*selected).is_none(), "{name}");
+                    }
+                    Control::Slider(number, value) => {
+                        let (min, max, _) = number.range();
+                        for end in [min, max].into_iter().filter(|end| end != value) {
+                            let now = after(row.slid(end));
+                            assert!(
+                                matches!(now, Control::Slider(_, now) if now == end),
+                                "{name}"
+                            );
+                        }
+                    }
+                    Control::Color(..) => {
+                        let other = Color(9, 8, 7);
+                        let now = after(row.colored(other));
+                        assert!(
+                            matches!(now, Control::Color(now, _) if now == other),
+                            "{name}"
+                        );
+                    }
+                    Control::Shortcut(..) => {
+                        let now = after(row.recorded(Shortcut {
+                            key: Some(1),
+                            control: true,
+                            name: "S".into(),
+                            ..Shortcut::default()
+                        }));
+                        assert!(
+                            matches!(&now, Control::Shortcut(_, text) if text == "⌃S"),
+                            "{name}"
+                        );
+                    }
+                    Control::Login(_) | Control::Link(_) | Control::Permit(..) => {
+                        assert!(row.pressed().is_some(), "{name}");
+                    }
+                    Control::Fact(_) | Control::Hint | Control::Icon => {
+                        assert!(!row.is_usable(), "{name}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Pengaturan yang ditambahkan tanpa barisnya tidak bisa diubah siapa pun.
+    #[test]
+    fn every_setting_has_a_row() {
+        let (settings, facts) = (everything(), facts());
+        let text = settings.language.strings();
+        let titles: Vec<String> = Section::ALL
+            .into_iter()
+            .flat_map(|section| rows(section, &settings, &facts))
+            .map(|row| row.title)
+            .collect();
+        let count = |title: &str| titles.iter().filter(|found| *found == title).count();
+        for title in text
+            .toggles
+            .iter()
+            .chain(&text.choices)
+            .chain(&text.numbers)
+        {
+            let all = text
+                .toggles
+                .iter()
+                .chain(&text.choices)
+                .chain(&text.numbers);
+            let wanted = all.filter(|same| *same == title).count();
+            assert_eq!(count(title), wanted, "{title}");
+        }
+    }
+
+    #[test]
+    fn what_a_platform_lacks_is_not_shown() {
+        static PLATFORM: Platform = Platform {
+            no_sections: &[Section::Hud, Section::Battery],
+            no_toggles: &[Toggle::Overlay, Toggle::MenuIcon],
+            no_sources: &[Source::Spotify, Source::AppleMusic],
+            no_controls: &[super::super::Control::Favorite],
+            translates: false,
+            shortcuts: false,
+            ..Platform::COMPLETE
+        };
+        let facts = Facts {
+            platform: &PLATFORM,
+            ..facts()
+        };
+        let settings = Settings {
+            source: Source::NowPlaying,
+            ..Settings::default()
+        };
+        let text = settings.language.strings();
+        let has = |section, title: &str| {
+            let rows = rows(section, &settings, &facts);
+            rows.iter().any(|row| row.title == title)
+        };
+        assert!(!has(
+            Section::Lyrics,
+            text.toggles[Toggle::Overlay as usize]
+        ));
+        assert!(!has(Section::Lyrics, text.overlay_hint));
+        assert!(!has(Section::Lyrics, text.meaning));
+        assert!(!has(Section::Behavior, text.shortcuts[0]));
+        assert!(has(Section::Lyrics, text.next_lines));
+        let player = rows(Section::Player, &settings, &facts);
+        let source = named(&player, text.choices[Choice::Source as usize]);
+        let Control::Popup {
+            items, selected, ..
+        } = &source.control
+        else {
+            panic!("bukan popup");
+        };
+        assert_eq!((items.len(), *selected), (2, 1));
+        assert_eq!(items[1].title, text.any_app);
+
+        // Kelompoknya tetap berjudul walaupun bagian pertamanya tidak ada.
+        let headings: Vec<_> = PLATFORM
+            .sections()
+            .filter_map(|section| section.heading(&PLATFORM, text))
+            .collect();
+        let groups = &text.groups;
+        assert_eq!(headings, [groups.app, groups.music, groups.features, ""]);
+    }
+
+    #[test]
+    fn chinese_fonts_come_first() {
+        let rows = rows(Section::Lyrics, &Settings::default(), &facts());
+        let text = &Language::Indonesian.strings().fonts;
+        let Control::Popup { items, .. } = &named(&rows, text.title).control else {
+            panic!("bukan popup");
+        };
+        let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, [text.default, "KaiTi", "SimSun", "Arial"]);
+        let headings = items.iter().filter_map(|item| item.heading);
+        assert!(headings.eq([text.chinese, text.other]));
+    }
+
+    #[test]
+    fn settings_without_any_effect_are_disabled() {
+        let (text, facts) = (Language::Indonesian.strings(), facts());
+        let applies = |settings: &Settings, title: &str| {
+            named(&rows(Section::Lyrics, settings, &facts), title).applies
+        };
+        let mut settings = Settings::default();
+        assert!(applies(&settings, text.next_lines));
+        settings.closed_place = PeekStyle::Beside;
+        assert!(!applies(&settings, text.next_lines), "selalu satu baris");
+        assert!(applies(&settings, text.pinyin_color));
+        settings.pinyin = false;
+        assert!(!applies(&settings, text.pinyin_color));
+    }
+
+    #[test]
+    fn denied_permissions_have_a_button() {
+        let facts = Facts {
+            denied: vec![Access::Calendar],
+            ..facts()
+        };
+        let rows = rows(Section::Calendar, &everything(), &facts);
+        let text = Language::Indonesian.strings();
+        let button = named(&rows, text.calendar_denied);
+        assert!(matches!(
+            button.pressed(),
+            Some(Request::Permit(Access::Calendar))
+        ));
+        assert!(rows.iter().all(|row| row.title != "kerja"));
+        assert!(rows.iter().any(|row| row.title == "belanja"));
+    }
+
+    #[test]
+    fn a_form_continues_until_its_rows_change() {
+        let facts = facts();
+        let form = |settings: &Settings, section| Form::new(section, settings, &facts);
+        let old = Settings::default();
+        let mut new = old.clone();
+        new.hover_delay = 0.8;
+        assert!(form(&new, Section::Behavior).continues(&form(&old, Section::Behavior)));
+        new.plain_height = Height::Custom;
+        assert!(!form(&new, Section::General).continues(&form(&old, Section::General)));
+        new.language = Language::English;
+        assert!(!form(&new, Section::Behavior).continues(&form(&old, Section::Behavior)));
+    }
+}

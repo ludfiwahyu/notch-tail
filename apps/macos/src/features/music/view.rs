@@ -19,7 +19,7 @@ use crate::features::music::{Playback, Repeat};
 use crate::notch::geometry::{
     self, Columns, InWindow, OPEN_VOLUME, Point, Rect, Size, split_volume,
 };
-use crate::settings::{Control, Settings, SliderColor};
+use crate::settings::{Control, Settings, SliderColor, accent_color};
 use crate::utils::drawing::medium;
 use notch_tail_core::strings::Strings;
 use notch_tail_core::utils::time;
@@ -127,7 +127,7 @@ impl PlayerView {
         let color = match settings.slider_color {
             SliderColor::White => NSColor::whiteColor(),
             SliderColor::Artwork => self.color.borrow().clone(),
-            SliderColor::Accent => settings.accent_color(),
+            SliderColor::Accent => accent_color(settings),
         };
         self.scrubber.set_style(&color, false, false);
     }

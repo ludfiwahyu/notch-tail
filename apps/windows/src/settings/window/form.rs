@@ -1,8 +1,6 @@
 //! Pembuat isi jendela pengaturan: kelompok berjudul yang berisi baris, dengan nama pengaturan di kiri
 //! dan kontrolnya di kanan.
 
-use std::rc::Rc;
-
 use notch_tail_core::components::switch::{self, KNOB, knob};
 use notch_tail_core::notch::geometry::{Point, Rect};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -11,7 +9,8 @@ use windows::core::Result;
 use crate::components::brush::Brush;
 use crate::components::button::icons;
 use crate::components::card::CORNER_RADIUS;
-use crate::settings::{Color, Preview, Range, Settings, Typeface};
+use crate::settings::Number;
+use crate::settings::page::{Control, Form, Row};
 use crate::utils::drawing::{Canvas, Font, Paint, Text, Writer};
 use crate::utils::palette::Palette;
 
@@ -35,141 +34,28 @@ const HINT: Font = Font::Regular(11.0);
 /// Ukuran huruf di popup, yang bisa ditulis dengan font pilihannya sendiri.
 pub const TEXT_SIZE: f64 = 13.0;
 
-/// Mengubah sebuah pengaturan.
-pub type Set<T> = Rc<dyn Fn(&mut Settings, T)>;
-
-/// Satu pilihan di popup.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Item {
-    pub title: String,
-    /// Ditulis dengan huruf ini.
-    pub typeface: Typeface,
-    /// Judul kelompok yang dimulai pilihan ini.
-    pub heading: Option<&'static str>,
-}
-
-impl Item {
-    pub fn new(title: impl Into<String>) -> Self {
-        Self {
-            title: title.into(),
-            ..Self::default()
+/// Lebar dan tinggi kontrolnya. `text` adalah tulisan di dalamnya.
+fn size(control: &Control, text: Option<&Text>) -> (f64, f64) {
+    match control {
+        Control::Switch(..) | Control::Login(_) => (switch::SIZE.width, switch::SIZE.height),
+        Control::Popup { .. } | Control::Shortcut(..) | Control::Permit(..) => {
+            (CONTROL_WIDTH, CONTROL_HEIGHT)
         }
-    }
-}
-
-#[derive(Clone)]
-pub enum Control {
-    Switch(bool, Set<bool>),
-    /// Membuka aplikasi saat login, yang tidak disimpan di file pengaturan.
-    Login(bool),
-    Popup {
-        items: Rc<[Item]>,
-        selected: usize,
-        set: Set<usize>,
-    },
-    Slider {
-        value: f64,
-        range: Range,
-        describe: fn(f64) -> String,
-        set: Set<f64>,
-    },
-    Color(Color, Set<Color>),
-    /// Tulisan yang membuka sebuah alamat.
-    Link(&'static str),
-    /// Tulisan yang tidak bisa diubah.
-    Fact(String),
-    /// Nama barisnya adalah keterangan untuk baris di atasnya.
-    Hint,
-    /// Ikon aplikasi.
-    Icon,
-}
-
-impl Control {
-    fn size(&self, text: Option<&Text>) -> (f64, f64) {
-        match self {
-            Self::Switch(..) | Self::Login(_) => (switch::SIZE.width, switch::SIZE.height),
-            Self::Popup { .. } => (CONTROL_WIDTH, CONTROL_HEIGHT),
-            Self::Slider { .. } => (SLIDER_WIDTH + PADDING.1 + VALUE_WIDTH, CONTROL_HEIGHT),
-            Self::Color(..) => (COLOR_WIDTH, CONTROL_HEIGHT),
-            Self::Link(_) | Self::Fact(_) => {
-                text.map_or((0.0, 0.0), |text| (text.size.width, text.size.height))
-            }
-            Self::Hint => (0.0, 0.0),
-            Self::Icon => (APP_ICON, APP_ICON),
+        Control::Slider(..) => (SLIDER_WIDTH + PADDING.1 + VALUE_WIDTH, CONTROL_HEIGHT),
+        Control::Color(..) => (COLOR_WIDTH, CONTROL_HEIGHT),
+        Control::Link(_) | Control::Fact(_) => {
+            text.map_or((0.0, 0.0), |text| (text.size.width, text.size.height))
         }
-    }
-
-    fn is_usable(&self) -> bool {
-        !matches!(self, Self::Fact(_) | Self::Hint | Self::Icon)
+        Control::Hint => (0.0, 0.0),
+        Control::Icon => (APP_ICON, APP_ICON),
     }
 }
 
-/// Nilai slider saat kursor berada di `x`, dibulatkan ke kelipatannya.
-pub fn slider_value(control: Rect, (min, max, step): Range, x: f64) -> f64 {
+/// Nilai slider saat kursor berada di `x`.
+pub fn slider_value(control: Rect, number: Number, x: f64) -> f64 {
+    let (min, max, _) = number.range();
     let fraction = ((x - control.x - KNOB / 2.0) / (SLIDER_WIDTH - KNOB)).clamp(0.0, 1.0);
-    snapped(min + fraction * (max - min), (min, max, step))
-}
-
-/// Kelipatan terdekat yang masih di dalam batasnya.
-pub fn snapped(value: f64, (min, max, step): Range) -> f64 {
-    let steps = ((value - min) / step).round();
-    // Kelipatan 0,1 tidak bisa ditulis tepat, jadi sisanya dibuang.
-    let value = ((min + steps * step) * 1e6).round() / 1e6;
-    value.clamp(min, max)
-}
-
-#[derive(Clone)]
-pub struct Row {
-    pub title: String,
-    pub control: Control,
-    /// Mengubahnya ada pengaruhnya, dengan pengaturan lain seperti sekarang.
-    pub applies: bool,
-    /// Keadaan notch yang memperlihatkan hasilnya. `None` bila tidak terlihat di notch, atau terlihat
-    /// di kedua keadaan.
-    pub preview: Option<Preview>,
-}
-
-impl Row {
-    pub fn when(&mut self, applies: bool) -> &mut Self {
-        self.applies = applies;
-        self
-    }
-
-    pub fn shown(&mut self, preview: Preview) -> &mut Self {
-        self.preview = Some(preview);
-        self
-    }
-
-    pub fn is_usable(&self) -> bool {
-        self.applies && self.control.is_usable()
-    }
-}
-
-/// Semua kelompok, dari atas ke bawah.
-#[derive(Default)]
-pub struct Form {
-    pub groups: Vec<(&'static str, Vec<Row>)>,
-}
-
-impl Form {
-    /// Baris-baris berikutnya masuk ke kelompok ini.
-    pub fn group(&mut self, title: &'static str) {
-        self.groups.push((title, Vec::new()));
-    }
-
-    pub fn add(&mut self, title: impl Into<String>, control: Control) -> &mut Row {
-        if self.groups.is_empty() {
-            self.group("");
-        }
-        let (_, rows) = self.groups.last_mut().expect("baru saja dibuat");
-        rows.push(Row {
-            title: title.into(),
-            control,
-            applies: true,
-            preview: None,
-        });
-        rows.last_mut().expect("baru saja ditambahkan")
-    }
+    min + fraction * (max - min)
 }
 
 /// Baris yang sudah punya tempat.
@@ -225,12 +111,18 @@ impl Page {
                 let value = match &row.control {
                     Control::Link(text) => Some(writer.line(short(text), TEXT)?),
                     Control::Fact(text) => Some(writer.line(text, TEXT)?),
-                    Control::Slider {
-                        value, describe, ..
-                    } => Some(writer.line(&describe(*value), TEXT)?),
+                    Control::Slider(number, value) => {
+                        Some(writer.line(&number.describe(*value), TEXT)?)
+                    }
+                    Control::Shortcut(_, text) => {
+                        Some(writer.cut(text, TEXT, CONTROL_WIDTH - 20.0)?)
+                    }
+                    Control::Permit(_, text) => {
+                        Some(writer.cut(text, TEXT, CONTROL_WIDTH - 20.0)?)
+                    }
                     _ => None,
                 };
-                let (wide, high) = row.control.size(value.as_ref());
+                let (wide, high) = size(&row.control, value.as_ref());
                 let room = width - 2.0 * side - if wide > 0.0 { wide + side } else { 0.0 };
                 let font = if hint { HINT } else { TEXT };
                 let title = writer.wrapped(&row.title, font, room)?;
@@ -352,8 +244,17 @@ impl Placed {
                 let arrow = Rect::new(area.x + area.width - 24.0, area.y, 20.0, area.height);
                 tools.icon(icons::DOWN, 9.0, arrow, palette.secondary)?;
             }
-            Control::Slider { value, range, .. } => {
-                let (min, max, _) = *range;
+            Control::Shortcut(..) | Control::Permit(..) => {
+                canvas.rounded(area, CONTROL_RADIUS, palette.control);
+                if hovered {
+                    canvas.rounded(area, CONTROL_RADIUS, palette.hovered);
+                }
+                if let Some(text) = &self.value {
+                    canvas.write_centered(text, area, palette.label);
+                }
+            }
+            Control::Slider(number, value) => {
+                let (min, max, _) = number.range();
                 let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0);
                 let middle = area.y + area.height / 2.0;
                 let track = Rect::new(area.x, middle - TRACK / 2.0, SLIDER_WIDTH, TRACK);

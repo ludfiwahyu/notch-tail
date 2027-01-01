@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use notch_tail_core::notch::geometry::{Point, Rect, Size};
 use windows::core::Result;
 
-use super::form::{Item, TEXT_SIZE, Tools};
+use super::form::{TEXT_SIZE, Tools};
 use crate::components::button::icons;
 use crate::components::card::{self, CORNER_RADIUS};
+use crate::settings::page::Item;
 use crate::utils::drawing::Font;
 
 const ROW: f64 = 26.0;

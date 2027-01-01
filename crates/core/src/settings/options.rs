@@ -1,6 +1,10 @@
 //! Daftar semua pengaturan yang bisa diubah, supaya jendela pengaturan cukup menyebut namanya.
 
 use super::*;
+use crate::strings::Strings;
+
+/// Nama aplikasi di pilihan sumber musik. Yang terakhir di `Source::ALL` adalah `any_app`.
+const SOURCES: [&str; 3] = ["Spotify", "Apple Music", "YouTube Music"];
 
 /// Keadaan notch yang memperlihatkan hasil sebuah pengaturan.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,7 +61,6 @@ pub enum Toggle {
     HudOpenPercentage,
     WideDrop,
     PowerIcons,
-    ClosedNext,
     SmallerNext,
     Overlay,
     AutoUpdate,
@@ -76,6 +79,7 @@ pub enum Choice {
     OptionKey,
     ClosedPlace,
     Roll,
+    Weight,
 }
 
 /// Pengaturan berupa angka.
@@ -93,7 +97,7 @@ pub enum Number {
 }
 
 impl Toggle {
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 48] = [
         Self::ClosedLyrics,
         Self::Pinyin,
         Self::Glow,
@@ -139,7 +143,6 @@ impl Toggle {
         Self::HudOpenPercentage,
         Self::WideDrop,
         Self::PowerIcons,
-        Self::ClosedNext,
         Self::SmallerNext,
         Self::Overlay,
         Self::AutoUpdate,
@@ -192,7 +195,6 @@ impl Toggle {
             Self::HudOpenPercentage => &mut settings.hud_open_percentage,
             Self::WideDrop => &mut settings.wide_drop,
             Self::PowerIcons => &mut settings.power_icons,
-            Self::ClosedNext => &mut settings.closed_next,
             Self::SmallerNext => &mut settings.smaller_next,
             Self::Overlay => &mut settings.overlay,
             Self::AutoUpdate => &mut settings.auto_update,
@@ -203,7 +205,6 @@ impl Toggle {
     pub fn preview(self) -> Option<Preview> {
         match self {
             Self::ClosedLyrics
-            | Self::ClosedNext
             | Self::ClosedSong
             | Self::ColoredBars
             | Self::Face
@@ -221,31 +222,16 @@ impl Toggle {
         }
     }
 
-    /// Hasilnya hanya terlihat di HUD.
-    pub fn is_for_hud(self) -> bool {
-        matches!(
-            self,
-            Self::HudGradient
-                | Self::HudGlow
-                | Self::HudAccent
-                | Self::HudPercentage
-                | Self::HudOpen
-                | Self::HudOpenPercentage
-        )
-    }
-
     /// Mengubahnya ada pengaruhnya, dengan pengaturan lain seperti sekarang.
     pub fn applies(self, settings: &Settings) -> bool {
         match self {
             // Lirik yang melayang tidak tampil di notch.
             Self::ClosedLyrics => !settings.overlay,
-            Self::ClosedNext => {
-                settings.shows_closed_lyrics() && settings.closed_place == PeekStyle::Below
-            }
             Self::SmallerNext => {
                 settings.next_lines > 0
                     || settings.shows_closed_lyrics()
-                        && (settings.closed_next || settings.closed_place == PeekStyle::Beside)
+                        && (settings.closed_next_lines > 0
+                            || settings.closed_place == PeekStyle::Beside)
             }
             Self::BatteryPercentage | Self::PowerIcons => settings.battery,
             Self::OpenShelf
@@ -273,7 +259,7 @@ impl Toggle {
 }
 
 impl Choice {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::NotchHeight,
         Self::PlainHeight,
         Self::Fullscreen,
@@ -284,6 +270,7 @@ impl Choice {
         Self::OptionKey,
         Self::ClosedPlace,
         Self::Roll,
+        Self::Weight,
     ];
 
     /// Letak pilihan sekarang di daftarnya.
@@ -299,6 +286,7 @@ impl Choice {
             Self::OptionKey => index(&OptionKey::ALL, settings.option_key),
             Self::ClosedPlace => index(&PeekStyle::ALL, settings.closed_place),
             Self::Roll => index(&Roll::ALL, settings.roll),
+            Self::Weight => index(&Weight::ALL, settings.weight),
         }
     }
 
@@ -314,6 +302,21 @@ impl Choice {
             Self::OptionKey => settings.option_key = OptionKey::ALL[index],
             Self::ClosedPlace => settings.closed_place = PeekStyle::ALL[index],
             Self::Roll => settings.roll = Roll::ALL[index],
+            Self::Weight => settings.weight = Weight::ALL[index],
+        }
+    }
+
+    /// Nama setiap pilihannya.
+    pub fn names(self, text: &Strings) -> Vec<&'static str> {
+        match self {
+            Self::NotchHeight | Self::PlainHeight => text.height_choices.into(),
+            Self::Fullscreen => text.fullscreen_choices.into(),
+            Self::SliderColor => text.slider_choices.into(),
+            Self::PeekStyle | Self::HudStyle | Self::ClosedPlace => text.peek_choices.into(),
+            Self::Source => SOURCES.into_iter().chain([text.any_app]).collect(),
+            Self::OptionKey => text.option_choices.into(),
+            Self::Roll => text.roll_choices.into(),
+            Self::Weight => text.weight_choices.into(),
         }
     }
 
@@ -336,7 +339,8 @@ impl Choice {
     }
 }
 
-fn index<T: PartialEq>(all: &[T], value: T) -> usize {
+/// Letak `value` di daftarnya, atau yang pertama bila tidak ada.
+pub(super) fn index<T: PartialEq>(all: &[T], value: T) -> usize {
     all.iter().position(|item| *item == value).unwrap_or(0)
 }
 
@@ -390,7 +394,7 @@ impl Number {
     }
 
     /// Nilai terkecil, terbesar, dan kelipatannya.
-    pub fn range(self) -> (f64, f64, f64) {
+    pub fn range(self) -> Range {
         match self {
             Self::HoverDelay => HOVER_DELAYS,
             Self::GestureDistance => (100.0, 300.0, 100.0),
@@ -404,12 +408,53 @@ impl Number {
         }
     }
 
+    /// Kelipatan terdekat yang masih di dalam batasnya.
+    pub fn snapped(self, value: f64) -> f64 {
+        let (min, max, step) = self.range();
+        let steps = ((value - min) / step).round();
+        // Kelipatan 0,1 tidak bisa ditulis tepat, jadi sisanya dibuang.
+        let value = ((min + steps * step) * 1e6).round() / 1e6;
+        value.clamp(min, max)
+    }
+
     pub fn describe(self, value: f64) -> String {
         match self {
             Self::HoverDelay => format!("{value:.1} s"),
             Self::PauseDelay => format!("{value:.0} s"),
             Self::OverlayBackdrop => format!("{value:.0}%"),
             _ => format!("{value:.0} pt"),
+        }
+    }
+}
+
+/// Yang diperlihatkan sebentar di notch setelah pengaturannya diubah.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sample {
+    Title,
+    Level,
+}
+
+impl Settings {
+    /// `None` bila hasil perubahannya sudah terlihat sendiri.
+    pub fn sample_since(&self, old: &Self) -> Option<Sample> {
+        let title = |settings: &Self| (settings.peek, settings.peek_style);
+        let level = |settings: &Self| {
+            let look = [
+                settings.hud_gradient,
+                settings.hud_glow,
+                settings.hud_accent,
+                settings.hud_percentage,
+                settings.hud_open,
+                settings.hud_open_percentage,
+            ];
+            (look, settings.hud_style)
+        };
+        if title(self) != title(old) {
+            Some(Sample::Title)
+        } else if level(self) != level(old) {
+            Some(Sample::Level)
+        } else {
+            None
         }
     }
 }

@@ -3,10 +3,10 @@
 use std::fs;
 use std::time::Duration;
 
-use super::sections::Section;
 use super::*;
 use crate::notch::pictures::{bmp, folder};
-use crate::settings::{Color, Language, MAX_NEXT_LINES};
+use crate::settings::page::Section;
+use crate::settings::{Color, Language, MAX_NEXT_LINES, PLATFORM, defaults};
 use crate::utils::drawing::Writer;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::core::init_mta;
@@ -32,6 +32,7 @@ impl Desk {
             displays: vec![("1".into(), "Layar 1 (1920 × 1080)".into())],
             login: true,
             families: Writer::new().unwrap().families().unwrap().into(),
+            ..Facts::new(&PLATFORM)
         };
         view.know(facts);
         view.refresh(&settings, None, now).unwrap();
@@ -113,17 +114,13 @@ impl Desk {
 fn rows_never_run_into_their_controls() {
     for language in Language::ALL {
         for size in [SMALLEST, WINDOW] {
-            let common = notch_tail_core::settings::Settings {
+            let settings = Settings {
                 accent: Some(Color(1, 2, 3)),
                 language,
-                ..Settings::default().common
-            };
-            let settings = Settings {
-                common,
-                ..Settings::default()
+                ..defaults()
             };
             let mut desk = Desk::new(DARK, size, settings);
-            for section in Section::ALL {
+            for section in PLATFORM.sections() {
                 desk.show(section);
                 desk.view.check_layout();
             }
@@ -133,7 +130,7 @@ fn rows_never_run_into_their_controls() {
 
 #[test]
 fn a_switch_changes_only_when_released_over_it() {
-    let mut desk = Desk::new(DARK, WINDOW, Settings::default());
+    let mut desk = Desk::new(DARK, WINDOW, defaults());
     desk.show(Section::Appearance);
     let text = Language::Indonesian.strings();
     let shadow = desk.control(text.toggles[30]);
@@ -147,7 +144,7 @@ fn a_switch_changes_only_when_released_over_it() {
 
 #[test]
 fn a_slider_follows_the_mouse_to_both_ends() {
-    let mut desk = Desk::new(DARK, WINDOW, Settings::default());
+    let mut desk = Desk::new(DARK, WINDOW, defaults());
     desk.show(Section::Lyrics);
     let slider = desk.control("Ukuran font");
     desk.press(slider);
@@ -166,7 +163,7 @@ fn a_slider_follows_the_mouse_to_both_ends() {
 
 #[test]
 fn a_popup_can_be_used_with_the_mouse() {
-    let mut desk = Desk::new(DARK, WINDOW, Settings::default());
+    let mut desk = Desk::new(DARK, WINDOW, defaults());
     desk.show(Section::Lyrics);
     let popup = desk.control("Baris berikutnya");
     assert!(!desk.click(popup), "daftarnya baru terbuka");
@@ -183,7 +180,7 @@ fn a_popup_can_be_used_with_the_mouse() {
 
 #[test]
 fn a_color_changes_while_it_is_being_picked() {
-    let mut desk = Desk::new(DARK, SMALLEST, Settings::default());
+    let mut desk = Desk::new(DARK, SMALLEST, defaults());
     desk.show(Section::Lyrics);
     let text = Language::Indonesian.strings();
     desk.view.wheel(1_000.0, desk.now);
@@ -219,7 +216,7 @@ fn a_color_changes_while_it_is_being_picked() {
 
 #[test]
 fn everything_can_be_reached_with_the_keyboard() {
-    let mut desk = Desk::new(DARK, SMALLEST, Settings::default());
+    let mut desk = Desk::new(DARK, SMALLEST, defaults());
     for _ in 0..4 {
         desk.key(VK_DOWN);
     }
@@ -258,8 +255,8 @@ fn save_window() {
         ..DARK
     };
     for (name, theme, pixels) in [("gelap", DARK, 1.0), ("terang", light, 1.5)] {
-        for section in Section::ALL {
-            let mut desk = Desk::new(theme, WINDOW, Settings::default());
+        for section in PLATFORM.sections() {
+            let mut desk = Desk::new(theme, WINDOW, defaults());
             desk.show(section);
             desk.save(&format!("pengaturan-{section:?}-{name}"), pixels);
             if section == Section::Lyrics {

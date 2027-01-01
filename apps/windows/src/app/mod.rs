@@ -30,8 +30,9 @@ use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
 use crate::notch::panel::Panel;
 use crate::notch::{Action, Notch, displays};
-use crate::settings::window::{Facts, Preferences, Request};
-use crate::settings::{self, Control, Settings};
+use crate::settings::page::{Facts, Request};
+use crate::settings::window::Preferences;
+use crate::settings::{self, Control, PLATFORM, Settings};
 
 /// Jarak antar pengecekan baris lirik dan kursor.
 const TICK_MS: u32 = 50;
@@ -114,12 +115,11 @@ impl App {
         // SAFETY: jendelanya baru saja dibuat.
         unsafe { SetTimer(Some(window), TICK, TICK_MS, None) };
 
-        let settings_path = settings::path();
-        let mut settings: Settings = settings::load(&settings_path);
-        settings.clamp();
+        let settings = settings::load();
         let platform = Arc::new(music::Windows);
         let cache_dir = settings::cache_dir();
         let (sync, commands) = sync::start(platform, cache_dir.clone());
+        sync.lock().unwrap().source = settings.source;
         let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
         let app = Rc::new(Self {
             me: Rc::clone(&me),
@@ -128,7 +128,7 @@ impl App {
             notch: RefCell::new(Notch::new(panel)?),
             preferences: OnceCell::new(),
             settings: RefCell::new(settings),
-            settings_path,
+            settings_path: settings::path(),
             cache_dir,
             sync,
             commands,
@@ -284,7 +284,7 @@ impl App {
         Facts {
             displays: displays::list(settings.language.strings().display),
             login: self.autostart.is_on(),
-            ..Facts::default()
+            ..Facts::new(&PLATFORM)
         }
     }
 
@@ -300,6 +300,8 @@ impl App {
                     ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL);
                 }
             }
+            // Belum ada fitur di Windows yang membutuhkan izin.
+            Request::Permit(_) => {}
             Request::Close => {
                 if let Some(preferences) = self.preferences.get() {
                     preferences.close();
@@ -495,12 +497,13 @@ impl App {
             let mut settings = self.settings.borrow_mut();
             let old = settings.clone();
             change(&mut settings);
-            settings::save(&*settings, &self.settings_path);
+            settings.save(&self.settings_path);
             (old, settings.clone())
         };
         if old.auto_update != new.auto_update {
             self.updater.set_automatic(new.auto_update);
         }
+        self.sync.lock().unwrap().source = new.source;
         if old.display != new.display {
             self.screens_changed.set(true);
         }

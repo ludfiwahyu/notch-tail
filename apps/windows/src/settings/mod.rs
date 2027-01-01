@@ -1,105 +1,78 @@
-//! Pengaturan khusus Windows, di file yang sama dengan pengaturan semua platform.
+//! Pengaturan di Windows: letak filenya, bawaannya, dan yang belum ada di sini.
 
 pub mod window;
 
 pub use notch_tail_core::settings::*;
 
 use std::env;
-use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use page::{Platform, Section};
 
 const FOLDER: &str = "notch-tail";
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Settings {
-    #[serde(flatten)]
-    pub common: notch_tail_core::settings::Settings,
-    /// Nama layar tempat notch tampil, misalnya `\\.\DISPLAY2`. `None` berarti layar utama.
-    pub display: Option<String>,
-    /// Notch menghilang selama ada aplikasi yang memenuhi layarnya.
-    pub hide_in_fullscreen: bool,
-    /// Baris berikutnya yang ikut tampil di bawah notch yang tertutup. Menggantikan `closed_next`, yang
-    /// hanya bisa menampilkan satu baris.
-    pub closed_next_lines: usize,
-    /// Nama font lirik. `None` berarti font bawaan Windows.
-    pub font: Option<String>,
-    pub weight: Weight,
-}
+pub static PLATFORM: Platform = Platform {
+    no_sections: &[
+        Section::Hud,
+        Section::Battery,
+        Section::Shelf,
+        Section::Calendar,
+        Section::Mirror,
+    ],
+    no_toggles: &[
+        Toggle::MenuIcon,
+        Toggle::AllDisplays,
+        Toggle::SwitchDisplay,
+        Toggle::HideInRecordings,
+        // Aplikasi tidak bisa tampil di layar kunci Windows.
+        Toggle::LockScreen,
+        // Windows tidak punya API untuk menggetarkan trackpad.
+        Toggle::Haptics,
+        Toggle::RememberTab,
+        Toggle::Gestures,
+        Toggle::CloseGesture,
+        Toggle::AlwaysTabs,
+        Toggle::Gear,
+        Toggle::Face,
+        Toggle::Peek,
+        Toggle::Overlay,
+    ],
+    no_choices: &[
+        // Tidak ada layar Windows yang bernotch, dan tidak ada menu bar.
+        Choice::NotchHeight,
+        Choice::PlainHeight,
+        Choice::PeekStyle,
+    ],
+    no_numbers: &[
+        Number::CustomHeight,
+        Number::CustomPlainHeight,
+        Number::GestureDistance,
+    ],
+    // Keduanya terbaca lewat sesi media Windows, seperti pemutar lain.
+    no_sources: &[Source::Spotify, Source::AppleMusic],
+    no_controls: &[Control::Volume, Control::Favorite],
+    // Windows tidak punya penerjemah yang bekerja tanpa internet.
+    translates: false,
+    shortcuts: false,
+    modifiers: ["Ctrl+", "Alt+", "Shift+", "Win+"],
+};
 
-/// Keadaan notch yang memperlihatkan hasil sebuah pengaturan.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Preview {
-    Open,
-    Closed,
-}
-
-/// Tebal huruf lirik.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Weight {
-    Light,
-    /// Huruf Mandarin yang tebal goresannya saling menempel di layar biasa.
-    #[default]
-    Regular,
-    Bold,
-}
-
-impl Weight {
-    pub const ALL: [Self; 3] = [Self::Light, Self::Regular, Self::Bold];
-}
-
-/// Huruf untuk menulis lirik.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Typeface {
-    /// `None` berarti font bawaan Windows.
-    pub family: Option<String>,
-    pub weight: Weight,
-}
-
-impl Settings {
-    /// Nilai yang diedit langsung di file harus tetap muat di jendela notch.
-    pub fn clamp(&mut self) {
-        self.common.clamp();
-        self.closed_next_lines = self.closed_next_lines.min(MAX_NEXT_LINES);
-    }
-
-    /// Huruf untuk lirik, dan huruf untuk pinyin-nya. Banyak font Mandarin menulis nada pinyin selebar
-    /// satu huruf Han, jadi pinyin selalu memakai font bawaan Windows.
-    pub fn typefaces(&self) -> [Typeface; 2] {
-        [self.font.clone(), None].map(|family| Typeface {
-            family,
-            weight: self.weight,
-        })
+/// Bawaan di Windows, yang sebagian berbeda dari platform lain.
+pub fn defaults() -> Settings {
+    Settings {
+        source: Source::NowPlaying,
+        // Notch tidak menutupi permainan dan film.
+        fullscreen: Fullscreen::Always,
+        plain_height: Height::Custom,
+        ..Settings::default()
     }
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            common: notch_tail_core::settings::Settings::default(),
-            display: None,
-            hide_in_fullscreen: true,
-            closed_next_lines: 1,
-            font: None,
-            weight: Weight::default(),
-        }
-    }
-}
-
-impl Deref for Settings {
-    type Target = notch_tail_core::settings::Settings;
-
-    fn deref(&self) -> &Self::Target {
-        &self.common
-    }
-}
-
-impl DerefMut for Settings {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.common
+pub fn load() -> Settings {
+    Settings {
+        // Tersimpan di file dari versi lama, padahal tidak ada penerjemahnya.
+        meaning: Meaning::Off,
+        ..Settings::load(&path(), &defaults())
     }
 }
 
@@ -121,27 +94,34 @@ fn folder(variable: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-
-    #[test]
-    fn windows_settings_survive_a_round_trip() {
-        let mut settings = Settings {
-            display: Some(r"\\.\DISPLAY2".to_string()),
-            hide_in_fullscreen: false,
-            ..Settings::default()
-        };
-        settings.offset_ms = -300;
-        settings.language = Language::English;
-        let name = format!("notch-tail-windows-{}.toml", std::process::id());
-        let path = env::temp_dir().join(name);
-        save(&settings, &path);
-        assert_eq!(load::<Settings>(&path), settings);
-        fs::remove_file(&path).unwrap();
-    }
 
     #[test]
     fn settings_and_cache_are_in_different_folders() {
         assert!(path().ends_with(r"notch-tail\settings.toml"));
         assert!(cache_dir().ends_with(r"notch-tail\cache"));
+    }
+
+    /// Yang tidak tampil di pengaturan tidak bisa dimatikan pengguna.
+    #[test]
+    fn what_is_missing_is_off() {
+        let mut settings = defaults();
+        for toggle in PLATFORM.no_toggles {
+            let harmless = matches!(
+                toggle,
+                // Tidak ada yang membacanya di Windows.
+                Toggle::MenuIcon
+                    | Toggle::SwitchDisplay
+                    | Toggle::Haptics
+                    | Toggle::Gestures
+                    | Toggle::CloseGesture
+                    | Toggle::AlwaysTabs
+                    | Toggle::Gear
+            );
+            assert!(harmless || !*toggle.of(&mut settings), "{toggle:?}");
+        }
+        assert!(!PLATFORM.no_sources.contains(&settings.source));
+        for control in settings.controls {
+            assert!(!PLATFORM.no_controls.contains(&control), "{control:?}");
+        }
     }
 }

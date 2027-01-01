@@ -71,7 +71,11 @@ impl Notch {
             ..
         } = tick;
         let beside = settings.closed_place == PeekStyle::Beside;
-        let next_lines = usize::from(beside || settings.closed_next);
+        let next_lines = if beside {
+            1
+        } else {
+            settings.closed_next_lines
+        };
         let (mut content, progress) = lyrics::now(state, settings, next_lines, still);
         if tick.preview == Some(Preview::Closed) && content.lines.is_empty() {
             content = lyrics::sample(settings, next_lines);

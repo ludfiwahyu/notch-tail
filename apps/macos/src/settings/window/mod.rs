@@ -1,10 +1,9 @@
 //! Jendela pengaturan. Setiap perubahan langsung terlihat di notch.
 //!
-//! File ini mengurus jendela dan sidebar-nya, `sections.rs` isi setiap bagian, dan `form.rs` cara
-//! menggambar kelompok dan barisnya.
+//! File ini mengurus jendela dan sidebar-nya, dan `form.rs` cara menggambar kelompok serta barisnya.
+//! Isi setiap bagian ada di `settings/page.rs` di `core`, sama untuk semua platform.
 
 mod form;
-mod sections;
 
 use std::cell::{Cell, RefCell};
 
@@ -13,18 +12,18 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSButton,
-    NSCellImagePosition, NSColor, NSColorPanel, NSColorSpace, NSColorWell, NSFont,
-    NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSScrollView, NSTextAlignment, NSTextField,
-    NSView, NSVisualEffectMaterial, NSVisualEffectView, NSWindow, NSWindowDelegate,
-    NSWindowStyleMask, NSWindowTitleVisibility,
+    NSCellImagePosition, NSColor, NSColorPanel, NSControl, NSFont, NSFontWeightMedium,
+    NSFontWeightSemibold, NSImage, NSScrollView, NSTextAlignment, NSTextField, NSView,
+    NSVisualEffectMaterial, NSVisualEffectView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use crate::components::container::flipped;
-use crate::features::calendar::{Access, List};
-use crate::settings::{Color, Preview, Settings};
+use crate::settings::page::{Facts, Form, Request, Section};
+use crate::settings::{Language, PLATFORM, Preview, Settings};
 use crate::utils::drawing::{image, symbol};
-use form::{Form, Linked, pin};
+use form::{Linked, pin};
 use notch_tail_core::strings::Strings;
 
 const WINDOW: NSSize = NSSize::new(720.0, 520.0);
@@ -37,108 +36,22 @@ const SIDEBAR_TITLE: f64 = 26.0;
 /// Tinggi title bar, yang isinya menyatu dengan jendela.
 const TITLE_BAR: f64 = 38.0;
 
-/// Bagian jendela pengaturan, dipilih di sidebar.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Section {
-    General,
-    Behavior,
-    Appearance,
-    Player,
-    Lyrics,
-    Hud,
-    Battery,
-    Shelf,
-    Calendar,
-    Mirror,
-    About,
-}
-
-impl Section {
-    pub const ALL: [Self; 11] = [
-        Self::General,
-        Self::Behavior,
-        Self::Appearance,
-        Self::Player,
-        Self::Lyrics,
-        Self::Hud,
-        Self::Battery,
-        Self::Shelf,
-        Self::Calendar,
-        Self::Mirror,
-        Self::About,
-    ];
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::General => "gearshape",
-            Self::Behavior => "hand.tap",
-            Self::Appearance => "paintpalette",
-            Self::Player => "play.laptopcomputer",
-            Self::Lyrics => "music.note.list",
-            Self::Hud => "speaker.wave.2",
-            Self::Battery => "battery.100.bolt",
-            Self::Shelf => "tray.full",
-            Self::Calendar => "calendar",
-            Self::Mirror => "web.camera",
-            Self::About => "info.circle",
-        }
-    }
-
-    fn title(self, text: &Strings) -> &'static str {
-        match self {
-            Self::General => text.general,
-            Self::Behavior => text.behavior,
-            Self::Appearance => text.appearance,
-            Self::Player => text.player,
-            Self::Lyrics => text.lyrics,
-            Self::Hud => "HUD",
-            Self::Battery => text.battery,
-            Self::Shelf => text.tabs[1],
-            Self::Calendar => text.calendar,
-            Self::Mirror => text.mirror,
-            Self::About => text.about,
-        }
-    }
-
-    /// Judul kelompok di sidebar yang dimulai oleh bagian ini.
-    fn heading(self, text: &Strings) -> Option<&'static str> {
-        match self {
-            Self::General => Some(text.groups.app),
-            Self::Player => Some(text.groups.music),
-            Self::Hud => Some(text.groups.features),
-            Self::About => Some(""),
-            _ => None,
-        }
-    }
-
-    /// Yang diperlihatkan notch selama bagian ini tampil, sampai salah satu pengaturannya diubah.
-    fn preview(self) -> Option<Preview> {
-        match self {
-            Self::General | Self::Behavior | Self::Hud | Self::About => None,
-            _ => Some(Preview::Open),
-        }
-    }
-}
-
-/// Keadaan Mac yang ikut tampil di jendela pengaturan.
-pub struct Facts {
-    pub lists: Vec<List>,
-    pub access: [Access; 2],
-    /// UUID dan nama setiap layar.
-    pub displays: Vec<(String, String)>,
-    /// Aplikasi ini terbuka sendiri saat login.
-    pub login: bool,
-    /// Izin Accessibility sudah diberikan.
-    pub accessibility: bool,
+/// Yang sedang tampil di jendelanya.
+struct Page {
+    section: Section,
+    language: Language,
+    form: Form,
+    /// Satu untuk setiap baris di `form`.
+    linked: Vec<Linked>,
+    scroll: Retained<NSScrollView>,
 }
 
 pub struct Preferences {
     window: Retained<NSWindow>,
     section: Cell<Section>,
     preview: Cell<Option<Preview>>,
-    linked: RefCell<Vec<Linked>>,
-    /// Isi yang sedang tampil, dan bagian mana itu.
-    scroll: RefCell<Option<(Section, Retained<NSScrollView>)>>,
+    facts: RefCell<Facts>,
+    page: RefCell<Option<Page>>,
 }
 
 impl Preferences {
@@ -166,8 +79,8 @@ impl Preferences {
             window,
             section: Cell::new(Section::General),
             preview: Cell::default(),
-            linked: RefCell::default(),
-            scroll: RefCell::default(),
+            facts: RefCell::new(Facts::new(&PLATFORM)),
+            page: RefCell::default(),
         }
     }
 
@@ -185,11 +98,20 @@ impl Preferences {
         self.is_open() && self.section.get() == Section::Lyrics
     }
 
-    /// Memperlihatkan hasil pengaturan yang baru diubah.
-    pub fn show_result(&self, preview: Option<Preview>) {
-        if preview.is_some() {
-            self.preview.set(preview);
+    /// Yang diminta lewat kontrol di sebuah baris. Notch memperlihatkan hasilnya.
+    pub fn request(&self, sender: &NSControl) -> Option<Request> {
+        let page = self.page.borrow();
+        let page = page.as_ref()?;
+        let index = usize::try_from(sender.tag()).ok()?;
+        let (linked, row) = (page.linked.get(index)?, page.form.rows().nth(index)?);
+        let request = linked.request(row);
+        if request.is_none() {
+            // Slider yang digeser kurang dari satu langkah kembali ke tempatnya.
+            linked.refresh(row);
+        } else if row.preview.is_some() {
+            self.preview.set(row.preview);
         }
+        request
     }
 
     /// `top` adalah batas atas jendela, supaya tidak tertutup notch yang ikut terbuka.
@@ -211,19 +133,40 @@ impl Preferences {
         self.window.makeKeyAndOrderFront(None);
     }
 
-    /// Tampil setelah `fill` berikutnya.
+    /// Tampil setelah `refresh` berikutnya.
     pub fn set_section(&self, section: Section) {
         self.section.set(section);
         self.preview.set(section.preview());
     }
 
-    /// Mengisi jendela dalam bahasa yang dipilih. `target` menerima semua action.
-    pub fn fill(&self, target: &AnyObject, settings: &Settings, facts: &Facts) {
+    /// Dipakai mulai `refresh` berikutnya.
+    pub fn set_facts(&self, facts: Facts) {
+        self.facts.replace(facts);
+    }
+
+    /// Menyamakan isi jendela dengan pengaturan. `target` menerima semua action.
+    pub fn refresh(&self, target: &AnyObject, settings: &Settings) {
+        let section = self.section.get();
+        let form = Form::new(section, settings, &self.facts.borrow());
+        if let Some(page) = &mut *self.page.borrow_mut()
+            && (page.section, page.language) == (section, settings.language)
+            && form.continues(&page.form)
+        {
+            for (linked, row) in page.linked.iter().zip(form.rows()) {
+                linked.refresh(row);
+            }
+            page.form = form;
+            return;
+        }
+        self.fill(target, settings.language, form);
+    }
+
+    /// Menyusun isi jendela dari awal.
+    fn fill(&self, target: &AnyObject, language: Language, form: Form) {
         let mtm = self.window.mtm();
         let section = self.section.get();
-        let mut form = Form::new(mtm, target, settings);
-        form.section(section, facts);
-        let text = form.text;
+        let text = language.strings();
+        let (groups, linked) = form::build(mtm, target, text, &form);
         self.window
             .setTitle(&NSString::from_str(text.settings_title));
 
@@ -246,7 +189,7 @@ impl Preferences {
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
         let page = flipped(mtm);
-        pin(&page, &form.groups, NSSize::new(MARGIN, 8.0), MARGIN);
+        pin(&page, &groups, NSSize::new(MARGIN, 8.0), MARGIN);
         page.setTranslatesAutoresizingMaskIntoConstraints(false);
         scroll.setDocumentView(Some(&page));
         // Selebar jendelanya, dan setinggi isinya.
@@ -263,23 +206,38 @@ impl Preferences {
         content.addSubview(&scroll);
 
         // Isi ulang di bagian yang sama tidak mengembalikan gulirannya ke atas.
-        let old = self.scroll.replace(Some((section, scroll.clone())));
-        let old = old.filter(|(old, _)| *old == section);
+        let old = self.page.replace(Some(Page {
+            section,
+            language,
+            form,
+            linked,
+            scroll: scroll.clone(),
+        }));
+        let old = old.filter(|old| old.section == section);
         self.window.setContentView(Some(&content));
         content.layoutSubtreeIfNeeded();
-        if let Some((_, old)) = old {
-            clip.scrollToPoint(old.contentView().bounds().origin);
+        if let Some(old) = old {
+            clip.scrollToPoint(old.scroll.contentView().bounds().origin);
             scroll.reflectScrolledClipView(&clip);
         }
         selected.scrollRectToVisible(selected.bounds());
-        self.linked.replace(form.linked);
     }
+}
 
-    /// Menyamakan kontrol dengan pengaturan.
-    pub fn refresh(&self, settings: &Settings) {
-        for linked in &*self.linked.borrow() {
-            linked.refresh(settings);
-        }
+/// Ikon bagian itu di sidebar.
+fn icon(section: Section) -> &'static str {
+    match section {
+        Section::General => "gearshape",
+        Section::Behavior => "hand.tap",
+        Section::Appearance => "paintpalette",
+        Section::Player => "play.laptopcomputer",
+        Section::Lyrics => "music.note.list",
+        Section::Hud => "speaker.wave.2",
+        Section::Battery => "battery.100.bolt",
+        Section::Shelf => "tray.full",
+        Section::Calendar => "calendar",
+        Section::Mirror => "web.camera",
+        Section::About => "info.circle",
     }
 }
 
@@ -330,8 +288,8 @@ fn sidebar(
     let list = flipped(mtm);
     let mut current = list.clone();
     let mut y = 0.0;
-    for (index, section) in Section::ALL.into_iter().enumerate() {
-        if let Some(heading) = section.heading(text) {
+    for (index, section) in PLATFORM.sections().enumerate() {
+        if let Some(heading) = section.heading(&PLATFORM, text) {
             if !heading.is_empty() {
                 let label = heading_label(mtm, heading);
                 label.setFrameOrigin(NSPoint::new(SIDEBAR_MARGIN + 8.0, y + 8.0));
@@ -387,7 +345,7 @@ fn sidebar_row(
     let button = unsafe {
         NSButton::buttonWithTitle_image_target_action(
             &title,
-            &sidebar_icon(&symbol(section.icon(), 13.0, weight, &color)),
+            &sidebar_icon(&symbol(icon(section), 13.0, weight, &color)),
             Some(target),
             Some(sel!(chooseSection:)),
             mtm,
@@ -426,23 +384,6 @@ fn sidebar_icon(icon: &NSImage) -> Retained<NSImage> {
             icon.size(),
         ));
     })
-}
-
-fn position<T: PartialEq>(all: &[T], value: T) -> usize {
-    all.iter().position(|item| *item == value).unwrap_or(0)
-}
-
-/// Warna yang dipilih pengguna.
-pub fn color_of(well: &NSColorWell) -> Color {
-    let (mut red, mut green, mut blue, mut alpha) = (0.0, 0.0, 0.0, 0.0);
-    let color = well
-        .color()
-        .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
-        .expect("warna dari color well bisa diubah ke sRGB");
-    // SAFETY: keempat pointer menunjuk variabel lokal.
-    unsafe { color.getRed_green_blue_alpha(&mut red, &mut green, &mut blue, &mut alpha) };
-    let [red, green, blue] = [red, green, blue].map(|value| (value * 255.0).round() as u8);
-    Color(red, green, blue)
 }
 
 /// Dipanggil saat jendela pengaturan ditutup.

@@ -411,9 +411,11 @@ mod tests {
     }
 
     fn menu(language: Language, update: &Status) -> Vec<menu::Item> {
-        let mut settings = Settings::default().common;
-        settings.language = language;
-        settings.offset_ms = -300;
+        let settings = Settings {
+            language,
+            offset_ms: -300,
+            ..Settings::default()
+        };
         let text = language.strings();
         menu::items(menu::Facts {
             settings: &settings,

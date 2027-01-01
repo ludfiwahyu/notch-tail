@@ -10,7 +10,6 @@ use super::*;
 use crate::components::button::{Button, ICON_SIZE, Ink, icons};
 use crate::features::lyrics;
 use crate::features::lyrics::layout::Style;
-use crate::features::lyrics::view::Lettering;
 use crate::features::music::view::{GRAY, PlayerView};
 use crate::settings::{MAX_NEXT_LINES, Preview, Roll, Settings};
 use crate::utils::drawing::{Canvas, Font, Writer};
@@ -78,10 +77,9 @@ impl Notch {
         } else {
             (0.0, "")
         };
-        let lettering = Lettering::new(style, settings);
         self.dirty |= self
             .open_lyrics
-            .show(&self.writer, &lettering, &content, progress, now)?;
+            .show(&self.writer, &style, &content, progress, now)?;
         let body = song.map_or(Body::Message, |song| Body::Player {
             playing: song.playing,
         });
@@ -145,16 +143,12 @@ fn open_style(settings: &Settings, still: bool, pixels: f64) -> Style {
 
 /// Tinggi lirik paling banyak yang bisa dipilih di pengaturan.
 pub fn tallest_lyrics() -> f64 {
-    let common = notch_tail_core::settings::Settings {
+    let settings = Settings {
         font_size: FONT_SIZES.1,
         next_lines: MAX_NEXT_LINES,
         roll: Roll::Up,
         smaller_next: false,
-        ..Default::default()
-    };
-    let settings = Settings {
-        common,
-        ..Default::default()
+        ..Settings::default()
     };
     open_style(&settings, false, 1.0).height(true, true)
 }

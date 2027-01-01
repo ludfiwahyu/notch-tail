@@ -85,7 +85,7 @@ pub struct Strings {
     /// Tombol pemutar ke-1 sampai ke-5.
     pub slot: &'static str,
     /// Urutannya sama dengan `Toggle::ALL`.
-    pub toggles: [&'static str; 49],
+    pub toggles: [&'static str; 48],
 
     // Rak file.
     pub drop_here: &'static str,
@@ -179,13 +179,15 @@ pub struct Strings {
     /// Pilihan layar pertama.
     pub automatic: &'static str,
     /// Urutannya sama dengan `Choice::ALL`.
-    pub choices: [&'static str; 10],
+    pub choices: [&'static str; 11],
     pub height_choices: [&'static str; 3],
     pub fullscreen_choices: [&'static str; 3],
     pub slider_choices: [&'static str; 3],
     pub peek_choices: [&'static str; 2],
     /// Urutannya sama dengan `Roll::ALL`.
     pub roll_choices: [&'static str; 2],
+    /// Urutannya sama dengan `Weight::ALL`.
+    pub weight_choices: [&'static str; 3],
     /// Cara melepas lirik dari notch.
     pub overlay_hint: &'static str,
     /// Pilihan terakhir di `Source::ALL`. Yang lain adalah nama aplikasi.
@@ -207,7 +209,7 @@ pub struct Strings {
     pub created_by: &'static str,
     pub license: &'static str,
     pub groups: Groups,
-    pub windows: Windows,
+    pub fonts: Fonts,
 
     // HUD. Urutannya sama dengan `levels::Kind`.
     pub levels: [&'static str; 3],
@@ -251,27 +253,20 @@ pub struct Groups {
     pub colors: &'static str,
     pub source: &'static str,
     pub buttons: &'static str,
+    pub letters: &'static str,
     pub lines: &'static str,
     pub words: &'static str,
     pub files: &'static str,
 }
 
-/// Pengaturan yang hanya ada di jendela pengaturan Windows.
-pub struct Windows {
-    pub hide_in_fullscreen: &'static str,
-    /// Pilihan pertama warna aksen. Pilihan lainnya sama dengan `accent_choices`.
-    pub system_accent: &'static str,
-    /// Judul kelompoknya.
-    pub letters: &'static str,
-    pub font: &'static str,
-    pub default_font: &'static str,
+/// Pilihan jenis font lirik.
+pub struct Fonts {
+    pub title: &'static str,
+    pub default: &'static str,
     /// Judul di daftar font.
-    pub chinese_fonts: &'static str,
-    pub other_fonts: &'static str,
-    pub font_hint: &'static str,
-    pub weight: &'static str,
-    /// Dari yang paling tipis.
-    pub weights: [&'static str; 3],
+    pub chinese: &'static str,
+    pub other: &'static str,
+    pub hint: &'static str,
 }
 
 /// Pembuat aplikasi ini.

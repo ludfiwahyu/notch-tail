@@ -25,6 +25,7 @@ use objc2_foundation::{
 };
 
 use crate::settings::Settings;
+pub use crate::settings::page::CalendarList as List;
 
 /// Pengingat diambil secara asinkron. Lewat dari ini, acaranya tampil tanpa pengingat.
 const REMINDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -52,14 +53,6 @@ pub struct Event {
     pub kind: Kind,
     /// Membukanya di aplikasi Kalender atau Pengingat.
     pub url: String,
-}
-
-/// Kalender, atau daftar pengingat.
-#[derive(Clone, Debug, PartialEq)]
-pub struct List {
-    pub id: String,
-    pub title: String,
-    pub reminders: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use notch_tail_core::features::music::sync::State;
 use notch_tail_core::notch::geometry::{Hover, Layout, Point, Pointer, Rect};
 use notch_tail_core::utils::time::Linger;
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON,
@@ -32,7 +32,7 @@ use crate::notch::displays::Place;
 use crate::notch::motion::{Look, Motion};
 use crate::notch::open::{Home, tallest_lyrics};
 use crate::notch::panel::Panel;
-use crate::settings::{Control, FONT_SIZES, Preview, Settings};
+use crate::settings::{Control, FONT_SIZES, Fullscreen, Preview, Settings};
 use crate::utils::animation::{Curve, RESIZING, reduce_motion};
 use crate::utils::drawing::{BLACK, Canvas, Paint, WHITE};
 use crate::utils::surface::Surface;
@@ -111,8 +111,11 @@ pub struct Notch {
     singing: Linger,
     /// ID lagu terakhir.
     heard: String,
-    /// Ada aplikasi layar penuh, dan kapan terakhir diperiksa.
-    fullscreen: (bool, Option<Instant>),
+    /// Jendela yang memenuhi layar notch, dan kapan terakhir diperiksa.
+    fullscreen: (Option<HWND>, Option<Instant>),
+
+    /// Notch sedang disembunyikan.
+    hidden: bool,
 
     started: Instant,
     drawn_at: Option<Instant>,
@@ -147,7 +150,8 @@ impl Notch {
             playing: Linger::default(),
             singing: Linger::default(),
             heard: String::new(),
-            fullscreen: (false, None),
+            fullscreen: (None, None),
+            hidden: false,
             started: now,
             drawn_at: None,
             dirty: false,
@@ -195,7 +199,8 @@ impl Notch {
         let Some(place) = self.place.clone() else {
             return Ok(());
         };
-        let hidden = settings.hide_in_fullscreen && self.watch_fullscreen(&place, now);
+        let hidden = self.is_covered(state, settings, &place, now);
+        self.hidden = hidden;
         self.panel.show(!hidden);
         if hidden {
             self.hover = Hover::new(now);
@@ -332,14 +337,30 @@ impl Notch {
         Ok(())
     }
 
-    fn watch_fullscreen(&mut self, place: &Place, now: Instant) -> bool {
-        let (hidden, checked_at) = self.fullscreen;
-        if checked_at.is_some_and(|checked_at| now - checked_at < FULLSCREEN_INTERVAL) {
-            return hidden;
+    /// Ada aplikasi layar penuh yang membuat notch-nya harus menghilang.
+    fn is_covered(
+        &mut self,
+        state: &State,
+        settings: &Settings,
+        place: &Place,
+        now: Instant,
+    ) -> bool {
+        let (_, checked_at) = self.fullscreen;
+        if checked_at.is_none_or(|checked_at| now - checked_at >= FULLSCREEN_INTERVAL) {
+            let window = spaces::fullscreen(place.screen, self.panel.window);
+            self.fullscreen = (window, Some(now));
         }
-        let hidden = spaces::is_fullscreen(place.screen, self.panel.window);
-        self.fullscreen = (hidden, Some(now));
-        hidden
+        let Some(window) = self.fullscreen.0 else {
+            return false;
+        };
+        match settings.fullscreen {
+            Fullscreen::Always => true,
+            Fullscreen::Never => false,
+            Fullscreen::Player => {
+                let app = state.playback().map(|song| song.app.as_str());
+                app.is_some_and(|app| spaces::belongs_to(window, app))
+            }
+        }
     }
 
     fn follow_mouse(&mut self, mouse: Point, settings: &Settings, now: Instant) {
@@ -431,7 +452,7 @@ impl Notch {
 
     /// Kapan gambar berikutnya dibutuhkan. `None` berarti tidak ada yang bergerak.
     pub fn next_frame(&self, now: Instant) -> Option<Duration> {
-        if self.surface.is_none() || self.fullscreen.0 {
+        if self.surface.is_none() || self.hidden {
             return None;
         }
         let moving = self.motion.as_ref()?.is_moving(now)

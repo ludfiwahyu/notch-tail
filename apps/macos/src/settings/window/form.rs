@@ -1,23 +1,28 @@
-//! Pembuat isi jendela pengaturan: kelompok berjudul yang berisi baris, dengan nama pengaturan di kiri
-//! dan kontrolnya di kanan.
+//! Menggambar isi jendela pengaturan dengan kontrol AppKit: kelompok berjudul yang berisi baris, dengan
+//! nama pengaturan di kiri dan kontrolnya di kanan. Baris-barisnya sendiri ada di `settings/page.rs`
+//! di `core`.
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
+use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSColorWell, NSColorWellStyle, NSControl,
-    NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontWeightSemibold,
-    NSLayoutAttribute, NSLayoutConstraintOrientation, NSPopUpButton, NSSlider, NSStackView,
-    NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition, NSUserInterfaceLayoutOrientation,
-    NSView,
+    NSAccessibility, NSApplication, NSBox, NSBoxType, NSButton, NSColor, NSColorSpace, NSColorWell,
+    NSColorWellStyle, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn,
+    NSFont, NSFontAttributeName, NSFontWeightSemibold, NSImageScaling, NSImageView,
+    NSLayoutAttribute, NSLayoutConstraintOrientation, NSMenuItem, NSPopUpButton, NSSlider,
+    NSStackView, NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition,
+    NSUserInterfaceLayoutOrientation, NSView,
 };
-use objc2_foundation::{NSRect, NSSize, NSString};
+use objc2_foundation::{NSAttributedString, NSDictionary, NSRect, NSSize, NSString};
 
-use crate::settings::{Choice, Color, Number, Settings, Toggle, WithAlpha};
+use crate::settings::page::{Control, Form, Item, Request, Row};
+use crate::settings::shortcuts::Recorder;
+use crate::settings::{Color, Number, WithAlpha};
+use crate::utils::drawing::font;
 use notch_tail_core::strings::Strings;
 
 /// Lebar popup dan tombol perekam pintasan.
-pub const CONTROL_WIDTH: f64 = 200.0;
+const CONTROL_WIDTH: f64 = 200.0;
 const COLOR_WIDTH: f64 = 44.0;
 const SLIDER_WIDTH: f64 = 150.0;
 const VALUE_WIDTH: f64 = 44.0;
@@ -31,126 +36,256 @@ const CORNER_RADIUS: f64 = 8.0;
 const YIELDING: f32 = 250.0;
 /// Prioritas kelompok kontrol yang tidak boleh melebar melebihi isinya.
 const SNUG: f32 = 750.0;
+const APP_ICON: f64 = 72.0;
+/// `tag` judul kelompok di popup, yang tidak bisa dipilih.
+const HEADING: isize = -1;
 
-/// Kontrol yang isinya mengikuti pengaturan selama jendelanya terbuka.
-enum Control {
-    Toggle(Toggle, Retained<NSSwitch>),
-    Choice(Choice, Retained<NSPopUpButton>),
+/// Kontrol di sebuah baris.
+enum View {
+    Switch(Retained<NSSwitch>),
+    Popup(Retained<NSPopUpButton>),
     /// Slider dan tulisan nilainya.
-    Number(Number, Retained<NSSlider>, Retained<NSTextField>),
+    Slider(Retained<NSSlider>, Retained<NSTextField>),
+    Color(Retained<NSColorWell>),
+    Shortcut(Retained<Recorder>),
+    /// Isinya tidak berubah selama barisnya ada.
+    Fixed,
 }
 
+/// Baris yang isinya mengikuti pengaturan selama jendelanya terbuka.
 pub struct Linked {
-    control: Control,
+    view: View,
     /// Nama pengaturannya, yang ikut redup selama tidak ada pengaruhnya.
-    title: Retained<NSTextField>,
+    title: Option<Retained<NSTextField>>,
 }
 
 impl Linked {
-    /// Menyamakan kontrol dengan pengaturan.
-    pub fn refresh(&self, settings: &Settings) {
-        let mut values = settings.clone();
-        let applies = match &self.control {
-            Control::Toggle(toggle, switch) => {
-                switch.setState(state(*toggle.of(&mut values)));
-                toggle.applies(settings)
+    /// Menyamakan kontrol dengan barisnya.
+    pub fn refresh(&self, row: &Row) {
+        match (&self.view, &row.control) {
+            (View::Switch(switch), Control::Switch(on, _) | Control::Login(on)) => {
+                switch.setState(state(*on));
             }
-            Control::Choice(choice, popup) => {
-                popup.selectItemAtIndex(choice.get(settings) as isize);
-                choice.applies(settings)
+            (View::Popup(popup), Control::Popup { selected, .. }) => {
+                popup.selectItemWithTag(*selected as isize);
             }
-            Control::Number(number, slider, label) => {
-                let value = *number.of(&mut values);
-                slider.setDoubleValue(value);
-                label.setStringValue(&NSString::from_str(&number.describe(value)));
-                number.applies(settings)
+            (View::Slider(slider, label), Control::Slider(number, value)) => {
+                slider.setDoubleValue(*value);
+                label.setStringValue(&NSString::from_str(&number.describe(*value)));
             }
+            // Warna yang sama tidak dipasang lagi, supaya panel warnanya tidak bergeser sendiri.
+            (View::Color(well), Control::Color(color, _)) if color_of(well) != *color => {
+                well.setColor(&color.with_alpha(1.0));
+            }
+            (View::Shortcut(recorder), Control::Shortcut(_, name)) => recorder.set_name(name),
+            _ => {}
+        }
+        let control: &NSControl = match &self.view {
+            View::Switch(switch) => switch,
+            View::Popup(popup) => popup,
+            View::Slider(slider, _) => slider,
+            View::Color(well) => well,
+            View::Shortcut(recorder) => recorder,
+            View::Fixed => return,
         };
-        let control: &NSControl = match &self.control {
-            Control::Toggle(_, switch) => switch,
-            Control::Choice(_, popup) => popup,
-            Control::Number(_, slider, _) => slider,
-        };
-        control.setEnabled(applies);
-        let color = if applies {
-            NSColor::labelColor()
-        } else {
-            NSColor::tertiaryLabelColor()
-        };
-        self.title.setTextColor(Some(&color));
-    }
-}
-
-pub struct Form<'a> {
-    pub mtm: MainThreadMarker,
-    /// Menerima semua action.
-    pub target: &'a AnyObject,
-    pub text: &'static Strings,
-    pub settings: Settings,
-    pub linked: Vec<Linked>,
-    /// Semua kelompok, dari atas ke bawah.
-    pub groups: Retained<NSStackView>,
-    /// Judul kelompok yang belum punya baris. Kelompok kosong tidak pernah tampil.
-    title: Option<String>,
-    /// Baris-baris kelompok terakhir.
-    rows: Option<Retained<NSStackView>>,
-}
-
-impl<'a> Form<'a> {
-    pub fn new(mtm: MainThreadMarker, target: &'a AnyObject, settings: &Settings) -> Self {
-        let groups = column(mtm);
-        groups.setSpacing(TITLE_GAP);
-        Self {
-            mtm,
-            target,
-            text: settings.language.strings(),
-            settings: settings.clone(),
-            linked: Vec::new(),
-            groups,
-            title: None,
-            rows: None,
+        control.setEnabled(row.applies);
+        if let Some(title) = &self.title {
+            let color = if row.applies {
+                NSColor::labelColor()
+            } else {
+                NSColor::tertiaryLabelColor()
+            };
+            title.setTextColor(Some(&color));
         }
     }
 
-    /// Baris-baris berikutnya masuk ke kelompok ini.
-    pub fn group(&mut self, title: &str) {
-        self.title = Some(title.into());
-        self.rows = None;
+    /// Yang diminta pengguna lewat kontrol ini.
+    pub fn request(&self, row: &Row) -> Option<Request> {
+        match &self.view {
+            View::Switch(_) | View::Fixed => row.pressed(),
+            View::Popup(popup) => row.chosen(usize::try_from(popup.selectedTag()).ok()?),
+            View::Slider(slider, _) => row.slid(slider.doubleValue()),
+            View::Color(well) => row.colored(color_of(well)),
+            View::Shortcut(recorder) => row.recorded(recorder.take()?),
+        }
+    }
+}
+
+/// Semua kelompok di `form`, dari atas ke bawah, dan kontrol di setiap barisnya. `target` menerima
+/// action-nya, dengan `tag` berupa letak barisnya.
+pub fn build(
+    mtm: MainThreadMarker,
+    target: &AnyObject,
+    text: &'static Strings,
+    form: &Form,
+) -> (Retained<NSStackView>, Vec<Linked>) {
+    let groups = column(mtm);
+    groups.setSpacing(TITLE_GAP);
+    let mut linked: Vec<Linked> = Vec::new();
+    for (title, rows) in &form.groups {
+        let card = start_card(mtm, &groups, title);
+        for row in rows {
+            let builder = Builder {
+                mtm,
+                target,
+                text,
+                card: &card,
+                tag: linked.len() as isize,
+            };
+            let added = builder.add(row);
+            added.refresh(row);
+            linked.push(added);
+        }
+    }
+    (groups, linked)
+}
+
+/// Membuat satu baris.
+struct Builder<'a> {
+    mtm: MainThreadMarker,
+    target: &'a AnyObject,
+    text: &'static Strings,
+    /// Baris-baris kelompoknya.
+    card: &'a NSStackView,
+    tag: isize,
+}
+
+impl Builder<'_> {
+    fn add(&self, row: &Row) -> Linked {
+        let title = row.title.as_str();
+        match &row.control {
+            Control::Switch(..) | Control::Login(_) => {
+                let switch = NSSwitch::new(self.mtm);
+                switch.setControlSize(NSControlSize::Small);
+                let title = self.control(title, &switch);
+                Linked {
+                    view: View::Switch(switch),
+                    title: Some(title),
+                }
+            }
+            Control::Popup { items, .. } => {
+                let popup = self.popup(items);
+                set_width(&popup, CONTROL_WIDTH);
+                let title = self.control(title, &popup);
+                Linked {
+                    view: View::Popup(popup),
+                    title: Some(title),
+                }
+            }
+            Control::Slider(number, _) => self.slider(title, *number),
+            Control::Color(..) => {
+                let well = NSColorWell::colorWellWithStyle(NSColorWellStyle::Default, self.mtm);
+                well.setSupportsAlpha(false);
+                set_width(&well, COLOR_WIDTH);
+                let title = self.control(title, &well);
+                Linked {
+                    view: View::Color(well),
+                    title: Some(title),
+                }
+            }
+            Control::Shortcut(_, name) => {
+                let action = sel!(recordShortcut:);
+                let recorder = Recorder::new(self.mtm, name, self.target, action, self.text);
+                recorder.setTag(self.tag);
+                recorder.setAccessibilityLabel(Some(&NSString::from_str(title)));
+                set_width(&recorder, CONTROL_WIDTH);
+                let title = self.row(title, &recorder);
+                Linked {
+                    view: View::Shortcut(recorder),
+                    title: Some(title),
+                }
+            }
+            Control::Permit(_, label) => self.fixed(title, &self.button(label)),
+            Control::Link(address) => {
+                let link = self.button(address.trim_start_matches("https://"));
+                link.setBordered(false);
+                link.setContentTintColor(Some(&NSColor::linkColor()));
+                link.setToolTip(Some(&NSString::from_str(address)));
+                self.fixed(title, &link)
+            }
+            Control::Fact(value) => {
+                let value = NSTextField::labelWithString(&NSString::from_str(value), self.mtm);
+                value.setTextColor(Some(&NSColor::secondaryLabelColor()));
+                value.setAccessibilityLabel(Some(&NSString::from_str(title)));
+                self.fixed(title, &value)
+            }
+            Control::Hint => {
+                self.hint(title);
+                Linked {
+                    view: View::Fixed,
+                    title: None,
+                }
+            }
+            Control::Icon => {
+                self.icon();
+                Linked {
+                    view: View::Fixed,
+                    title: None,
+                }
+            }
+        }
     }
 
-    pub fn toggle(&mut self, toggle: Toggle) {
-        let on = *toggle.of(&mut self.settings);
-        let title = self.text.toggles[toggle as usize];
-        let action = sel!(toggleSetting:);
-        let (switch, title) = self.switch(title, toggle as isize, on, action);
-        let control = Control::Toggle(toggle, switch);
-        self.linked.push(Linked { control, title });
+    fn fixed(&self, title: &str, view: &NSView) -> Linked {
+        Linked {
+            view: View::Fixed,
+            title: Some(self.row(title, view)),
+        }
     }
 
-    pub fn option(&mut self, choice: Choice, choices: &[&str]) {
-        let title = self.text.choices[choice as usize];
-        let selected = choice.get(&self.settings);
-        let action = sel!(chooseOption:);
-        let (popup, title) = self.choice(title, choices, selected, action);
-        popup.setTag(choice as isize);
-        let control = Control::Choice(choice, popup);
-        self.linked.push(Linked { control, title });
-    }
-
-    pub fn number(&mut self, number: Number) {
-        let (min, max, _) = number.range();
+    /// Memasang action-nya, lalu menaruhnya di samping `title`. Mengembalikan nama pengaturannya.
+    fn control(&self, title: &str, control: &NSControl) -> Retained<NSTextField> {
         // SAFETY: `target` punya action ini.
-        let slider = unsafe {
-            NSSlider::sliderWithValue_minValue_maxValue_target_action(
-                min,
-                min,
-                max,
-                Some(self.target),
-                Some(sel!(changeNumber:)),
-                self.mtm,
-            )
+        unsafe {
+            control.setTarget(Some(self.target));
+            control.setAction(Some(sel!(changeRow:)));
+        }
+        control.setTag(self.tag);
+        control.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        self.row(title, control)
+    }
+
+    /// `tag` setiap pilihannya adalah letaknya di `items`, karena judul kelompok juga terhitung.
+    fn popup(&self, items: &[Item]) -> Retained<NSPopUpButton> {
+        let popup = NSPopUpButton::initWithFrame_pullsDown(
+            NSPopUpButton::alloc(self.mtm),
+            NSRect::ZERO,
+            false,
+        );
+        let Some(menu) = popup.menu() else {
+            return popup;
         };
-        slider.setTag(number as isize);
+        for (index, item) in items.iter().enumerate() {
+            if let Some(heading) = item.heading {
+                let heading = NSString::from_str(heading);
+                let heading = NSMenuItem::sectionHeaderWithTitle(&heading, self.mtm);
+                heading.setTag(HEADING);
+                menu.addItem(&heading);
+            }
+            let title = NSString::from_str(&item.title);
+            let entry = NSMenuItem::new(self.mtm);
+            entry.setTitle(&title);
+            entry.setTag(index as isize);
+            if item.typeface.family.is_some() {
+                let font = font(&item.typeface, NSFont::systemFontSize());
+                // SAFETY: konstanta AppKit, dan nilainya memang NSFont.
+                let title = unsafe {
+                    let attributes =
+                        NSDictionary::from_slices(&[NSFontAttributeName], &[&*font as &AnyObject]);
+                    NSAttributedString::new_with_attributes(&title, &attributes)
+                };
+                entry.setAttributedTitle(Some(&title));
+            }
+            menu.addItem(&entry);
+        }
+        popup
+    }
+
+    fn slider(&self, title: &str, number: Number) -> Linked {
+        let (min, max, _) = number.range();
+        let slider = NSSlider::new(self.mtm);
+        slider.setMinValue(min);
+        slider.setMaxValue(max);
         set_width(&slider, SLIDER_WIDTH);
         let value = NSTextField::labelWithString(&NSString::new(), self.mtm);
         value.setAlignment(NSTextAlignment::Right);
@@ -163,82 +298,52 @@ impl<'a> Form<'a> {
         // Selebar isinya, supaya slidernya tetap rata kanan.
         let axis = NSLayoutConstraintOrientation::Horizontal;
         both.setHuggingPriority_forOrientation(SNUG, axis);
-        let title = self.text.numbers[number as usize];
+        // SAFETY: `target` punya action ini.
+        unsafe {
+            slider.setTarget(Some(self.target));
+            slider.setAction(Some(sel!(changeRow:)));
+        }
+        slider.setTag(self.tag);
         slider.setAccessibilityLabel(Some(&NSString::from_str(title)));
         let title = self.row(title, &both);
-        let control = Control::Number(number, slider, value);
-        self.linked.push(Linked { control, title });
-    }
-
-    /// Mengembalikan juga nama pengaturannya, sama seperti fungsi-fungsi di bawahnya.
-    pub fn switch(
-        &mut self,
-        title: &str,
-        tag: isize,
-        on: bool,
-        action: Sel,
-    ) -> (Retained<NSSwitch>, Retained<NSTextField>) {
-        let switch = NSSwitch::new(self.mtm);
-        switch.setControlSize(NSControlSize::Small);
-        switch.setTag(tag);
-        switch.setState(state(on));
-        let title = self.add(title, &switch, Some(action));
-        (switch, title)
-    }
-
-    pub fn choice(
-        &mut self,
-        title: &str,
-        choices: &[&str],
-        selected: usize,
-        action: Sel,
-    ) -> (Retained<NSPopUpButton>, Retained<NSTextField>) {
-        let popup = NSPopUpButton::initWithFrame_pullsDown(
-            NSPopUpButton::alloc(self.mtm),
-            NSRect::ZERO,
-            false,
-        );
-        for choice in choices {
-            popup.addItemWithTitle(&NSString::from_str(choice));
+        Linked {
+            view: View::Slider(slider, value),
+            title: Some(title),
         }
-        popup.selectItemAtIndex(selected as isize);
-        set_width(&popup, CONTROL_WIDTH);
-        let title = self.add(title, &popup, Some(action));
-        (popup, title)
     }
 
-    pub fn color(&mut self, title: &str, color: Color, action: Sel) {
-        let well = NSColorWell::colorWellWithStyle(NSColorWellStyle::Default, self.mtm);
-        well.setSupportsAlpha(false);
-        well.setColor(&color.with_alpha(1.0));
-        set_width(&well, COLOR_WIDTH);
-        self.add(title, &well, Some(action));
-    }
-
-    /// Tombol biasa di samping `title`.
-    pub fn button(&mut self, title: &str, label: &str, action: Sel) -> Retained<NSButton> {
-        // SAFETY: `target` punya semua action yang dipakai di jendela ini.
+    fn button(&self, label: &str) -> Retained<NSButton> {
+        // SAFETY: `target` punya action ini.
         let button = unsafe {
             NSButton::buttonWithTitle_target_action(
                 &NSString::from_str(label),
                 Some(self.target),
-                Some(action),
+                Some(sel!(changeRow:)),
                 self.mtm,
             )
         };
-        self.add(title, &button, None);
+        button.setTag(self.tag);
         button
     }
 
-    /// Tulisan yang tidak bisa diubah di samping `title`.
-    pub fn fact(&mut self, title: &str, value: &str) {
-        let value = NSTextField::labelWithString(&NSString::from_str(value), self.mtm);
-        value.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        self.add(title, &value, None);
+    fn icon(&self) {
+        let app = NSApplication::sharedApplication(self.mtm);
+        let Some(icon) = app.applicationIconImage() else {
+            return;
+        };
+        let picture = NSImageView::imageViewWithImage(&icon, self.mtm);
+        picture.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+        picture
+            .heightAnchor()
+            .constraintEqualToConstant(APP_ICON)
+            .setActive(true);
+        let row = NSView::new(self.mtm);
+        pin(&row, &picture, NSSize::new(0.0, 16.0), 16.0);
+        self.push(&row, true);
     }
 
     /// Keterangan di bawah baris sebelumnya.
-    pub fn hint(&mut self, text: &str) {
+    fn hint(&self, text: &str) {
         let label = NSTextField::wrappingLabelWithString(&NSString::from_str(text), self.mtm);
         label.setFont(Some(&NSFont::systemFontOfSize(11.0)));
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -254,25 +359,7 @@ impl<'a> Form<'a> {
         self.push(&row, false);
     }
 
-    /// Kontrol apa pun di samping `title`. Mengembalikan nama pengaturannya.
-    pub fn add(
-        &mut self,
-        title: &str,
-        control: &NSControl,
-        action: Option<Sel>,
-    ) -> Retained<NSTextField> {
-        if let Some(action) = action {
-            // SAFETY: `target` punya semua action yang dipakai di jendela ini.
-            unsafe {
-                control.setTarget(Some(self.target));
-                control.setAction(Some(action));
-            }
-        }
-        control.setAccessibilityLabel(Some(&NSString::from_str(title)));
-        self.row(title, control)
-    }
-
-    fn row(&mut self, title: &str, control: &NSView) -> Retained<NSTextField> {
+    fn row(&self, title: &str, control: &NSView) -> Retained<NSTextField> {
         let label = NSTextField::wrappingLabelWithString(&NSString::from_str(title), self.mtm);
         label.setSelectable(false);
         yield_width(&label);
@@ -311,48 +398,57 @@ impl<'a> Form<'a> {
         label
     }
 
-    /// Menambahkan baris ke kelompok terakhir, dengan garis pemisah di atasnya.
-    pub fn push(&mut self, row: &NSView, separated: bool) {
-        let rows = match &self.rows {
-            Some(rows) => rows.clone(),
-            None => self.start_card(),
-        };
-        if separated && rows.arrangedSubviews().count() > 0 {
+    /// Menambahkan baris ke kelompoknya, dengan garis pemisah di atasnya.
+    fn push(&self, row: &NSView, separated: bool) {
+        if separated && self.card.arrangedSubviews().count() > 0 {
             let line = NSBox::new(self.mtm);
             line.setBoxType(NSBoxType::Separator);
             line.heightAnchor()
                 .constraintEqualToConstant(1.0)
                 .setActive(true);
-            stretch(&rows, &line, PADDING.width);
+            stretch(self.card, &line, PADDING.width);
         }
-        stretch(&rows, row, 0.0);
+        stretch(self.card, row, 0.0);
     }
+}
 
-    fn start_card(&mut self) -> Retained<NSStackView> {
-        if let Some(title) = self.title.take() {
-            let label = NSTextField::labelWithString(&NSString::from_str(&title), self.mtm);
-            // SAFETY: konstanta AppKit.
-            let bold = unsafe { NSFontWeightSemibold };
-            label.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, bold)));
-            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            stretch(&self.groups, &label, 0.0);
-        }
-        let card = NSBox::new(self.mtm);
-        card.setBoxType(NSBoxType::Custom);
-        card.setTitlePosition(NSTitlePosition::NoTitle);
-        card.setCornerRadius(CORNER_RADIUS);
-        card.setBorderWidth(1.0);
-        card.setBorderColor(&NSColor::separatorColor());
-        card.setFillColor(&NSColor::quaternarySystemFillColor());
-        card.setContentViewMargins(NSSize::ZERO);
-        let rows = column(self.mtm);
-        rows.setSpacing(0.0);
-        card.setContentView(Some(&rows));
-        stretch(&self.groups, &card, 0.0);
-        self.groups.setCustomSpacing_afterView(GROUP_GAP, &card);
-        self.rows = Some(rows.clone());
-        rows
+/// Kartu baru di bawah kelompok terakhir, dengan judul di atasnya. Mengembalikan tempat barisnya.
+fn start_card(mtm: MainThreadMarker, groups: &NSStackView, title: &str) -> Retained<NSStackView> {
+    if !title.is_empty() {
+        let label = NSTextField::labelWithString(&NSString::from_str(title), mtm);
+        // SAFETY: konstanta AppKit.
+        let bold = unsafe { NSFontWeightSemibold };
+        label.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, bold)));
+        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        stretch(groups, &label, 0.0);
     }
+    let card = NSBox::new(mtm);
+    card.setBoxType(NSBoxType::Custom);
+    card.setTitlePosition(NSTitlePosition::NoTitle);
+    card.setCornerRadius(CORNER_RADIUS);
+    card.setBorderWidth(1.0);
+    card.setBorderColor(&NSColor::separatorColor());
+    card.setFillColor(&NSColor::quaternarySystemFillColor());
+    card.setContentViewMargins(NSSize::ZERO);
+    let rows = column(mtm);
+    rows.setSpacing(0.0);
+    card.setContentView(Some(&rows));
+    stretch(groups, &card, 0.0);
+    groups.setCustomSpacing_afterView(GROUP_GAP, &card);
+    rows
+}
+
+/// Warna yang dipilih pengguna.
+fn color_of(well: &NSColorWell) -> Color {
+    let (mut red, mut green, mut blue, mut alpha) = (0.0, 0.0, 0.0, 0.0);
+    let color = well
+        .color()
+        .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+        .expect("warna dari color well bisa diubah ke sRGB");
+    // SAFETY: keempat pointer menunjuk variabel lokal.
+    unsafe { color.getRed_green_blue_alpha(&mut red, &mut green, &mut blue, &mut alpha) };
+    let [red, green, blue] = [red, green, blue].map(|value| (value * 255.0).round() as u8);
+    Color(red, green, blue)
 }
 
 fn state(on: bool) -> isize {
@@ -401,7 +497,7 @@ pub fn pin(parent: &NSView, child: &NSView, inset: NSSize, bottom: f64) {
     }
 }
 
-pub fn set_width(view: &NSView, width: f64) {
+fn set_width(view: &NSView, width: f64) {
     view.widthAnchor()
         .constraintEqualToConstant(width)
         .setActive(true);

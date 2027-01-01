@@ -32,6 +32,10 @@ pub mod icons {
     pub const PLAYER: char = '\u{e93c}';
     pub const LYRICS: char = '\u{e90b}';
     pub const INFO: char = '\u{e946}';
+    pub const BATTERY: char = '\u{e83f}';
+    pub const SHELF: char = '\u{e8b7}';
+    pub const CALENDAR: char = '\u{e787}';
+    pub const CAMERA: char = '\u{e722}';
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

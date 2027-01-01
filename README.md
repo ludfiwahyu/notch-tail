@@ -102,10 +102,11 @@ Bagiannya dikelompokkan di sidebar: **Aplikasi** (Umum, Perilaku, Tampilan), **M
 Pilihan di **Lirik**:
 
 - **Letak lirik**: di bawah notch, atau di sampingnya. Di samping notch, baris yang sedang dinyanyikan ada di kiri dan baris berikutnya di kanan.
-- **Tampilkan juga baris berikutnya**: dua baris sekaligus di bawah notch yang tertutup.
+- **Baris berikutnya**: sampai 3 baris di bawah baris yang sedang dinyanyikan, diatur terpisah untuk notch tertutup dan terbuka.
 - **Arah gulir**: dari bawah ke atas, atau dari kanan ke kiri dengan baris berikutnya di sebelah kanan.
 - **Perkecil baris berikutnya**: mati sejak awal, jadi semua baris memakai ukuran font yang sama. Baris yang terlalu panjang tetap mengecil supaya muat saat bergulir ke atas, atau bergeser sendiri saat bergulir ke kiri.
 - **Ukuran font** diatur terpisah untuk notch tertutup, notch terbuka, dan lirik melayang.
+- **Jenis font** dan **Tebal huruf**: semua font yang terpasang, dengan font Mandarin di urutan atas. Pinyin dan artinya selalu memakai font bawaan sistem.
 
 ### Sumber musik
 
@@ -217,7 +218,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | pencarian, LRC, pinyin, susunan baris | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
-| `settings/` | pengaturan semua platform | pengaturan khusus platform itu, dan jendelanya di `window/` |
+| `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | lembar menu, pemilih warna, sakelar | tombol, slider, dan alat gambar untuk komponen `core` |
 | `utils/` | palet warna, animasi, tipe gambar | alat bantu dengan API platform |
@@ -232,7 +233,7 @@ Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris
 
 | Ingin | Buka |
 | --- | --- |
-| Menambah pengaturan | `settings/mod.rs` di `core`, atau di aplikasinya bila hanya untuk satu platform. Dilanjutkan ke `settings/window/sections.rs` di setiap aplikasi, dan di macOS juga ke `settings/options.rs` |
+| Menambah pengaturan | `settings/mod.rs` di `core` untuk nilainya, `settings/options.rs` untuk sakelar, pilihan, dan slidernya, lalu `settings/page.rs` untuk barisnya. Barisnya langsung tampil di semua platform. Bila belum ada fiturnya di satu platform, daftarkan di `PLATFORM` di `settings/mod.rs` aplikasi itu |
 | Mengubah teks atau menambah bahasa | `crates/core/src/strings/`. Teks yang belum ada di salah satu bahasa membuat build gagal |
 | Menambah baris menu | `crates/core/src/app/menu.rs`, lalu kerjakan pilihannya di `app/mod.rs` setiap aplikasi |
 | Menambah sumber musik | Satu file di `features/music/sources/` |

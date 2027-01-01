@@ -19,7 +19,7 @@ use crate::components::label::Label;
 use crate::components::scrubber::Scrubber;
 use crate::features::hud::levels::Kind;
 use crate::notch::geometry::{InWindow, Meter};
-use crate::settings::Settings;
+use crate::settings::{Settings, accent_color};
 use crate::utils::animation::change;
 use crate::utils::drawing::medium;
 use crate::utils::drawing::symbol;
@@ -117,7 +117,7 @@ impl Hud {
             self.place(meter, window);
         }
         let color = if settings.hud_accent {
-            settings.accent_color()
+            accent_color(settings)
         } else {
             NSColor::whiteColor()
         };

@@ -1,18 +1,14 @@
 //! Jendela pengaturan. Setiap perubahan langsung terlihat di notch.
 //!
-//! File ini mengurus jendelanya, `view.rs` isinya dan akibat mouse serta keyboard, `sections.rs` isi
-//! setiap bagian, `form.rs` cara menyusun dan menggambar kelompok serta barisnya, dan `list.rs` daftar
-//! pilihan yang sedang terbuka. Pemilih warnanya ada di `core`.
+//! File ini mengurus jendelanya, `view.rs` isinya dan akibat mouse serta keyboard, `form.rs` cara
+//! menyusun dan menggambar kelompok serta barisnya, dan `list.rs` daftar pilihan yang sedang terbuka.
+//! Isi setiap bagian ada di `settings/page.rs` di `core`, dan pemilih warnanya di `components/`-nya.
 
 mod form;
 mod list;
 #[cfg(test)]
 mod pictures;
-mod sections;
 mod view;
-
-pub use sections::Facts;
-pub use view::Request;
 
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
@@ -33,6 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Result, w};
 
 use crate::features::music::artwork::Picture;
+use crate::settings::page::{Facts, Request};
 use crate::settings::{Preview, Settings};
 use crate::utils::clipboard;
 use crate::utils::surface::{Extent, Surface};
@@ -52,6 +49,7 @@ const STYLE: WINDOW_STYLE =
 const EXTRA: WINDOW_EX_STYLE = WS_EX_NOREDIRECTIONBITMAP;
 /// Ctrl+V sebagai WM_CHAR.
 const PASTE: char = '\u{16}';
+
 pub struct Preferences {
     window: Window,
     view: RefCell<View>,
