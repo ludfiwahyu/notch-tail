@@ -146,6 +146,13 @@ impl<C: Clone + PartialEq> Popup<C> {
         self.tracking.set(false);
     }
 
+    /// Kembali ke atas jendela lain yang juga selalu di atas.
+    pub fn raise(&self) {
+        let (top, flags) = (Some(HWND_TOPMOST), SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // SAFETY: jendelanya milik struct ini. Gagal berarti urutannya tidak berubah.
+        let _ = unsafe { SetWindowPos(self.window.handle, top, 0, 0, 0, 0, flags) };
+    }
+
     /// Dipanggil berkala. Menutup popup yang tidak mendapat fokus saat pengguna mengeklik di tempat
     /// lain. Popup yang punya fokus diberi tahu Windows.
     pub fn watch(&self) {

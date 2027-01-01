@@ -38,6 +38,7 @@ impl Panel {
         })
     }
 
+    /// Urutannya di antara jendela lain tidak berubah.
     pub fn place(
         &self,
         RECT {
@@ -51,12 +52,12 @@ impl Panel {
         unsafe {
             SetWindowPos(
                 self.window,
-                Some(HWND_TOPMOST),
+                None,
                 left,
                 top,
                 right - left,
                 bottom - top,
-                SWP_NOACTIVATE,
+                SWP_NOACTIVATE | SWP_NOZORDER,
             )
         }
     }
@@ -79,6 +80,9 @@ impl Panel {
 
     pub fn show(&self, visible: bool) {
         if self.visible.replace(visible) != visible {
+            if visible {
+                self.raise();
+            }
             let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
             // SAFETY: jendelanya milik Panel ini.
             let _ = unsafe { ShowWindow(self.window, command) };
@@ -112,5 +116,37 @@ impl Panel {
             };
             SetWindowLongPtrW(self.window, GWL_EXSTYLE, style);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `first` ada di atas `second`.
+    fn is_above(first: &Panel, second: &Panel) -> bool {
+        let below = |window: HWND| {
+            // SAFETY: fungsinya hanya membaca urutan jendela.
+            unsafe { GetWindow(window, GW_HWNDNEXT) }.ok()
+        };
+        let mut rest = std::iter::successors(Some(first.window), |window| below(*window));
+        rest.any(|window| window == second.window)
+    }
+
+    #[test]
+    fn moving_a_window_does_not_bring_it_to_the_front() {
+        let [lyrics, menu] = [(); 2].map(|()| Panel::new(Box::new(|_, _, _| None)).unwrap());
+        menu.raise();
+        assert!(is_above(&menu, &lyrics));
+        let area = RECT {
+            left: 10,
+            top: 10,
+            right: 110,
+            bottom: 60,
+        };
+        lyrics.place(area).unwrap();
+        assert!(is_above(&menu, &lyrics));
+        lyrics.raise();
+        assert!(is_above(&lyrics, &menu));
     }
 }

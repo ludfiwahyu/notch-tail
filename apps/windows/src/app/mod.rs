@@ -765,7 +765,13 @@ impl App {
         });
         let updated = updated.and_then(|()| {
             let (mut overlay, state) = (self.overlay.borrow_mut(), self.sync.lock().unwrap());
-            overlay.update(&state, &settings, shows_lyrics, now)
+            let was_shown = overlay.is_shown();
+            let updated = overlay.update(&state, &settings, shows_lyrics, now);
+            // Liriknya bisa muncul karena pilihan di menu, dan tidak boleh menutupi menu itu.
+            if let Some(popup) = popup.filter(|_| overlay.is_shown() && !was_shown) {
+                popup.raise();
+            }
+            updated
         });
         match updated {
             Ok(()) => self.failed.set(false),

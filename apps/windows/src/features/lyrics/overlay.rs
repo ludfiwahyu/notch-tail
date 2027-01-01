@@ -199,6 +199,11 @@ impl Overlay {
         Point::new(x / scale, y / scale)
     }
 
+    /// Jendelanya sedang ada di layar.
+    pub fn is_shown(&self) -> bool {
+        self.surface.is_some()
+    }
+
     pub fn is_dragged(&self) -> bool {
         self.floating.is_dragged()
     }
