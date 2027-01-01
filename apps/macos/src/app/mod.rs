@@ -45,9 +45,7 @@ use crate::settings::{
 use crate::utils::spaces::{self, LockScreen, Spaces};
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
-
-/// Pembuat aplikasi ini.
-pub const AUTHOR_URL: &str = "https://github.com/ludfiwahyu";
+use notch_tail_core::strings::AUTHOR_URL;
 
 /// Jarak antar pengecekan baris lirik dan kursor.
 pub const TICK_SECONDS: f64 = 0.05;

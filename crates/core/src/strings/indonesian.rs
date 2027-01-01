@@ -1,6 +1,6 @@
 //! Teks bahasa Indonesia.
 
-use super::{Groups, Strings, Update};
+use super::{Groups, Strings, Update, Windows};
 
 pub const INDONESIAN: Strings = Strings {
     nothing_playing: "Tidak ada lagu yang diputar",
@@ -292,6 +292,18 @@ pub const INDONESIAN: Strings = Strings {
         lines: "Pergantian baris",
         words: "Pinyin dan arti",
         files: "File di rak",
+    },
+    windows: Windows {
+        hide_in_fullscreen: "Sembunyikan saat ada aplikasi layar penuh",
+        system_accent: "Seperti Windows",
+        letters: "Huruf",
+        font: "Jenis font",
+        default_font: "Bawaan Windows",
+        chinese_fonts: "Font Mandarin",
+        other_fonts: "Font lain",
+        font_hint: "Huruf Mandarin yang tidak ada di font pilihan, dan semua pinyin, ditulis dengan font bawaan Windows.",
+        weight: "Tebal huruf",
+        weights: ["Tipis", "Normal", "Tebal"],
     },
 
     levels: ["Volume", "Kecerahan", "Keyboard"],

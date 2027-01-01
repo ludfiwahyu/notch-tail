@@ -27,10 +27,10 @@ Unduh dari [release terbaru](https://github.com/ludfiwahyu/notch-tail/releases/l
 Setiap perubahan kode di branch `main` menjadi release baru. Aplikasi mengeceknya saat dibuka dan setiap 6 jam, lalu memasangnya sendiri:
 
 1. File yang diunduh harus cocok dengan SHA-256 dari GitHub. Jika tidak, file itu dibuang.
-2. Aplikasi dibuka ulang setelah satu menit tanpa lagu dan tanpa notch yang terbuka.
+2. Aplikasi dibuka ulang setelah satu menit tanpa lagu, tanpa notch yang terbuka, dan tanpa jendela pengaturan.
 3. Setelah versi baru berjalan, versi lama di komputer dihapus.
 
-Matikan lewat **Perbarui Otomatis**: di menu tray untuk Windows, di **Pengaturan > Tentang** untuk macOS. **Cek Pembaruan** di menu tetap bisa dipakai. Di GitHub hanya release terbaru yang disimpan. Tag setiap versi tetap ada, jadi versi lama bisa dibangun ulang dari kodenya.
+Matikan di **Pengaturan > Tentang**. Di Windows bisa juga lewat **Perbarui Otomatis** di menu tray. **Cek Pembaruan** di menu tetap bisa dipakai. Di GitHub hanya release terbaru yang disimpan. Tag setiap versi tetap ada, jadi versi lama bisa dibangun ulang dari kodenya.
 
 ## Windows
 
@@ -38,12 +38,25 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 
 - **Notch tertutup** menampilkan sampul, visualizer, dan lirik selama lagu diputar. Semuanya hilang setelah lagu dijeda 3 detik.
 - **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, atau setelah diklik.
-- **Menu** terbuka dari ikon tray, klik kanan di notch, atau tombol gerigi: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan.
+- **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan.
+- **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
 - Selama ada aplikasi layar penuh, notch menghilang.
 
 Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Tombol yang tidak didukung pemutarnya berwarna abu-abu.
 
-Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`. Di sana juga bisa diatur yang belum ada di menu, misalnya `closed_place = "beside"` untuk lirik di samping notch. Aplikasinya harus ditutup dulu. Lirik disimpan di `%LOCALAPPDATA%\notch-tail\cache`.
+Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, lirik di `%LOCALAPPDATA%\notch-tail\cache`.
+
+### Pengaturan di Windows
+
+Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
+
+Pilihan di **Lirik**:
+
+- **Baris berikutnya**: sampai 3 baris di bawah baris yang sedang dinyanyikan, diatur terpisah untuk notch tertutup dan terbuka. Di samping notch selalu satu baris.
+- **Arah gulir**: dari bawah ke atas, atau dari kanan ke kiri dengan baris berikutnya di sebelah kanan.
+- **Ukuran font**: terpisah untuk notch tertutup dan terbuka.
+- **Jenis font**: semua font yang terpasang, dengan font Mandarin di urutan atas. Ketik namanya untuk mencarinya. Pinyin selalu memakai font bawaan Windows.
+- **Tebal huruf**: tipis, normal, atau tebal. Di layar dengan skala 100%, huruf Mandarin paling jelas dengan pilihan normal.
 
 ## macOS
 
@@ -173,7 +186,7 @@ cargo test -p notch-tail-core -p notch-tail-windows
 cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
 ```
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Salah satunya, `save_pictures`, menyimpan gambar notch Windows di berbagai keadaan tanpa menampilkannya di layar.
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Dua di antaranya, `save_pictures` dan `save_window`, menyimpan gambar notch dan jendela pengaturan Windows tanpa menampilkannya di layar.
 
 ## Struktur kode
 
@@ -193,7 +206,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | pencarian, LRC, pinyin, susunan baris | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
-| `settings/` | pengaturan semua platform | pengaturan khusus platform itu |
+| `settings/` | pengaturan semua platform | pengaturan khusus platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | | tombol, slider, dan komponen lain |
 | `utils/` | alat bantu tanpa API platform | animasi dan alat gambar |
@@ -208,7 +221,7 @@ Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris
 
 | Ingin | Buka |
 | --- | --- |
-| Menambah pengaturan | `settings/mod.rs` di `core`, atau di aplikasinya bila hanya untuk satu platform. Di macOS dilanjutkan ke `settings/options.rs` dan `settings/window/sections.rs`, di Windows ke `app/tray.rs` |
+| Menambah pengaturan | `settings/mod.rs` di `core`, atau di aplikasinya bila hanya untuk satu platform. Dilanjutkan ke `settings/window/sections.rs` di setiap aplikasi, dan di macOS juga ke `settings/options.rs` |
 | Mengubah teks atau menambah bahasa | `crates/core/src/strings/`. Teks yang belum ada di salah satu bahasa membuat build gagal |
 | Menambah sumber musik | Satu file di `features/music/sources/` |
 | Menambah layanan lirik | Satu file di `crates/core/src/features/lyrics/search/`, lalu daftarkan di `mod.rs`-nya |

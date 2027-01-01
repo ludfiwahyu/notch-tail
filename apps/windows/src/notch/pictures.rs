@@ -13,7 +13,7 @@ use windows::core::init_mta;
 
 use super::*;
 use crate::features::music;
-use crate::settings::{self, PeekStyle, Source};
+use crate::settings::{self, MAX_NEXT_LINES, PeekStyle, Roll, Source, Weight};
 
 const SCREEN: RECT = RECT {
     left: 0,
@@ -21,7 +21,7 @@ const SCREEN: RECT = RECT {
     right: 1920,
     bottom: 1080,
 };
-const LRC: &str = "[00:00.00]今天的天气很好\n[00:20.00]我们一起去海边唱歌\n[00:40.00]Selesai";
+const LRC: &str = "[00:00.00]今天的天气很好\n[00:20.00]我们一起去海边唱歌\n[00:40.00]繁體字夢想飛翔\n[00:50.00]Selesai";
 
 /// Satu lagu yang selalu berada di posisi yang sama.
 struct Song(Option<Playback>);
@@ -69,7 +69,7 @@ fn song(playing: bool) -> Playback {
 }
 
 /// BMP 32 bit dari piksel biru, hijau, merah, dan alfa. Baris pertama paling atas.
-fn bmp(pixels: &[[u8; 4]], width: usize) -> Vec<u8> {
+pub fn bmp(pixels: &[[u8; 4]], width: usize) -> Vec<u8> {
     let height = pixels.len() / width;
     let size = 54 + pixels.len() as u32 * 4;
     let mut file = b"BM".to_vec();
@@ -136,7 +136,7 @@ impl Scenery {
         let panel = Panel::new(Box::new(|_, _, _| None)).unwrap();
         let place = Place::new(SCREEN, dpi, tallest_lyrics());
         let mut notch = Notch::new(panel).unwrap();
-        notch.surface = Some(Surface::new(notch.panel.window, &place).unwrap());
+        notch.surface = Some(Surface::new(notch.panel.window, &place.extent()).unwrap());
         Self {
             notch,
             place,
@@ -153,6 +153,7 @@ impl Scenery {
             state: &state,
             settings,
             place: &self.place,
+            preview: self.notch.preview,
             reduce_motion: true,
             now,
         };
@@ -202,6 +203,14 @@ impl Picture {
 
 const AWAY: Point = Point::new(5_000.0, 5_000.0);
 
+/// Tempat gambar untuk dilihat sendiri.
+pub fn folder() -> PathBuf {
+    let folder = env::temp_dir().join("notch-tail-gambar");
+    fs::create_dir_all(&folder).unwrap();
+    println!("disimpan di {}", folder.display());
+    folder
+}
+
 #[test]
 fn the_closed_notch_covers_only_its_own_shape() {
     for dpi in [96, 144] {
@@ -231,6 +240,37 @@ fn a_playing_song_shows_its_cover_and_lyrics() {
 }
 
 #[test]
+fn the_closed_notch_makes_room_for_every_chosen_line() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let mut last = 0.0;
+    for lines in 0..=MAX_NEXT_LINES {
+        let settings = Settings {
+            closed_next_lines: lines,
+            ..Settings::default()
+        };
+        let picture = scenery.picture(&settings, false, AWAY);
+        let area = scenery.notch.scene.as_ref().unwrap().look.layout.lyrics;
+        assert!(area.height > last, "{lines} baris berikutnya");
+        // Baris terbawahnya tertulis, bukan hanya disediakan tempatnya.
+        let height = (area.height - last) / 2.0;
+        let bottom = Rect::new(area.x, area.y + area.height - height, area.width, height);
+        assert!(picture.has_ink(bottom), "{lines} baris berikutnya");
+        last = area.height;
+    }
+}
+
+#[test]
+fn settings_can_be_previewed_without_a_song() {
+    let mut scenery = Scenery::new(None, 96);
+    for (preview, open) in [(Preview::Open, true), (Preview::Closed, false)] {
+        scenery.notch.preview = Some(preview);
+        let picture = scenery.picture(&Settings::default(), open, AWAY);
+        let layout = scenery.notch.scene.as_ref().unwrap().look.layout;
+        assert!(picture.has_ink(layout.lyrics), "{preview:?}");
+    }
+}
+
+#[test]
 fn every_enabled_button_is_visible_and_clickable() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
     let settings = Settings::default();
@@ -243,7 +283,7 @@ fn every_enabled_button_is_visible_and_clickable() {
     assert_eq!(
         enabled.len(),
         7,
-        "lima tombol pemutar, ambil ulang, dan menu"
+        "lima tombol pemutar, ambil ulang, dan pengaturan"
     );
     for button in enabled {
         let Rect {
@@ -270,9 +310,7 @@ fn every_enabled_button_is_visible_and_clickable() {
 #[test]
 #[ignore = "hanya menyimpan gambar untuk dilihat"]
 fn save_pictures() {
-    let folder = env::temp_dir().join("notch-tail-gambar");
-    fs::create_dir_all(&folder).unwrap();
-    println!("disimpan di {}", folder.display());
+    let folder = folder();
     let below = Settings::default();
     let mut beside = below.clone();
     beside.closed_place = PeekStyle::Beside;
@@ -304,6 +342,27 @@ fn save_pictures() {
             AWAY,
         );
     }
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut playing = Scenery::new(Some(song(true)), dpi);
+        for (roll, direction) in [(Roll::Up, "naik"), (Roll::Left, "kiri")] {
+            let mut settings = below.clone();
+            settings.roll = roll;
+            settings.closed_next_lines = 2;
+            settings.next_lines = 3;
+            for (open, place) in [(false, "tertutup"), (true, "terbuka")] {
+                let name = format!("baris-{direction}-{place}-{scale}");
+                save(&mut playing, &name, &settings, open, AWAY);
+            }
+        }
+        for weight in Weight::ALL {
+            let settings = Settings {
+                weight,
+                ..below.clone()
+            };
+            let name = format!("tebal-{weight:?}-{scale}");
+            save(&mut playing, &name, &settings, false, AWAY);
+        }
+    }
     let mut paused = Scenery::new(Some(song(false)), 96);
     save(&mut paused, "jeda-terbuka", &below, true, AWAY);
     let button = paused.notch.home.as_ref().unwrap().header[0].rect;
@@ -319,9 +378,7 @@ fn save_pictures() {
 #[test]
 #[ignore = "tergantung lagu yang sedang diputar dan internet"]
 fn save_current_song() {
-    let folder = env::temp_dir().join("notch-tail-gambar");
-    fs::create_dir_all(&folder).unwrap();
-    println!("disimpan di {}", folder.display());
+    let folder = folder();
     let platform = Arc::new(music::Windows);
     let mut scenery = Scenery::of(platform, settings::cache_dir(), true, 96);
     let text = Settings::default().language.strings();

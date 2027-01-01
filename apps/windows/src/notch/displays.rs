@@ -11,6 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::BOOL;
 
 use crate::settings::Settings;
+use crate::utils::surface::Extent;
 
 /// Piksel per inci di skala 100%.
 const USUAL_DPI: f64 = 96.0;
@@ -52,6 +53,20 @@ impl Place {
         }
     }
 
+    /// Ukuran gambarnya. Titik asalnya di tengah tepi atas.
+    pub fn extent(&self) -> Extent {
+        let (width, height) = (
+            self.window.right - self.window.left,
+            self.window.bottom - self.window.top,
+        );
+        Extent {
+            width: width as u32,
+            height: height as u32,
+            origin: width / 2,
+            pixels: self.pixels,
+        }
+    }
+
     /// Titik di layar menjadi titik di `notch::geometry`.
     pub fn locate(&self, point: POINT) -> Point {
         let middle = f64::from(self.window.left + self.window.right) / 2.0;
@@ -80,6 +95,20 @@ pub fn place(settings: &Settings, lyrics: f64) -> Option<Place> {
         .or_else(|| screens.iter().find(|screen| screen.primary))
         .or_else(|| screens.first())?;
     Some(Place::new(screen.frame, screen.dpi, lyrics))
+}
+
+/// Nama setiap layar untuk `Settings::display`, dan keterangannya untuk pengguna. Nomornya sama seperti
+/// di pengaturan Windows.
+pub fn list(title: &str) -> Vec<(String, String)> {
+    let describe = |Screen { name, frame, .. }: Screen| {
+        let number = name.trim_start_matches(|letter: char| !letter.is_ascii_digit());
+        let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+        let text = format!("{title} {number} ({width} × {height})");
+        (name, text)
+    };
+    let mut list: Vec<_> = screens().into_iter().map(describe).collect();
+    list.sort();
+    list
 }
 
 fn screens() -> Vec<Screen> {
@@ -164,5 +193,8 @@ mod tests {
     fn there_is_at_least_one_screen() {
         let place = place(&Settings::default(), 100.0).expect("ada layar");
         assert!(place.pixels >= 1.0);
+        let (name, text) = &list("Layar")[0];
+        assert!(name.starts_with(r"\\.\DISPLAY"), "{name}");
+        assert!(text.starts_with("Layar 1 ("), "{text}");
     }
 }

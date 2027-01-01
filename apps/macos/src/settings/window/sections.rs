@@ -6,7 +6,6 @@ use objc2_foundation::{NSSize, NSString};
 
 use super::form::{CONTROL_WIDTH, Form, pin, set_width};
 use super::{Facts, Section, position};
-use crate::app::AUTHOR_URL;
 use crate::features::calendar::{Access, List};
 use crate::features::shelf::view::service_names;
 use crate::features::update;
@@ -14,7 +13,7 @@ use crate::settings::shortcuts::Recorder;
 use crate::settings::{
     Choice, Control, Height, Language, Meaning, Number, ShortcutAction, Source, Toggle,
 };
-use notch_tail_core::strings::LANGUAGE_NAMES;
+use notch_tail_core::strings::{AUTHOR_URL, LANGUAGE_NAMES};
 
 /// Nama aplikasi di pilihan sumber musik. Yang terakhir di `Source::ALL` adalah `any_app`.
 const SOURCES: [&str; 3] = ["Spotify", "Apple Music", "YouTube Music"];

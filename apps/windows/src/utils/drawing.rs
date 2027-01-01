@@ -1,6 +1,7 @@
 //! Menggambar bentuk, gambar, dan teks dengan Direct2D dan DirectWrite.
 //!
-//! Satuannya poin, sama seperti `notch::geometry`: titik asalnya di tengah tepi atas jendela.
+//! Satuannya poin, sama seperti `notch::geometry`. Titik asalnya ditentukan pemilik jendelanya: di
+//! tengah tepi atas untuk notch, dan di kiri atas untuk jendela pengaturan.
 
 use std::mem::ManuallyDrop;
 
@@ -14,10 +15,24 @@ use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 use windows::core::{BOOL, HSTRING, Interface, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::settings::{Typeface, Weight};
+
 /// Font teks. Huruf Mandarin dan Jepang diambil dari font lain oleh DirectWrite.
 const TEXT_FAMILY: &str = "Segoe UI";
 /// Font ikon di Windows 11, lalu di Windows 10. Kode ikonnya sama.
 const ICON_FAMILIES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+/// Huruf yang ada di font Mandarin. Font Jepang dan Korea hanya punya bentuk tradisionalnya.
+const HAN: [char; 2] = ['们', '这'];
+
+/// Perbedaan terang yang membuat saklar, slider, dan tulisan terlihat di latarnya, menurut WCAG.
+const VISIBLE: f64 = 4.0;
+/// Banyaknya campuran yang dicoba untuk mencapainya.
+const MIXES: u32 = 20;
+
+/// Gamma dan kontras huruf. Lebih terang dari bawaan Windows, yang membuat goresan tipis di latar hitam
+/// hampir hilang.
+const GAMMA: f32 = 1.4;
+const CONTRAST: f32 = 1.0;
 
 /// Warna merah, hijau, biru, masing-masing 0 sampai 1, dan kepekatannya.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +60,37 @@ impl Paint {
         }
     }
 
+    /// Warna yang sama, dicampur putih atau hitam seperlunya sampai terlihat di `background`.
+    pub fn visible_on(self, background: Self) -> Self {
+        let back = background.luminance();
+        let contrast = |paint: Self| {
+            let light = paint.luminance();
+            (light.max(back) + 0.05) / (light.min(back) + 0.05)
+        };
+        // Di luminans ini kontrasnya sama terhadap putih dan hitam.
+        let end = if back < 0.18 { 1.0 } else { 0.0 };
+        let mixed = |step| {
+            let part = f64::from(step) / f64::from(MIXES);
+            let color = self.color.map(|value| value + (end - value) * part);
+            Self { color, ..self }
+        };
+        let mut mixes = (0..MIXES).map(mixed);
+        let found = mixes.find(|paint| contrast(*paint) >= VISIBLE);
+        found.unwrap_or_else(|| mixed(MIXES))
+    }
+
+    /// Terangnya bagi mata: 0 untuk hitam, 1 untuk putih.
+    fn luminance(self) -> f64 {
+        let [red, green, blue] = self.color.map(|value| {
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
     fn native(self) -> D2D1_COLOR_F {
         let [r, g, b] = self.color.map(|value| value as f32);
         let a = self.alpha as f32;
@@ -69,7 +115,15 @@ pub enum Font {
     Icon(f64),
 }
 
-/// Satu baris teks yang sudah disusun.
+/// Font yang terpasang di komputer ini.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Family {
+    pub name: String,
+    /// Punya huruf Mandarin sendiri. Di font lain huruf itu diambil dari font bawaan Windows.
+    pub han: bool,
+}
+
+/// Teks yang sudah disusun.
 #[derive(Clone)]
 pub struct Text {
     layout: IDWriteTextLayout,
@@ -94,24 +148,77 @@ impl Writer {
 
     /// Teks selebar isinya.
     pub fn line(&self, text: &str, font: Font) -> Result<Text> {
-        self.compose(text, font, None)
+        self.compose(text, self.look(font), Limit::Nothing)
     }
 
     /// Teks yang dipotong dengan elipsis bila lebih lebar dari `width`.
     pub fn cut(&self, text: &str, font: Font, width: f64) -> Result<Text> {
-        self.compose(text, font, Some(width))
+        self.compose(text, self.look(font), Limit::Cut(width))
     }
 
-    fn compose(&self, text: &str, font: Font, width: Option<f64>) -> Result<Text> {
+    /// Teks yang dilipat bila lebih lebar dari `width`.
+    pub fn wrapped(&self, text: &str, font: Font, width: f64) -> Result<Text> {
+        self.compose(text, self.look(font), Limit::Wrap(width))
+    }
+
+    /// Satu baris dengan huruf pilihan pengguna.
+    pub fn typed(&self, text: &str, typeface: &Typeface, size: f64) -> Result<Text> {
+        self.compose(text, typed(typeface, size), Limit::Nothing)
+    }
+
+    /// Sama seperti `typed`, dan dipotong seperti `cut`.
+    pub fn typed_cut(
+        &self,
+        text: &str,
+        typeface: &Typeface,
+        size: f64,
+        width: f64,
+    ) -> Result<Text> {
+        self.compose(text, typed(typeface, size), Limit::Cut(width))
+    }
+
+    /// Semua font teks yang terpasang, menurut abjad.
+    pub fn families(&self) -> Result<Vec<Family>> {
+        let mut families = Vec::new();
+        let mut fonts = None;
+        // SAFETY: `fonts` hidup selama ditulis, dan setiap nomor lebih kecil dari jumlahnya.
+        unsafe {
+            self.factory.GetSystemFontCollection(&mut fonts, false)?;
+            let Some(fonts) = fonts else {
+                return Ok(families);
+            };
+            for index in 0..fonts.GetFontFamilyCount() {
+                // Font yang rusak dilewati.
+                let family = fonts
+                    .GetFontFamily(index)
+                    .and_then(|found| describe(&found));
+                families.extend(family.ok().flatten());
+            }
+        }
+        families.sort_by_key(|family| family.name.to_lowercase());
+        families.dedup_by(|a, b| a.name == b.name);
+        Ok(families)
+    }
+
+    fn look(&self, font: Font) -> Look {
         let (family, weight, size) = match font {
-            Font::Regular(size) => (HSTRING::from(TEXT_FAMILY), DWRITE_FONT_WEIGHT_NORMAL, size),
-            Font::Bold(size) => (
-                HSTRING::from(TEXT_FAMILY),
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                size,
-            ),
+            Font::Regular(size) => (TEXT_FAMILY.into(), DWRITE_FONT_WEIGHT_NORMAL, size),
+            Font::Bold(size) => (TEXT_FAMILY.into(), DWRITE_FONT_WEIGHT_SEMI_BOLD, size),
             Font::Icon(size) => (self.icons.clone(), DWRITE_FONT_WEIGHT_NORMAL, size),
         };
+        Look {
+            family,
+            weight,
+            size,
+        }
+    }
+
+    fn compose(&self, text: &str, look: Look, limit: Limit) -> Result<Text> {
+        let Look {
+            family,
+            weight,
+            size,
+        } = look;
         let text: Vec<u16> = text.encode_utf16().collect();
         let mut metrics = DWRITE_TEXT_METRICS::default();
         // SAFETY: semua objeknya milik factory ini, dan `metrics` hidup selama ditulis.
@@ -126,12 +233,17 @@ impl Writer {
                 size as f32,
                 locale(&text),
             )?;
-            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let limit = width.map_or(f32::MAX, |width| width.max(0.0) as f32);
+            if !matches!(limit, Limit::Wrap(_)) {
+                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            }
+            let width = match limit {
+                Limit::Nothing => f32::MAX,
+                Limit::Cut(width) | Limit::Wrap(width) => width.max(0.0) as f32,
+            };
             let layout = self
                 .factory
-                .CreateTextLayout(&text, &format, limit, f32::MAX)?;
-            if width.is_some() {
+                .CreateTextLayout(&text, &format, width, f32::MAX)?;
+            if matches!(limit, Limit::Cut(_)) {
                 let trimming = DWRITE_TRIMMING {
                     granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
                     ..Default::default()
@@ -147,6 +259,61 @@ impl Writer {
             f64::from(metrics.height),
         );
         Ok(Text { layout, size })
+    }
+}
+
+/// Keluarga, tebal, dan ukuran huruf.
+struct Look {
+    family: HSTRING,
+    weight: DWRITE_FONT_WEIGHT,
+    size: f64,
+}
+
+/// Yang dilakukan pada teks yang terlalu lebar.
+#[derive(Clone, Copy)]
+enum Limit {
+    Nothing,
+    Cut(f64),
+    Wrap(f64),
+}
+
+fn typed(typeface: &Typeface, size: f64) -> Look {
+    Look {
+        family: typeface.family.as_deref().unwrap_or(TEXT_FAMILY).into(),
+        weight: match typeface.weight {
+            Weight::Light => DWRITE_FONT_WEIGHT_LIGHT,
+            Weight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
+            Weight::Bold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        },
+        size,
+    }
+}
+
+/// `None` untuk font simbol, yang tidak punya huruf.
+fn describe(family: &IDWriteFontFamily) -> Result<Option<Family>> {
+    // SAFETY: semua alamatnya hidup selama ditulis, dan `name` punya tempat untuk nol penutupnya.
+    unsafe {
+        let font = family.GetFirstMatchingFont(
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+        )?;
+        let has = |letter: char| font.HasCharacter(u32::from(letter)).map(BOOL::as_bool);
+        if font.IsSymbolFont().as_bool() || !has('a')? {
+            return Ok(None);
+        }
+        let names = family.GetFamilyNames()?;
+        let (mut index, mut exists) = (0, BOOL::default());
+        names.FindLocaleName(w!("en-us"), &mut index, &mut exists)?;
+        // Tanpa nama Inggris, dipakai nama pertama.
+        let index = if exists.as_bool() { index } else { 0 };
+        let mut name = vec![0; names.GetStringLength(index)? as usize + 1];
+        names.GetString(index, &mut name)?;
+        name.pop();
+        Ok(Some(Family {
+            name: String::from_utf16_lossy(&name),
+            han: has(HAN[0])? && has(HAN[1])?,
+        }))
     }
 }
 
@@ -181,8 +348,9 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// `width` adalah lebar jendela dalam piksel, dan `pixels` piksel per poin.
-    pub fn new(device: &IDXGIDevice, width: i32, pixels: f64) -> Result<Self> {
+    /// `origin` adalah letak titik asal dari tepi kiri jendela dalam piksel, dan `pixels` piksel per
+    /// poin.
+    pub fn new(device: &IDXGIDevice, origin: i32, pixels: f64) -> Result<Self> {
         // SAFETY: semua objeknya dipakai di thread yang membuatnya.
         unsafe {
             let factory: ID2D1Factory1 =
@@ -192,17 +360,20 @@ impl Canvas {
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             // ClearType butuh latar yang tidak tembus pandang.
             context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            context.SetTextRenderingParams(&smooth_text()?);
             let brush = context.CreateSolidColorBrush(&BLACK.native(), None)?;
-            let scale = pixels as f32;
-            let base = Matrix3x2::scale(scale, scale)
-                * Matrix3x2::translation(f64::from(width / 2) as f32, 0.0);
             Ok(Self {
                 factory,
                 context,
                 brush,
-                base,
+                base: base(origin, pixels),
             })
         }
+    }
+
+    /// Ukuran jendelanya berubah, atau jendelanya pindah ke layar yang skalanya lain.
+    pub fn rescale(&mut self, origin: i32, pixels: f64) {
+        self.base = base(origin, pixels);
     }
 
     /// Menggambar satu frame ke `surface`.
@@ -278,6 +449,25 @@ impl Canvas {
         }
     }
 
+    /// Garis setebal `width` di tepi `rect`, di sebelah dalamnya.
+    pub fn bordered(&self, rect: Rect, radius: f64, width: f64, paint: Paint) {
+        let inner = Rect::new(
+            rect.x + width / 2.0,
+            rect.y + width / 2.0,
+            rect.width - width,
+            rect.height - width,
+        );
+        // SAFETY: kuasnya milik konteks ini.
+        unsafe {
+            self.context.DrawRoundedRectangle(
+                &corners(inner, radius - width / 2.0),
+                self.ink(paint),
+                width as f32,
+                None,
+            );
+        }
+    }
+
     /// Gambar yang memenuhi `rect`. Gambar yang tidak persegi dipotong tepinya.
     pub fn picture(
         &self,
@@ -332,8 +522,18 @@ impl Canvas {
         }
     }
 
-    /// Menulis teks dengan sudut kiri atas di `at`.
+    /// Menulis teks dengan sudut kiri atas di `at`. Barisnya digeser ke piksel terdekat supaya tajam.
     pub fn write(&self, text: &Text, at: Point, paint: Paint) {
+        self.print(text, at, paint, D2D1_DRAW_TEXT_OPTIONS_NONE);
+    }
+
+    /// Menulis teks yang sedang bergerak. Letaknya tidak dibulatkan, supaya gerakannya tidak
+    /// melompat dari piksel ke piksel.
+    pub fn write_moving(&self, text: &Text, at: Point, paint: Paint) {
+        self.print(text, at, paint, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+    }
+
+    fn print(&self, text: &Text, at: Point, paint: Paint, options: D2D1_DRAW_TEXT_OPTIONS) {
         if paint.alpha <= 0.0 {
             return;
         }
@@ -343,7 +543,7 @@ impl Canvas {
                 vector(at),
                 &text.layout,
                 self.ink(paint),
-                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
         }
     }
@@ -405,6 +605,19 @@ impl Canvas {
                 D2D1_INTERPOLATION_MODE_LINEAR,
                 D2D1_COMPOSITE_MODE_SOURCE_OVER,
             );
+        }
+    }
+
+    /// Yang digambar `draw` hanya terlihat di dalam `rect`.
+    pub fn within(&self, rect: Rect, draw: impl FnOnce(&Self) -> Result<()>) -> Result<()> {
+        let clip = corners(rect, 0.0).rect;
+        // SAFETY: setiap PushAxisAlignedClip ditutup PopAxisAlignedClip.
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            let drawn = draw(self);
+            self.context.PopAxisAlignedClip();
+            drawn
         }
     }
 
@@ -518,6 +731,29 @@ impl Canvas {
     }
 }
 
+/// Huruf yang dihaluskan ke samping dan ke atas. Bawaan Windows hanya menghaluskan ke samping, dan
+/// menggeser goresannya ke piksel terdekat. Huruf Mandarin, yang goresannya rapat, jadi terlihat pecah.
+fn smooth_text() -> Result<IDWriteRenderingParams3> {
+    // SAFETY: factory bersama ini boleh dipakai selama aplikasi berjalan.
+    unsafe {
+        let factory: IDWriteFactory3 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        factory.CreateCustomRenderingParams(
+            GAMMA,
+            CONTRAST,
+            CONTRAST,
+            0.0,
+            DWRITE_PIXEL_GEOMETRY_FLAT,
+            DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+            DWRITE_GRID_FIT_MODE_DISABLED,
+        )
+    }
+}
+
+fn base(origin: i32, pixels: f64) -> Matrix3x2 {
+    let scale = pixels as f32;
+    Matrix3x2::scale(scale, scale) * Matrix3x2::translation(origin as f32, 0.0)
+}
+
 const PIXELS: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT {
     format: DXGI_FORMAT_B8G8R8A8_UNORM,
     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
@@ -540,5 +776,97 @@ fn corners(rect: Rect, radius: f64) -> D2D1_ROUNDED_RECT {
         },
         radiusX: radius as f32,
         radiusY: radius as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::surface::{Extent, Surface};
+    use crate::utils::window::Window;
+    use windows::Win32::UI::WindowsAndMessaging::{WS_EX_NOREDIRECTIONBITMAP, WS_POPUP};
+
+    #[test]
+    fn colors_change_only_when_they_would_be_hard_to_see() {
+        let brown = Paint::from(Color(79, 59, 53));
+        let [red, green, blue] = brown.visible_on(BLACK).color;
+        assert!(red > green && green > blue && blue > 0.3, "tetap cokelat");
+        assert_eq!(brown.visible_on(WHITE), brown);
+
+        let yellow = Paint::from(Color(255, 210, 60));
+        assert_eq!(yellow.visible_on(BLACK), yellow);
+        assert!(yellow.visible_on(WHITE).color[0] < 0.7);
+
+        // Warna yang sama dengan latarnya pun menjadi terlihat.
+        for background in [BLACK, WHITE] {
+            let [value, ..] = background.visible_on(background).color;
+            assert!((value - background.color[0]).abs() > 0.4);
+        }
+    }
+
+    #[test]
+    fn only_moving_text_stops_between_pixels() {
+        let handler = Box::new(|_, _, _| None);
+        let window = Window::new(w!("x"), WS_POPUP, WS_EX_NOREDIRECTIONBITMAP, handler).unwrap();
+        let extent = Extent {
+            width: 60,
+            height: 40,
+            origin: 0,
+            pixels: 1.0,
+        };
+        let surface = Surface::new(window.handle, &extent).unwrap();
+        let text = Writer::new().unwrap().line("们", Font::Regular(20.0));
+        let text = text.unwrap();
+        // Banyaknya gambar yang berbeda selama teksnya bergeser satu piksel.
+        let pictures = |write: fn(&Canvas, &Text, Point, Paint)| {
+            let drawn = (0..10).map(|step| {
+                let at = Point::new(10.0, 5.0 + f64::from(step) / 10.0);
+                let picture = surface.picture(|canvas| {
+                    write(canvas, &text, at, WHITE);
+                    Ok(())
+                });
+                picture.unwrap().0
+            });
+            let mut drawn: Vec<_> = drawn.collect();
+            drawn.dedup();
+            drawn.len()
+        };
+        assert!(pictures(Canvas::write) <= 2, "teks diam tetap tajam");
+        assert!(pictures(Canvas::write_moving) >= 4, "gerakannya halus");
+    }
+
+    #[test]
+    fn installed_fonts_are_listed_once_and_without_symbols() {
+        let families = Writer::new().unwrap().families().unwrap();
+        let names: Vec<_> = families.iter().map(|family| family.name.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_by_key(|name| name.to_lowercase());
+        sorted.dedup();
+        assert_eq!(names, sorted);
+        assert!(names.contains(&TEXT_FAMILY));
+        for symbols in ["Wingdings", "Segoe MDL2 Assets"] {
+            assert!(!names.contains(&symbols), "{symbols}");
+        }
+        for family in families {
+            match family.name.as_str() {
+                TEXT_FAMILY => assert!(!family.han),
+                // Tidak ada di semua edisi Windows.
+                "Microsoft YaHei" | "Microsoft JhengHei" => assert!(family.han),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_hint_wraps_and_a_long_name_is_cut() {
+        let writer = Writer::new().unwrap();
+        let text = "Tulisan yang cukup panjang untuk satu baris";
+        let font = Font::Regular(13.0);
+        let whole = writer.line(text, font).unwrap().size;
+        let width = whole.width / 2.0;
+        let wrapped = writer.wrapped(text, font, width).unwrap().size;
+        assert!(wrapped.width <= width && wrapped.height > whole.height);
+        let cut = writer.cut(text, font, width).unwrap().size;
+        assert!(cut.width <= width && cut.height == whole.height);
     }
 }

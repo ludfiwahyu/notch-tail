@@ -1,6 +1,6 @@
 //! Teks bahasa Inggris.
 
-use super::{Groups, Strings, Update};
+use super::{Groups, Strings, Update, Windows};
 
 pub const ENGLISH: Strings = Strings {
     nothing_playing: "Nothing playing",
@@ -292,6 +292,18 @@ pub const ENGLISH: Strings = Strings {
         lines: "Changing lines",
         words: "Pinyin and translation",
         files: "Files on the shelf",
+    },
+    windows: Windows {
+        hide_in_fullscreen: "Hide while an app is full screen",
+        system_accent: "Match Windows",
+        letters: "Text",
+        font: "Font",
+        default_font: "Windows default",
+        chinese_fonts: "Chinese fonts",
+        other_fonts: "Other fonts",
+        font_hint: "Chinese characters missing from the chosen font, and all pinyin, use the Windows default font.",
+        weight: "Weight",
+        weights: ["Light", "Regular", "Bold"],
     },
 
     levels: ["Volume", "Brightness", "Keyboard"],

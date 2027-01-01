@@ -14,12 +14,31 @@ use crate::features::lyrics::layout::{
     Style, distances, length, travel,
 };
 use crate::features::lyrics::{Content, Line, Shown};
-use crate::settings::{Color, Roll};
+use crate::settings::{Color, Roll, Settings, Typeface};
 use crate::utils::animation::{Animated, Curve};
-use crate::utils::drawing::{Canvas, Font, Paint, Text, Writer};
+use crate::utils::drawing::{Canvas, Paint, Text, Writer};
+
+/// Ukuran, susunan, dan huruf liriknya.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lettering {
+    style: Style,
+    words: Typeface,
+    pinyin: Typeface,
+}
+
+impl Lettering {
+    pub fn new(style: Style, settings: &Settings) -> Self {
+        let [words, pinyin] = settings.typefaces();
+        Self {
+            style,
+            words,
+            pinyin,
+        }
+    }
+}
 
 pub struct LyricView {
-    style: Option<Style>,
+    lettering: Option<Lettering>,
     content: Content,
     blocks: Vec<Block>,
     /// Baris yang sedang bergulir keluar.
@@ -35,7 +54,7 @@ pub struct LyricView {
 impl LyricView {
     pub fn new(now: Instant) -> Self {
         Self {
-            style: None,
+            lettering: None,
             content: Content::default(),
             blocks: Vec::new(),
             leaving: Vec::new(),
@@ -51,21 +70,22 @@ impl LyricView {
         self.area.go(area, curve, now);
     }
 
-    /// Dipanggil tiap tick. Menyusun ulang semuanya bila `style` berubah, selain itu hanya
+    /// Dipanggil tiap tick. Menyusun ulang semuanya bila `lettering` berubah, selain itu hanya
     /// memindahkan baris. `progress` adalah bagian baris sekarang yang sudah dinyanyikan.
     /// Mengembalikan `true` bila gambarnya berubah.
     pub fn show(
         &mut self,
         writer: &Writer,
-        style: &Style,
+        lettering: &Lettering,
         content: &Content,
         progress: f64,
         now: Instant,
     ) -> Result<bool> {
+        let style = &lettering.style;
         self.leaving.retain(|block| block.is_moving(now));
-        let restyled = self.style.as_ref() != Some(style);
+        let restyled = self.lettering.as_ref() != Some(lettering);
         if restyled {
-            self.style = Some(style.clone());
+            self.lettering = Some(lettering.clone());
             self.leaving.clear();
             self.blocks.clear();
             self.widest = 0.0;
@@ -74,7 +94,12 @@ impl LyricView {
         if changed {
             self.content = content.clone();
             let skipped = mem::take(&mut self.skips_roll);
-            self.arrange(writer, style, !restyled && !style.still && !skipped, now)?;
+            self.arrange(
+                writer,
+                lettering,
+                !restyled && !style.still && !skipped,
+                now,
+            )?;
         }
         let window = self.area.target().width;
         let target = style.pan(spans(&self.blocks), window, progress);
@@ -115,12 +140,13 @@ impl LyricView {
     fn arrange(
         &mut self,
         writer: &Writer,
-        style: &Style,
+        lettering: &Lettering,
         animated: bool,
         now: Instant,
     ) -> Result<()> {
+        let style = &lettering.style;
         let stack = style.stack(self.content.pinyin, self.content.meaning);
-        let pen = Pen { writer, style };
+        let pen = Pen { writer, lettering };
 
         let mut old = mem::take(&mut self.blocks);
         let before: Vec<Placed> = old
@@ -209,7 +235,7 @@ impl LyricView {
 
     /// `opacity` berlaku untuk semua barisnya.
     pub fn draw(&self, canvas: &Canvas, opacity: f64, now: Instant) -> Result<()> {
-        let Some(style) = &self.style else {
+        let Some(Lettering { style, .. }) = &self.lettering else {
             return Ok(());
         };
         if opacity <= 0.0 || (self.blocks.is_empty() && self.leaving.is_empty()) {
@@ -231,9 +257,10 @@ impl LyricView {
             }
         };
         let origin = Point::new(style.align(x) - self.panned.at(now), style.align(area.y));
+        let sliding = self.panned.is_moving(now) || self.area.is_moving(now);
         canvas.feathered(line, fades, |canvas| {
             for block in self.leaving.iter().chain(&self.blocks) {
-                block.draw(canvas, origin, style.roll, opacity, now)?;
+                block.draw(canvas, origin, style.roll, (opacity, sliding), now)?;
             }
             Ok(())
         })
@@ -264,9 +291,14 @@ struct Block {
 impl Block {
     fn new(shown: &Shown, pen: &Pen, now: Instant) -> Result<Self> {
         let line = &shown.line;
-        let mut rows = vec![pen.row(&line.text, 1.0, pen.style.text_color)?];
+        let Lettering {
+            style,
+            words,
+            pinyin: small,
+        } = pen.lettering;
+        let mut rows = vec![pen.row(&line.text, words, 1.0, style.text_color)?];
         if let Some(pinyin) = &line.pinyin {
-            rows.push(pen.row(pinyin, PINYIN_SCALE, pen.style.pinyin_color)?);
+            rows.push(pen.row(pinyin, small, PINYIN_SCALE, style.pinyin_color)?);
         }
         Ok(Self {
             index: shown.index,
@@ -297,7 +329,10 @@ impl Block {
         self.line.meaning = meaning.map(str::to_string);
         self.meaning_opacity = Animated::new(0.0, now);
         self.meaning = meaning
-            .map(|meaning| pen.row(meaning, MEANING_SCALE, pen.style.meaning_color))
+            .map(|meaning| {
+                let Lettering { style, pinyin, .. } = pen.lettering;
+                pen.row(meaning, pinyin, MEANING_SCALE, style.meaning_color)
+            })
             .transpose()?;
         Ok(())
     }
@@ -309,17 +344,19 @@ impl Block {
             || (self.meaning.is_some() && self.meaning_opacity.is_moving(now))
     }
 
+    /// `sliding` bila `origin` sedang bergerak.
     fn draw(
         &self,
         canvas: &Canvas,
         origin: Point,
         roll: Roll,
-        opacity: f64,
+        (opacity, sliding): (f64, bool),
         now: Instant,
     ) -> Result<()> {
         let opacity = opacity * self.opacity.at(now);
         let spot = self.spot.at(now);
         let at = Point::new(origin.x + spot.x, origin.y + spot.y);
+        let moving = sliding || self.spot.is_moving(now) || self.scale.is_moving(now);
         canvas.scaled(at, self.scale.at(now), |canvas| {
             let mut y = 0.0;
             let mut write = |row: &Row, opacity: f64| {
@@ -330,7 +367,12 @@ impl Block {
                 };
                 // Teks yang dikecilkan berada di tengah tinggi yang disediakan.
                 let at = Point::new(x, y + (row.height - size.height) / 2.0);
-                canvas.write(&row.text, at, row.paint.faded(opacity));
+                let paint = row.paint.faded(opacity);
+                if moving {
+                    canvas.write_moving(&row.text, at, paint);
+                } else {
+                    canvas.write(&row.text, at, paint);
+                }
                 y += row.height;
             };
             for row in &self.rows {
@@ -355,18 +397,19 @@ struct Row {
 /// Menyusun teks menurut sebuah gaya.
 struct Pen<'a> {
     writer: &'a Writer,
-    style: &'a Style,
+    lettering: &'a Lettering,
 }
 
 impl Pen<'_> {
-    fn row(&self, text: &str, scale: f64, color: Color) -> Result<Row> {
-        let font_size = self.style.font_size * scale;
-        let (mut fitted, widest) = (font_size, self.style.max_width);
-        let mut line = self.writer.line(text, Font::Bold(fitted))?;
+    fn row(&self, text: &str, typeface: &Typeface, scale: f64, color: Color) -> Result<Row> {
+        let style = &self.lettering.style;
+        let font_size = style.font_size * scale;
+        let (mut fitted, widest) = (font_size, style.max_width);
+        let mut line = self.writer.typed(text, typeface, fitted)?;
         // Huruf kecil relatif lebih lebar, jadi sekali mengecilkan belum tentu cukup.
-        while self.style.shrinks() && line.size.width > widest {
+        while style.shrinks() && line.size.width > widest {
             fitted *= 0.99 * widest / line.size.width;
-            line = self.writer.line(text, Font::Bold(fitted))?;
+            line = self.writer.typed(text, typeface, fitted)?;
         }
         Ok(Row {
             text: line,
@@ -379,7 +422,7 @@ impl Pen<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Settings;
+    use crate::settings::Weight;
 
     fn line(index: usize, slot: usize, text: &str) -> Shown {
         Shown {
@@ -401,13 +444,16 @@ mod tests {
         }
     }
 
-    fn style(width: f64) -> Style {
-        Style::new(&Settings::default(), 20.0, width, 1, false, 1.0)
+    fn lettering(settings: &Settings, width: f64) -> Lettering {
+        Lettering::new(Style::new(settings, 20.0, width, 1, false, 1.0), settings)
     }
 
     #[test]
     fn the_next_line_rolls_up_and_the_old_one_leaves() {
-        let (writer, style) = (Writer::new().unwrap(), style(500.0));
+        let (writer, style) = (
+            Writer::new().unwrap(),
+            lettering(&Settings::default(), 500.0),
+        );
         let start = Instant::now();
         let mut view = LyricView::new(start);
         let first = content(&[line(0, 0, "故事的小黄花"), line(1, 1, "从出生那年就飘着")]);
@@ -429,8 +475,34 @@ mod tests {
     }
 
     #[test]
+    fn another_font_or_weight_rewrites_the_lines_at_once() {
+        let (writer, now) = (Writer::new().unwrap(), Instant::now());
+        let mut view = LyricView::new(now);
+        let words = content(&[line(0, 0, "mimimi")]);
+        let mut settings = Settings::default();
+        let mut width = |settings: &Settings| {
+            let lettering = lettering(settings, 500.0);
+            assert!(view.show(&writer, &lettering, &words, 0.0, now).unwrap());
+            assert!(!view.is_moving(now));
+            let rows = &view.blocks[0].rows;
+            (rows[0].text.size.width, rows[1].text.size.width)
+        };
+        let usual = width(&settings);
+        settings.weight = Weight::Bold;
+        let bold = width(&settings);
+        assert!(bold.0 > usual.0 && bold.1 > usual.1);
+        settings.font = Some("Consolas".to_string());
+        let other = width(&settings);
+        assert_ne!(other.0, bold.0);
+        assert_eq!(other.1, bold.1, "pinyin tetap memakai font Windows");
+    }
+
+    #[test]
     fn long_lines_shrink_until_they_fit() {
-        let (writer, style) = (Writer::new().unwrap(), style(120.0));
+        let (writer, style) = (
+            Writer::new().unwrap(),
+            lettering(&Settings::default(), 120.0),
+        );
         let now = Instant::now();
         let mut view = LyricView::new(now);
         let long = content(&[line(0, 0, "这一行歌词实在是太长了所以一定放不下")]);

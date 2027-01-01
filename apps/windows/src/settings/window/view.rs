@@ -1,0 +1,830 @@
+//! Isi jendela pengaturan: sidebar, bagian yang dipilih, dan akibat mouse serta keyboard di sana. Tidak
+//! memanggil Windows selain untuk menggambar.
+
+use std::time::{Duration, Instant};
+
+use notch_tail_core::notch::geometry::{Point, Rect, Size};
+use notch_tail_core::strings::Strings;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::core::Result;
+
+use super::form::{Control, Page, Set, TEXT, Tools, Touch, slider_value, snapped};
+use super::list::{List, Released};
+use super::palette::Palette;
+use super::sections::{self, Facts, Section};
+use crate::components::button::icons;
+use crate::settings::{Color, Preview, Settings};
+use crate::utils::animation::{Animated, Curve};
+use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
+use crate::utils::theme::Theme;
+
+const MARGIN: f64 = 24.0;
+const SIDEBAR_WIDTH: f64 = 180.0;
+const SIDEBAR_MARGIN: f64 = 10.0;
+const SIDEBAR_ROW: f64 = 30.0;
+const SIDEBAR_TITLE: f64 = 26.0;
+/// Tinggi title bar, yang isinya menyatu dengan jendela.
+const TITLE_BAR: f64 = 38.0;
+/// Jarak isi bagian dari title bar.
+const PAGE_TOP: f64 = 8.0;
+const CLOSE_WIDTH: f64 = 46.0;
+const CLOSE_RED: Paint = Paint::new([0.77, 0.17, 0.11], 1.0);
+/// Tempat batang gulir di tepi kanan, dan tebal batangnya.
+const SCROLLER: f64 = 12.0;
+const SCROLLER_THICKNESS: f64 = 5.0;
+/// Jarak gulir untuk satu panah keyboard.
+const LINE: f64 = 40.0;
+
+const SECTION_TITLE: Font = Font::Bold(15.0);
+const HEADING: Font = Font::Bold(11.0);
+
+const SCROLLING: Curve = Curve::Ease(Duration::from_millis(160));
+const SLIDING: Curve = Curve::Ease(Duration::from_millis(160));
+
+/// Yang diminta pengguna, dan dikerjakan oleh `app`.
+pub enum Request {
+    Change(Box<dyn FnOnce(&mut Settings)>),
+    /// Membuka aplikasi saat login.
+    Login(bool),
+    /// Memilih warna, mulai dari warna sekarang.
+    Color(Color, Set<Color>),
+    Visit(&'static str),
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Close,
+    Section(Section),
+    /// Kontrol di baris ke sekian.
+    Control(usize),
+    Scroller,
+}
+
+/// Bagian yang menerima tombol keyboard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Focus {
+    Sidebar,
+    Control(usize),
+}
+
+pub struct View {
+    writer: Writer,
+    palette: Palette,
+    size: Size,
+    /// Piksel per poin.
+    pixels: f64,
+    section: Section,
+    settings: Settings,
+    facts: Facts,
+    page: Page,
+    scroll: Animated<f64>,
+    mouse: Option<Point>,
+    /// Yang sedang ditekan dengan mouse.
+    held: Option<Target>,
+    focus: Focus,
+    /// Fokusnya hanya terlihat selama pengguna memakai keyboard.
+    shows_focus: bool,
+    list: Option<List>,
+    /// Saklar yang baru diubah, dan letak kenopnya.
+    sliding: Option<(usize, Animated<f64>)>,
+    preview: Option<Preview>,
+}
+
+impl View {
+    pub fn new(theme: Theme, size: Size, now: Instant) -> Result<Self> {
+        Ok(Self {
+            writer: Writer::new()?,
+            palette: Palette::new(theme),
+            size,
+            pixels: 1.0,
+            section: Section::General,
+            settings: Settings::default(),
+            facts: Facts::default(),
+            page: Page::default(),
+            scroll: Animated::new(0.0, now),
+            mouse: None,
+            held: None,
+            focus: Focus::Sidebar,
+            shows_focus: false,
+            list: None,
+            sliding: None,
+            preview: None,
+        })
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.palette = Palette::new(theme);
+    }
+
+    pub fn resize(&mut self, size: Size, pixels: f64, now: Instant) -> Result<()> {
+        if (self.size, self.pixels) == (size, pixels) {
+            return Ok(());
+        }
+        (self.size, self.pixels) = (size, pixels);
+        self.list = None;
+        self.arrange(now)
+    }
+
+    /// Keadaan notch yang harus diperlihatkan sekarang.
+    pub fn preview(&self) -> Option<Preview> {
+        self.preview
+    }
+
+    pub fn title(&self) -> &'static str {
+        self.text().settings_title
+    }
+
+    fn text(&self) -> &'static Strings {
+        self.settings.language.strings()
+    }
+
+    /// Jendelanya akan tampil lagi, di bagian yang terakhir dibuka.
+    pub fn reopen(&mut self) {
+        self.release_all();
+        self.preview = self.section.preview();
+    }
+
+    /// Jendelanya kehilangan mouse dan keyboard.
+    pub fn release_all(&mut self) {
+        self.list = None;
+        self.held = None;
+        self.mouse = None;
+    }
+
+    /// Menyamakan isinya dengan pengaturan.
+    pub fn refresh(
+        &mut self,
+        settings: &Settings,
+        facts: Option<Facts>,
+        now: Instant,
+    ) -> Result<()> {
+        self.settings = settings.clone();
+        if let Some(facts) = facts {
+            // Daftar font hanya dibaca sekali, karena harus membuka semua file font.
+            let families = self.facts.families.clone();
+            self.facts = Facts { families, ..facts };
+        }
+        self.arrange(now)
+    }
+
+    fn arrange(&mut self, now: Instant) -> Result<()> {
+        if self.section == Section::Lyrics && self.facts.families.is_empty() {
+            self.facts.families = self.writer.families()?.into();
+        }
+        let form = sections::form(self.section, &self.settings, &self.facts);
+        let width = self.size.width - SIDEBAR_WIDTH - 2.0 * MARGIN;
+        let left = SIDEBAR_WIDTH + MARGIN;
+        let page = Page::new(&self.writer, form, left, width)?;
+        let old = std::mem::replace(&mut self.page, page);
+        self.slide_switches(&old, now);
+        let scroll = self.scroll.target().min(self.most_scroll());
+        if scroll != self.scroll.target() {
+            self.scroll.go(scroll, Curve::Jump, now);
+        }
+        if let Focus::Control(index) = self.focus
+            && !self.is_usable(index)
+        {
+            self.focus = Focus::Sidebar;
+        }
+        Ok(())
+    }
+
+    /// Kenop saklar yang berubah bergeser ke letaknya yang baru.
+    fn slide_switches(&mut self, old: &Page, now: Instant) {
+        let position = |page: &Page, index: usize| match page.rows.get(index)?.row.control {
+            Control::Switch(on, _) | Control::Login(on) => Some(if on { 1.0 } else { 0.0 }),
+            _ => None,
+        };
+        if old.rows.len() != self.page.rows.len() {
+            self.sliding = None;
+            return;
+        }
+        for index in 0..old.rows.len() {
+            let (Some(from), Some(to)) = (position(old, index), position(&self.page, index)) else {
+                continue;
+            };
+            if from != to {
+                let mut knob = Animated::new(from, now);
+                knob.go(to, SLIDING, now);
+                self.sliding = Some((index, knob));
+            }
+        }
+    }
+
+    fn is_usable(&self, index: usize) -> bool {
+        let placed = self.page.rows.get(index);
+        placed.is_some_and(|placed| placed.row.is_usable())
+    }
+
+    pub fn is_moving(&self, now: Instant) -> bool {
+        let sliding = self.sliding.as_ref();
+        self.scroll.is_moving(now) || sliding.is_some_and(|(_, knob)| knob.is_moving(now))
+    }
+
+    // Letak setiap bagian.
+
+    /// Baris sidebar, dari atas ke bawah.
+    fn sidebar(&self) -> impl Iterator<Item = (Section, Rect)> {
+        let text = self.text();
+        let mut y = TITLE_BAR;
+        Section::ALL.into_iter().map(move |section| {
+            if section.heading(text).is_some() {
+                y += SIDEBAR_TITLE;
+            }
+            let width = SIDEBAR_WIDTH - 2.0 * SIDEBAR_MARGIN;
+            let row = Rect::new(SIDEBAR_MARGIN, y, width, SIDEBAR_ROW - 2.0);
+            y += SIDEBAR_ROW;
+            (section, row)
+        })
+    }
+
+    fn close_button(&self) -> Rect {
+        let x = self.size.width - CLOSE_WIDTH;
+        Rect::new(x, 0.0, CLOSE_WIDTH, TITLE_BAR - 6.0)
+    }
+
+    /// Tempat isi bagian yang terlihat.
+    fn viewport(&self) -> Rect {
+        Rect::new(
+            SIDEBAR_WIDTH,
+            TITLE_BAR,
+            self.size.width - SIDEBAR_WIDTH,
+            self.size.height - TITLE_BAR,
+        )
+    }
+
+    fn most_scroll(&self) -> f64 {
+        let whole = PAGE_TOP + self.page.height + MARGIN;
+        (whole - self.viewport().height).max(0.0)
+    }
+
+    /// Letak titik asal halaman di jendela, dibulatkan ke piksel supaya semuanya bergeser bersama.
+    fn page_top(&self, now: Instant) -> f64 {
+        let scroll = (self.scroll.at(now) * self.pixels).round() / self.pixels;
+        TITLE_BAR + PAGE_TOP - scroll
+    }
+
+    /// Batang gulir, bila isinya tidak muat.
+    fn scroller(&self, now: Instant) -> Option<Rect> {
+        let most = self.most_scroll();
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = self.viewport();
+        let length = (height * height / (height + most)).max(30.0);
+        (most > 0.0).then(|| {
+            let y = y + (height - length) * self.scroll.at(now) / most;
+            Rect::new(x + width - SCROLLER, y, SCROLLER, length)
+        })
+    }
+
+    fn target_at(&self, point: Point, now: Instant) -> Option<Target> {
+        if self.close_button().contains(point) {
+            return Some(Target::Close);
+        }
+        if let Some((section, _)) = self.sidebar().find(|(_, row)| row.contains(point)) {
+            return Some(Target::Section(section));
+        }
+        if !self.viewport().contains(point) {
+            return None;
+        }
+        if point.x >= self.size.width - SCROLLER && self.most_scroll() > 0.0 {
+            return Some(Target::Scroller);
+        }
+        let point = Point::new(point.x, point.y - self.page_top(now));
+        self.page.control_at(point).map(Target::Control)
+    }
+
+    /// Menyeret titik ini memindahkan jendelanya.
+    pub fn is_title_bar(&self, point: Point, now: Instant) -> bool {
+        let covered = self.list.as_ref();
+        point.y < TITLE_BAR
+            && self.target_at(point, now).is_none()
+            && !covered.is_some_and(|list| list.area.contains(point))
+    }
+
+    /// Kursor berada di atas tautan.
+    pub fn is_over_link(&self, now: Instant) -> bool {
+        let target = self.mouse.and_then(|mouse| self.target_at(mouse, now));
+        let Some(Target::Control(index)) = target.filter(|_| self.list.is_none()) else {
+            return false;
+        };
+        matches!(self.page.rows[index].row.control, Control::Link(_))
+    }
+
+    // Mouse.
+
+    pub fn press(&mut self, point: Point, now: Instant) -> Result<Option<Request>> {
+        self.mouse = Some(point);
+        self.shows_focus = false;
+        if let Some(list) = &self.list {
+            // Klik di luar daftarnya hanya menutupnya.
+            if !list.area.contains(point) {
+                self.list = None;
+            }
+            return Ok(None);
+        }
+        self.held = self.target_at(point, now);
+        match self.held {
+            Some(Target::Section(section)) => {
+                self.focus = Focus::Sidebar;
+                self.show_section(section, now)?;
+            }
+            Some(Target::Control(index)) => {
+                self.focus = Focus::Control(index);
+                if matches!(self.page.rows[index].row.control, Control::Popup { .. }) {
+                    self.held = None;
+                    self.open_list(index, Some(point), now);
+                }
+            }
+            _ => {}
+        }
+        Ok(self.drag(point, now))
+    }
+
+    pub fn moved(&mut self, point: Point, now: Instant) -> Option<Request> {
+        self.mouse = Some(point);
+        if let Some(list) = &mut self.list {
+            list.moved(point);
+            return None;
+        }
+        self.drag(point, now)
+    }
+
+    pub fn left(&mut self) {
+        self.mouse = None;
+    }
+
+    pub fn release(&mut self, point: Point, now: Instant) -> Option<Request> {
+        if let Some(list) = &mut self.list {
+            let row = list.row;
+            return match list.released(point) {
+                Released::StaysOpen => None,
+                Released::Closes => {
+                    self.list = None;
+                    None
+                }
+                Released::Chooses(index) => self.choose(row, index),
+            };
+        }
+        let held = self.held.take()?;
+        if self.target_at(point, now) != Some(held) {
+            return None;
+        }
+        match held {
+            Target::Close => Some(Request::Close),
+            Target::Control(index) => self.activate(index, now),
+            Target::Section(_) | Target::Scroller => None,
+        }
+    }
+
+    /// Slider atau batang gulir yang sedang ditekan mengikuti kursor.
+    fn drag(&mut self, point: Point, now: Instant) -> Option<Request> {
+        match self.held? {
+            Target::Scroller => {
+                let Rect { y, height, .. } = self.viewport();
+                let length = self.scroller(now)?.height;
+                let fraction = (point.y - y - length / 2.0) / (height - length);
+                let scroll = fraction.clamp(0.0, 1.0) * self.most_scroll();
+                self.scroll.go(scroll, Curve::Jump, now);
+                None
+            }
+            Target::Control(index) => {
+                let placed = &self.page.rows[index];
+                let Control::Slider { range, .. } = placed.row.control else {
+                    return None;
+                };
+                self.slide_to(index, slider_value(placed.control, range, point.x))
+            }
+            Target::Close | Target::Section(_) => None,
+        }
+    }
+
+    /// `change` positif menggulir ke bawah, dalam poin.
+    pub fn wheel(&mut self, change: f64, now: Instant) {
+        if let Some(list) = &mut self.list {
+            list.scroll_by(change);
+            if let Some(mouse) = self.mouse {
+                list.moved(mouse);
+            }
+            return;
+        }
+        // Trackpad mengirim banyak geseran kecil, yang sudah halus dengan sendirinya.
+        let curve = SCROLLING.when(change.abs() >= LINE);
+        self.scroll_to(self.scroll.target() + change, curve, now);
+    }
+
+    fn scroll_to(&mut self, scroll: f64, curve: Curve, now: Instant) {
+        let scroll = scroll.clamp(0.0, self.most_scroll());
+        if scroll != self.scroll.target() {
+            self.scroll.go(scroll, curve, now);
+        }
+    }
+
+    // Keyboard.
+
+    pub fn key(&mut self, key: VIRTUAL_KEY, shift: bool, now: Instant) -> Result<Option<Request>> {
+        if let Some(list) = &mut self.list {
+            match key {
+                VK_UP => list.step(-1),
+                VK_DOWN => list.step(1),
+                VK_PRIOR => list.step(-10),
+                VK_NEXT => list.step(10),
+                VK_HOME => list.step(isize::MIN),
+                VK_END => list.step(isize::MAX),
+                VK_ESCAPE | VK_TAB => self.list = None,
+                // Bagian dari nama yang sedang diketik, yang diurus `letter`.
+                VK_SPACE if list.is_typing(now) => {}
+                VK_RETURN | VK_SPACE => {
+                    let row = list.row;
+                    return Ok(match list.highlighted {
+                        Some(index) => self.choose(row, index),
+                        None => None,
+                    });
+                }
+                _ => {}
+            }
+            return Ok(None);
+        }
+        let height = self.viewport().height - LINE;
+        let target = self.scroll.target();
+        match key {
+            VK_ESCAPE => return Ok(Some(Request::Close)),
+            VK_TAB => self.move_focus(shift, now),
+            VK_PRIOR => self.scroll_to(target - height, SCROLLING, now),
+            VK_NEXT => self.scroll_to(target + height, SCROLLING, now),
+            VK_HOME => self.scroll_to(0.0, SCROLLING, now),
+            VK_END => self.scroll_to(f64::MAX, SCROLLING, now),
+            _ => {
+                return match self.focus {
+                    Focus::Sidebar => self.sidebar_key(key, now),
+                    Focus::Control(index) => Ok(self.control_key(index, key, now)),
+                };
+            }
+        }
+        Ok(None)
+    }
+
+    /// Huruf yang diketik saat daftar pilihan terbuka.
+    pub fn letter(&mut self, letter: char, now: Instant) {
+        if let Some(list) = self.list.as_mut().filter(|_| !letter.is_control()) {
+            // Di luar sebuah nama, spasi sudah memilih lewat `key`.
+            if letter != ' ' || list.is_typing(now) {
+                list.find(letter, now);
+            }
+        }
+    }
+
+    fn sidebar_key(&mut self, key: VIRTUAL_KEY, now: Instant) -> Result<Option<Request>> {
+        let all = Section::ALL;
+        let index = all.iter().position(|section| *section == self.section);
+        let index = index.unwrap_or(0);
+        let next = match key {
+            VK_UP => index.saturating_sub(1),
+            VK_DOWN => (index + 1).min(all.len() - 1),
+            _ => return Ok(None),
+        };
+        self.shows_focus = true;
+        if next != index {
+            self.show_section(all[next], now)?;
+        }
+        Ok(None)
+    }
+
+    fn control_key(&mut self, index: usize, key: VIRTUAL_KEY, now: Instant) -> Option<Request> {
+        self.shows_focus = true;
+        let steps = match key {
+            VK_LEFT => -1.0,
+            VK_RIGHT => 1.0,
+            _ => 0.0,
+        };
+        match &self.page.rows.get(index)?.row.control {
+            Control::Slider { value, range, .. } if steps != 0.0 => {
+                let value = snapped(value + steps * range.2, *range);
+                self.slide_to(index, value)
+            }
+            Control::Popup { .. } if matches!(key, VK_UP | VK_DOWN) => {
+                self.open_list(index, None, now);
+                None
+            }
+            _ => match key {
+                VK_SPACE | VK_RETURN => self.activate(index, now),
+                VK_UP => {
+                    self.scroll_to(self.scroll.target() - LINE, SCROLLING, now);
+                    None
+                }
+                VK_DOWN => {
+                    self.scroll_to(self.scroll.target() + LINE, SCROLLING, now);
+                    None
+                }
+                _ => None,
+            },
+        }
+    }
+
+    /// Ke kontrol berikutnya, lalu kembali ke sidebar.
+    fn move_focus(&mut self, backward: bool, now: Instant) {
+        let usable = (0..self.page.rows.len()).filter(|index| self.is_usable(*index));
+        let mut stops = vec![Focus::Sidebar];
+        stops.extend(usable.map(Focus::Control));
+        let current = stops.iter().position(|stop| *stop == self.focus);
+        let current = current.unwrap_or(0);
+        let step = if backward { stops.len() - 1 } else { 1 };
+        self.focus = stops[(current + step) % stops.len()];
+        self.shows_focus = true;
+        if let Focus::Control(index) = self.focus {
+            // Barisnya terlihat seluruhnya, dengan sedikit jarak.
+            let Rect { y, height, .. } = self.page.rows[index].control;
+            let middle = PAGE_TOP + y + height / 2.0;
+            let (above, below) = (middle - LINE, middle + LINE - self.viewport().height);
+            let scroll = self.scroll.target();
+            self.scroll_to(scroll.max(below).min(above), SCROLLING, now);
+        }
+    }
+
+    // Akibatnya.
+
+    fn show_section(&mut self, section: Section, now: Instant) -> Result<()> {
+        self.preview = section.preview();
+        if section == self.section {
+            return Ok(());
+        }
+        self.section = section;
+        self.page = Page::default();
+        self.scroll = Animated::new(0.0, now);
+        self.arrange(now)
+    }
+
+    fn open_list(&mut self, index: usize, pressed_at: Option<Point>, now: Instant) {
+        let placed = &self.page.rows[index];
+        let Control::Popup {
+            items, selected, ..
+        } = &placed.row.control
+        else {
+            return;
+        };
+        let control = Rect {
+            y: placed.control.y + self.page_top(now),
+            ..placed.control
+        };
+        let choices = (items.clone(), *selected);
+        self.list = Some(List::new(index, choices, control, self.size, pressed_at));
+    }
+
+    /// Memilih satu isi popup di baris itu.
+    fn choose(&mut self, row: usize, index: usize) -> Option<Request> {
+        self.list = None;
+        let Control::Popup { selected, set, .. } = &self.page.rows.get(row)?.row.control else {
+            return None;
+        };
+        let set = set.clone();
+        let changed = index != *selected;
+        self.show_result(row);
+        changed.then(|| Request::Change(Box::new(move |settings| set(settings, index))))
+    }
+
+    fn slide_to(&mut self, row: usize, value: f64) -> Option<Request> {
+        let Control::Slider {
+            value: current,
+            set,
+            ..
+        } = &self.page.rows[row].row.control
+        else {
+            return None;
+        };
+        let set = set.clone();
+        let changed = value != *current;
+        self.show_result(row);
+        changed.then(|| Request::Change(Box::new(move |settings| set(settings, value))))
+    }
+
+    fn activate(&mut self, index: usize, now: Instant) -> Option<Request> {
+        let request = match &self.page.rows.get(index)?.row.control {
+            Control::Switch(on, set) => {
+                let (on, set) = (!on, set.clone());
+                Request::Change(Box::new(move |settings| set(settings, on)))
+            }
+            Control::Login(on) => Request::Login(!on),
+            Control::Color(color, set) => Request::Color(*color, set.clone()),
+            Control::Link(address) => Request::Visit(address),
+            Control::Popup { .. } => {
+                self.open_list(index, None, now);
+                return None;
+            }
+            Control::Slider { .. } | Control::Fact(_) | Control::Hint | Control::Icon => {
+                return None;
+            }
+        };
+        self.show_result(index);
+        Some(request)
+    }
+
+    /// Notch memperlihatkan hasil pengaturan di baris itu.
+    fn show_result(&mut self, row: usize) {
+        let placed = self.page.rows.get(row);
+        if let Some(preview) = placed.and_then(|placed| placed.row.preview) {
+            self.preview = Some(preview);
+        }
+    }
+
+    // Gambarnya.
+
+    pub fn draw(
+        &self,
+        canvas: &Canvas,
+        app_icon: Option<&ID2D1Bitmap1>,
+        now: Instant,
+    ) -> Result<()> {
+        let palette = &self.palette;
+        let tools = &Tools {
+            canvas,
+            writer: &self.writer,
+            palette,
+            app_icon,
+        };
+        let Size { width, height } = self.size;
+        canvas.rounded(Rect::new(0.0, 0.0, width, height), 0.0, palette.page);
+        self.draw_sidebar(tools, now)?;
+        let title = self
+            .writer
+            .line(self.section.title(self.text()), SECTION_TITLE)?;
+        let y = (TITLE_BAR - title.size.height) / 2.0;
+        canvas.write(&title, Point::new(SIDEBAR_WIDTH + MARGIN, y), palette.label);
+
+        let target = self.mouse.and_then(|mouse| self.target_at(mouse, now));
+        let target = target.filter(|_| self.list.is_none());
+        let viewport = self.viewport();
+        canvas.within(viewport, |canvas| {
+            let origin = Point::new(0.0, self.page_top(now));
+            canvas.scaled(origin, 1.0, |_| {
+                let touch = Touch {
+                    hovered: match target {
+                        Some(Target::Control(index)) => Some(index),
+                        _ => None,
+                    },
+                    focused: match self.focus {
+                        Focus::Control(index) if self.shows_focus => Some(index),
+                        _ => None,
+                    },
+                    sliding: self
+                        .sliding
+                        .as_ref()
+                        .map(|(index, knob)| (*index, knob.at(now))),
+                };
+                self.page.draw(tools, touch)
+            })
+        })?;
+        if self.scroll.at(now) > 0.0 {
+            let line = Rect::new(viewport.x, viewport.y, viewport.width, 1.0);
+            canvas.rounded(line, 0.0, palette.line);
+        }
+        if let Some(bar) = self.scroller(now) {
+            let held = self.held == Some(Target::Scroller) || target == Some(Target::Scroller);
+            let paint = if held {
+                palette.secondary
+            } else {
+                palette.disabled
+            };
+            let bar = Rect::new(
+                bar.x + (SCROLLER - SCROLLER_THICKNESS) / 2.0,
+                bar.y + 2.0,
+                SCROLLER_THICKNESS,
+                bar.height - 4.0,
+            );
+            canvas.rounded(bar, SCROLLER_THICKNESS / 2.0, paint);
+        }
+
+        let close = self.close_button();
+        let ink = if target == Some(Target::Close) {
+            canvas.rounded(close, 0.0, CLOSE_RED);
+            WHITE
+        } else {
+            palette.label
+        };
+        tools.icon(icons::CLOSE, 10.0, close, ink)?;
+        if let Some(list) = &self.list {
+            list.draw(tools)?;
+        }
+        Ok(())
+    }
+
+    fn draw_sidebar(&self, tools: &Tools, now: Instant) -> Result<()> {
+        let &Tools {
+            canvas, palette, ..
+        } = tools;
+        let height = self.size.height;
+        let text = self.text();
+        canvas.rounded(
+            Rect::new(0.0, 0.0, SIDEBAR_WIDTH, height),
+            0.0,
+            palette.sidebar,
+        );
+        canvas.rounded(
+            Rect::new(SIDEBAR_WIDTH - 1.0, 0.0, 1.0, height),
+            0.0,
+            palette.line,
+        );
+        let hovered = self.mouse.and_then(|mouse| self.target_at(mouse, now));
+        for (section, row) in self.sidebar() {
+            if let Some(heading) = section.heading(text) {
+                let heading = self.writer.line(heading, HEADING)?;
+                let y = row.y - heading.size.height - 3.0;
+                canvas.write(&heading, Point::new(row.x + 8.0, y), palette.secondary);
+            }
+            let radius = 6.0;
+            let paint = if section == self.section {
+                canvas.rounded(row, radius, palette.accent);
+                palette.on_accent
+            } else {
+                if hovered == Some(Target::Section(section)) && self.list.is_none() {
+                    canvas.rounded(row, radius, palette.hovered);
+                }
+                palette.label
+            };
+            let icon = Rect::new(row.x + 6.0, row.y, 24.0, row.height);
+            tools.icon(section.icon(), 14.0, icon, paint)?;
+            let title = self.writer.line(section.title(text), TEXT)?;
+            let y = row.y + (row.height - title.size.height) / 2.0;
+            canvas.write(&title, Point::new(row.x + 36.0, y), paint);
+            if section == self.section && self.shows_focus && self.focus == Focus::Sidebar {
+                let Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                } = row;
+                let ring = Rect::new(x - 3.0, y - 3.0, width + 6.0, height + 6.0);
+                canvas.bordered(ring, radius + 3.0, 2.0, palette.label);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Yang dilihat tes.
+#[cfg(test)]
+impl View {
+    pub fn section(&self) -> Section {
+        self.section
+    }
+
+    pub fn know(&mut self, facts: Facts) {
+        self.facts = facts;
+    }
+
+    pub fn section_row(&self, section: Section) -> Point {
+        let row = self.sidebar().find(|(found, _)| *found == section);
+        let (_, row) = row.expect("semua bagian ada di sidebar");
+        Point::new(row.x + 20.0, row.y + 10.0)
+    }
+
+    pub fn control(&self, title: &str, now: Instant) -> Option<Point> {
+        let mut rows = self.page.rows.iter();
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = rows.find(|placed| placed.row.title == title)?.control;
+        Some(Point::new(
+            x + width / 2.0,
+            y + height / 2.0 + self.page_top(now),
+        ))
+    }
+
+    pub fn check_layout(&self) {
+        let right = self.size.width - MARGIN;
+        for placed in &self.page.rows {
+            let title = placed.title_area();
+            let Rect { x, width, .. } = placed.control;
+            let name = &placed.row.title;
+            if width > 0.0 && !name.is_empty() {
+                assert!(title.x + title.width <= x, "{name}");
+            }
+            assert!(x + width <= right && x >= SIDEBAR_WIDTH + MARGIN, "{name}");
+            assert!(title.x + title.width <= right, "{name}");
+        }
+        for pair in self.page.rows.windows(2) {
+            let (above, below) = (pair[0].title_area(), pair[1].title_area());
+            assert!(
+                above.y + above.height <= below.y + 0.5,
+                "{}",
+                pair[1].row.title
+            );
+        }
+    }
+
+    /// Kontrol yang dipilih dengan keyboard terlihat di jendela.
+    pub fn check_focus(&self, now: Instant) {
+        if let Focus::Control(index) = self.focus {
+            let Rect { y, height, .. } = self.page.rows[index].control;
+            let y = y + self.page_top(now);
+            let name = &self.page.rows[index].row.title;
+            assert!(y >= TITLE_BAR && y + height <= self.size.height, "{name}");
+        }
+    }
+}

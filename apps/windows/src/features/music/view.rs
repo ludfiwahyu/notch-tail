@@ -8,7 +8,7 @@ use crate::components::button::{Button, ICON_SIZE, Ink, icons};
 use crate::components::scrubber::Scrubber;
 use crate::features::music::{Playback, Repeat};
 use crate::notch::Action;
-use crate::settings::{Color, Control, Settings, SliderColor};
+use crate::settings::{Control, Settings, SliderColor};
 use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
 
 const PLAY_ICON_SIZE: f64 = 24.0;
@@ -18,8 +18,6 @@ const TITLE: Font = Font::Bold(13.0);
 const ARTIST: Font = Font::Regular(13.0);
 const DIGITS: Font = Font::Regular(10.5);
 pub const GRAY: Paint = Paint::gray(1.0, 0.65);
-/// Warna aksen bila pengguna belum memilih sendiri.
-const ACCENT: Color = Color(0, 120, 212);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerView {
@@ -38,12 +36,14 @@ pub struct PlayerView {
 }
 
 impl PlayerView {
-    /// `tint` adalah warna dari sampul, dan `dragged` posisi yang sedang dituju slider.
+    /// `tint` adalah warna dari sampul, `accent` warna aksen bila pengguna belum memilih sendiri, dan
+    /// `dragged` posisi yang sedang dituju slider.
     pub fn new(
         column: Rect,
         settings: &Settings,
         song: &Playback,
         tint: [f64; 3],
+        accent: Paint,
         dragged: Option<i64>,
         mouse: Point,
     ) -> Self {
@@ -57,7 +57,7 @@ impl PlayerView {
         let slider = match settings.slider_color {
             SliderColor::White => WHITE,
             SliderColor::Artwork => artwork,
-            SliderColor::Accent => settings.accent.unwrap_or(ACCENT).into(),
+            SliderColor::Accent => settings.accent.map_or(accent, Paint::from),
         };
         let known = duration > 0;
         Self {
@@ -169,6 +169,7 @@ fn look(control: Control, song: &Playback) -> Option<(char, bool)> {
 mod tests {
     use super::*;
     use crate::features::music::Track;
+    use crate::settings::Color;
     use notch_tail_core::notch::geometry::{Columns, Size};
     use std::time::Instant;
 
@@ -204,6 +205,7 @@ mod tests {
             &Settings::default(),
             song,
             [1.0; 3],
+            Paint::from(Color(0, 0, 255)),
             dragged,
             outside,
         )

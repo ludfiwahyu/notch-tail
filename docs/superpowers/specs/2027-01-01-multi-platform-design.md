@@ -48,7 +48,7 @@ Isi `crates/core` dan setiap folder di `apps/` memakai susunan dan nama yang sam
 | `features/music/` | tipe lagu, sinkronisasi, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | LRC, pencarian, pinyin | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, memverifikasi | memasang dan memulai ulang |
-| `settings/` | pengaturan semua platform | pengaturan khusus platform itu |
+| `settings/` | pengaturan semua platform | pengaturan khusus platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | tidak ada |
 | `components/` | tidak ada | komponen UI |
 | `utils/` | alat bantu tanpa API platform | alat bantu dengan API platform |
@@ -74,9 +74,20 @@ Aturan batasnya:
 - Ditulis dalam Rust dengan crate `windows`. Jendelanya transparan, selalu di atas, tidak mengambil fokus, dan tidak muncul di taskbar. Gambarnya memakai Direct2D dan DirectComposition.
 - Lagu dibaca dari `GlobalSystemMediaTransportControlsSessionManager`, API resmi Windows yang diisi oleh Spotify, browser, dan pemutar lain yang mendukungnya.
 - Notch tertutup menampilkan sampul, visualizer, dan lirik. Notch terbuka menampilkan judul, artis, slider posisi, tombol pemutar, dan lirik dengan baris berikutnya.
-- Ikon tray berisi lagu yang terbaca, lirik, pinyin, offset lirik, bahasa, mulai bersama Windows, auto-update, cek pembaruan, dan keluar.
+- Ikon tray berisi lagu yang terbaca, lirik, pinyin, offset lirik, pengaturan, bahasa, mulai bersama Windows, auto-update, cek pembaruan, dan keluar.
 - Selama ada aplikasi layar penuh di layarnya, notch menghilang seluruhnya. Di macOS notch hanya mengecil.
 - Pengaturan di `%APPDATA%\notch-tail\settings.toml`, cache lirik di `%LOCALAPPDATA%\notch-tail\cache`.
+
+## Jendela pengaturan di Windows
+
+Yang diminta pengguna: pengaturan yang mirip versi macOS, lirik beberapa baris yang bergulir halus ke atas atau dari kanan ke kiri, huruf Mandarin yang tidak pecah, serta pilihan jenis dan ukuran font.
+
+- **Digambar sendiri dengan Direct2D (dipilih).** Alat gambarnya sudah ada untuk notch, dan hasilnya bisa dibuat mirip macOS. Konsekuensinya, pembaca layar belum bisa membaca isinya.
+- Kontrol bawaan Win32 ditolak karena tampilannya kuno dan tidak mengikuti mode gelap. WinUI ditolak karena pengguna harus memasang runtime tambahan.
+- Bagiannya, urutannya, dan teksnya sama dengan di macOS, tanpa fitur yang belum ada di Windows. Semuanya bisa dipakai dengan keyboard.
+- Warna aksen Windows dicampur putih atau hitam seperlunya, sampai kontrasnya 4:1 terhadap latarnya.
+- Notch tertutup menampilkan 0 sampai 3 baris berikutnya, bawaannya 1.
+- Huruf Mandarin dihaluskan ke dua arah, dengan kontras lebih tinggi dan tebal normal sebagai bawaan. Huruf tebal goresannya menempel di layar berskala 100%. Teks yang sedang bergulir tidak dibulatkan ke piksel, supaya gerakannya halus.
 
 ## Release
 
@@ -90,7 +101,7 @@ Aturan batasnya:
 - Pengaturan **Perbarui otomatis** ada di kedua platform dan menyala sejak awal. Jika dimatikan, menu **Cek pembaruan** tetap bisa dipakai.
 - Aplikasi mengecek release terbaru saat dibuka dan setiap 6 jam, hanya dari repo `ludfiwahyu/notch-tail`, lewat HTTPS.
 - File yang diunduh harus cocok dengan SHA-256 dari GitHub. Jika tidak cocok, file dibuang dan versi yang terpasang tidak disentuh.
-- Aplikasi dimulai ulang setelah satu menit tanpa lagu dan tanpa notch yang terbuka. Di macOS, jendela pengaturan dan editor lirik juga harus tertutup. Jika lagu terus diputar, versi baru dipakai saat aplikasi dibuka lagi.
+- Aplikasi dimulai ulang setelah satu menit tanpa lagu dan tanpa notch yang terbuka. Jendela pengaturan, dan editor lirik di macOS, juga harus tertutup. Jika lagu terus diputar, versi baru dipakai saat aplikasi dibuka lagi.
 - Versi lama di komputer disimpan sampai versi baru berhasil berjalan, lalu dihapus. Jika pemasangan gagal, versi lama dikembalikan.
 - Build lokal tidak punya nomor release, jadi tidak pernah memperbarui dirinya.
 

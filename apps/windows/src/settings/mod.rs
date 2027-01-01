@@ -1,5 +1,7 @@
 //! Pengaturan khusus Windows, di file yang sama dengan pengaturan semua platform.
 
+pub mod window;
+
 pub use notch_tail_core::settings::*;
 
 use std::env;
@@ -19,6 +21,59 @@ pub struct Settings {
     pub display: Option<String>,
     /// Notch menghilang selama ada aplikasi yang memenuhi layarnya.
     pub hide_in_fullscreen: bool,
+    /// Baris berikutnya yang ikut tampil di bawah notch yang tertutup. Menggantikan `closed_next`, yang
+    /// hanya bisa menampilkan satu baris.
+    pub closed_next_lines: usize,
+    /// Nama font lirik. `None` berarti font bawaan Windows.
+    pub font: Option<String>,
+    pub weight: Weight,
+}
+
+/// Keadaan notch yang memperlihatkan hasil sebuah pengaturan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Preview {
+    Open,
+    Closed,
+}
+
+/// Tebal huruf lirik.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weight {
+    Light,
+    /// Huruf Mandarin yang tebal goresannya saling menempel di layar biasa.
+    #[default]
+    Regular,
+    Bold,
+}
+
+impl Weight {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Regular, Self::Bold];
+}
+
+/// Huruf untuk menulis lirik.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typeface {
+    /// `None` berarti font bawaan Windows.
+    pub family: Option<String>,
+    pub weight: Weight,
+}
+
+impl Settings {
+    /// Nilai yang diedit langsung di file harus tetap muat di jendela notch.
+    pub fn clamp(&mut self) {
+        self.common.clamp();
+        self.closed_next_lines = self.closed_next_lines.min(MAX_NEXT_LINES);
+    }
+
+    /// Huruf untuk lirik, dan huruf untuk pinyin-nya. Banyak font Mandarin menulis nada pinyin selebar
+    /// satu huruf Han, jadi pinyin selalu memakai font bawaan Windows.
+    pub fn typefaces(&self) -> [Typeface; 2] {
+        [self.font.clone(), None].map(|family| Typeface {
+            family,
+            weight: self.weight,
+        })
+    }
 }
 
 impl Default for Settings {
@@ -27,6 +82,9 @@ impl Default for Settings {
             common: notch_tail_core::settings::Settings::default(),
             display: None,
             hide_in_fullscreen: true,
+            closed_next_lines: 1,
+            font: None,
+            weight: Weight::default(),
         }
     }
 }

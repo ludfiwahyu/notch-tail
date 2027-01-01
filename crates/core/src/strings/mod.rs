@@ -208,6 +208,7 @@ pub struct Strings {
     pub created_by: &'static str,
     pub license: &'static str,
     pub groups: Groups,
+    pub windows: Windows,
 
     // HUD. Urutannya sama dengan `levels::Kind`.
     pub levels: [&'static str; 3],
@@ -255,6 +256,27 @@ pub struct Groups {
     pub words: &'static str,
     pub files: &'static str,
 }
+
+/// Pengaturan yang hanya ada di jendela pengaturan Windows.
+pub struct Windows {
+    pub hide_in_fullscreen: &'static str,
+    /// Pilihan pertama warna aksen. Pilihan lainnya sama dengan `accent_choices`.
+    pub system_accent: &'static str,
+    /// Judul kelompoknya.
+    pub letters: &'static str,
+    pub font: &'static str,
+    pub default_font: &'static str,
+    /// Judul di daftar font.
+    pub chinese_fonts: &'static str,
+    pub other_fonts: &'static str,
+    pub font_hint: &'static str,
+    pub weight: &'static str,
+    /// Dari yang paling tipis.
+    pub weights: [&'static str; 3],
+}
+
+/// Pembuat aplikasi ini.
+pub const AUTHOR_URL: &str = "https://github.com/ludfiwahyu";
 
 /// Nama bahasa selalu ditulis dalam bahasanya sendiri. Urutannya sama dengan `Language::ALL`.
 pub const LANGUAGE_NAMES: [&str; 2] = ["Bahasa Indonesia", "English"];

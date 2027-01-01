@@ -7,14 +7,14 @@ mod motion;
 mod open;
 pub mod panel;
 #[cfg(test)]
-mod pictures;
+pub mod pictures;
 
 use std::time::{Duration, Instant};
 
 use notch_tail_core::features::music::sync::State;
 use notch_tail_core::notch::geometry::{Hover, Layout, Point, Pointer, Rect};
 use notch_tail_core::utils::time::Linger;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON,
@@ -31,10 +31,12 @@ use crate::features::music::visualizer::{self, Bars};
 use crate::notch::displays::Place;
 use crate::notch::motion::{Look, Motion};
 use crate::notch::open::{Home, tallest_lyrics};
-use crate::notch::panel::{Panel, Surface};
-use crate::settings::{Control, FONT_SIZES, Settings};
+use crate::notch::panel::Panel;
+use crate::settings::{Control, FONT_SIZES, Preview, Settings};
 use crate::utils::animation::{Curve, RESIZING, reduce_motion};
 use crate::utils::drawing::{BLACK, Canvas, Font, Paint, WHITE};
+use crate::utils::surface::Surface;
+use crate::utils::theme::Theme;
 use crate::utils::{drawing, spaces};
 
 const SHADOW_RADIUS: f64 = 6.0;
@@ -51,7 +53,7 @@ pub enum Action {
     /// Pindah ke posisi itu, dalam milidetik.
     Seek(i64),
     Refetch,
-    Menu,
+    Settings,
 }
 
 /// Yang berlaku selama satu tick.
@@ -59,6 +61,7 @@ struct Tick<'a> {
     state: &'a State,
     settings: &'a Settings,
     place: &'a Place,
+    preview: Option<Preview>,
     reduce_motion: bool,
     now: Instant,
 }
@@ -81,6 +84,8 @@ pub struct Notch {
     picture: Option<ID2D1Bitmap1>,
     artwork: Option<String>,
     tint: [f64; 3],
+    /// Warna aksen Windows.
+    accent: Paint,
 
     scene: Option<Scene>,
     motion: Option<Motion>,
@@ -100,6 +105,8 @@ pub struct Notch {
     dragged: Option<i64>,
     /// Menunya sedang terbuka, jadi notch yang terbuka tidak ditutup.
     pub menu_open: bool,
+    /// Yang diperlihatkan selama jendela pengaturan terbuka.
+    pub preview: Option<Preview>,
     playing: Linger,
     singing: Linger,
     /// ID lagu terakhir.
@@ -124,6 +131,7 @@ impl Notch {
             picture: None,
             artwork: None,
             tint: NO_TINT,
+            accent: accent(),
             scene: None,
             motion: None,
             home: None,
@@ -135,6 +143,7 @@ impl Notch {
             pressed: None,
             dragged: None,
             menu_open: false,
+            preview: None,
             playing: Linger::default(),
             singing: Linger::default(),
             heard: String::new(),
@@ -149,8 +158,15 @@ impl Notch {
         self.hover.open
     }
 
-    /// Mengikuti layar yang dipasang, dicabut, atau berubah skalanya.
+    /// Layar notch, dan batas bawah notch yang paling tinggi di layar itu, dalam piksel.
+    pub fn lowest(&self) -> Option<(RECT, i32)> {
+        let place = self.place.as_ref()?;
+        Some((place.screen, place.window.bottom))
+    }
+
+    /// Mengikuti warna aksen Windows, dan layar yang dipasang, dicabut, atau berubah skalanya.
     pub fn move_to_screen(&mut self, settings: &Settings) -> Result<()> {
+        self.accent = accent();
         let place = displays::place(settings, tallest_lyrics());
         if self.place == place {
             return Ok(());
@@ -187,7 +203,7 @@ impl Notch {
             return Ok(());
         }
         if self.surface.is_none() {
-            self.surface = Some(Surface::new(self.panel.window, &place)?);
+            self.surface = Some(Surface::new(self.panel.window, &place.extent())?);
             self.dirty = true;
         }
         let mouse = place.locate(cursor());
@@ -211,6 +227,7 @@ impl Notch {
             state,
             settings,
             place: &place,
+            preview: self.preview,
             reduce_motion: reduce_motion(),
             now,
         };
@@ -341,7 +358,8 @@ impl Notch {
             Pointer {
                 inside,
                 clicked,
-                hold: (dragging || self.menu_open) && self.hover.open,
+                hold: self.preview == Some(Preview::Open)
+                    || (dragging || self.menu_open) && self.hover.open,
                 delay: settings
                     .open_on_hover
                     .then(|| Duration::from_secs_f64(settings.hover_delay)),
@@ -510,6 +528,11 @@ impl Notch {
         canvas.write_centered(&icon, area, Paint::gray(1.0, 0.6 * opacity));
         Ok(())
     }
+}
+
+/// Warna aksen Windows, yang terlihat di latar notch.
+fn accent() -> Paint {
+    Paint::from(Theme::read().accent).visible_on(BLACK)
 }
 
 fn cursor() -> POINT {

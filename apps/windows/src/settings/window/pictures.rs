@@ -1,0 +1,239 @@
+//! Memakai dan menggambar jendela pengaturan tanpa menampilkannya di layar.
+
+use std::fs;
+use std::time::Duration;
+
+use super::sections::Section;
+use super::*;
+use crate::notch::pictures::{bmp, folder};
+use crate::settings::{Language, MAX_NEXT_LINES};
+use crate::utils::drawing::Writer;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::core::init_mta;
+
+const DARK: Theme = Theme {
+    dark: true,
+    accent: Color(0, 120, 212),
+};
+
+/// Jendela yang pengaturannya langsung mengikuti permintaannya, seperti di `app`.
+struct Desk {
+    view: View,
+    size: Size,
+    settings: Settings,
+    now: Instant,
+}
+
+impl Desk {
+    fn new(theme: Theme, size: Size, settings: Settings) -> Self {
+        let now = Instant::now();
+        let mut view = View::new(theme, size, now).unwrap();
+        let facts = Facts {
+            displays: vec![("1".into(), "Layar 1 (1920 × 1080)".into())],
+            login: true,
+            families: Writer::new().unwrap().families().unwrap().into(),
+        };
+        view.know(facts);
+        view.refresh(&settings, None, now).unwrap();
+        Self {
+            view,
+            size,
+            settings,
+            now,
+        }
+    }
+
+    fn grant(&mut self, request: Option<Request>) -> bool {
+        match request {
+            Some(Request::Change(change)) => {
+                change(&mut self.settings);
+                self.view.refresh(&self.settings, None, self.now).unwrap();
+                true
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    fn key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let request = self.view.key(key, false, self.now).unwrap();
+        self.now += Duration::from_secs(1);
+        self.grant(request)
+    }
+
+    fn press(&mut self, point: Point) -> bool {
+        let request = self.view.press(point, self.now).unwrap();
+        self.grant(request)
+    }
+
+    fn release(&mut self, point: Point) -> bool {
+        let request = self.view.release(point, self.now);
+        self.now += Duration::from_secs(1);
+        self.grant(request)
+    }
+
+    fn click(&mut self, point: Point) -> bool {
+        self.press(point);
+        self.release(point)
+    }
+
+    fn show(&mut self, section: Section) {
+        let row = self.view.section_row(section);
+        self.click(row);
+        assert_eq!(self.view.section(), section);
+    }
+
+    /// Tengah kontrol di baris berjudul `title`, yang pertama bila ada beberapa.
+    fn control(&self, title: &str) -> Point {
+        self.view.control(title, self.now).expect("barisnya ada")
+    }
+
+    fn save(&self, name: &str, pixels: f64) {
+        let window = Window::new(w!("x"), STYLE, EXTRA, Box::new(|_, _, _| None)).unwrap();
+        let extent = Extent {
+            width: (self.size.width * pixels) as u32,
+            height: (self.size.height * pixels) as u32,
+            origin: 0,
+            pixels,
+        };
+        let surface = Surface::new(window.handle, &extent).unwrap();
+        let icon = app_icon(256).ok().map(|icon| {
+            let canvas = &surface.canvas;
+            canvas
+                .bitmap(&icon.pixels, icon.width, icon.height)
+                .unwrap()
+        });
+        let drawn = surface.picture(|canvas| self.view.draw(canvas, icon.as_ref(), self.now));
+        let (pixels, width) = drawn.unwrap();
+        fs::write(folder().join(format!("{name}.bmp")), bmp(&pixels, width)).unwrap();
+    }
+}
+
+#[test]
+fn rows_never_run_into_their_controls() {
+    for language in Language::ALL {
+        for size in [SMALLEST, WINDOW] {
+            let common = notch_tail_core::settings::Settings {
+                accent: Some(Color(1, 2, 3)),
+                language,
+                ..Settings::default().common
+            };
+            let settings = Settings {
+                common,
+                ..Settings::default()
+            };
+            let mut desk = Desk::new(DARK, size, settings);
+            for section in Section::ALL {
+                desk.show(section);
+                desk.view.check_layout();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_switch_changes_only_when_released_over_it() {
+    let mut desk = Desk::new(DARK, WINDOW, Settings::default());
+    desk.show(Section::Appearance);
+    let text = Language::Indonesian.strings();
+    let shadow = desk.control(text.toggles[30]);
+    assert!(!desk.press(shadow));
+    assert!(!desk.release(Point::new(300.0, 10.0)));
+    assert!(desk.settings.shadow);
+    assert!(desk.click(shadow));
+    assert!(!desk.settings.shadow);
+    assert_eq!(desk.view.preview(), Some(Preview::Open));
+}
+
+#[test]
+fn a_slider_follows_the_mouse_to_both_ends() {
+    let mut desk = Desk::new(DARK, WINDOW, Settings::default());
+    desk.show(Section::Lyrics);
+    let slider = desk.control("Ukuran font");
+    desk.press(slider);
+    for (x, size) in [(-900.0, 12.0), (900.0, 24.0)] {
+        let request = desk.view.moved(Point::new(x, slider.y), desk.now);
+        assert!(desk.grant(request));
+        assert_eq!(desk.settings.closed_font_size, size);
+        let request = desk.view.moved(Point::new(2.0 * x, slider.y), desk.now);
+        assert!(!desk.grant(request), "nilainya tidak berubah lagi");
+    }
+    desk.release(Point::new(900.0, slider.y));
+    let request = desk.view.moved(slider, desk.now);
+    assert!(!desk.grant(request), "sudah dilepas");
+    assert_eq!(desk.view.preview(), Some(Preview::Closed));
+}
+
+#[test]
+fn a_popup_can_be_used_with_the_mouse() {
+    let mut desk = Desk::new(DARK, WINDOW, Settings::default());
+    desk.show(Section::Lyrics);
+    let popup = desk.control("Baris berikutnya");
+    assert!(!desk.click(popup), "daftarnya baru terbuka");
+    // Daftarnya terbuka dengan pilihan sekarang tepat di atas kontrolnya.
+    assert!(desk.click(Point::new(popup.x, popup.y + 26.0)));
+    assert_eq!(desk.settings.closed_next_lines, 2);
+    desk.click(popup);
+    assert!(
+        !desk.click(Point::new(300.0, 500.0)),
+        "klik di luar menutupnya"
+    );
+    assert_eq!(desk.settings.closed_next_lines, 2);
+}
+
+#[test]
+fn everything_can_be_reached_with_the_keyboard() {
+    let mut desk = Desk::new(DARK, SMALLEST, Settings::default());
+    for _ in 0..4 {
+        desk.key(VK_DOWN);
+    }
+    assert_eq!(desk.view.section(), Section::Lyrics);
+    // Lirik tertutup, letaknya, lalu banyaknya baris.
+    for _ in 0..3 {
+        desk.key(VK_TAB);
+    }
+    for _ in 0..=MAX_NEXT_LINES {
+        desk.key(VK_SPACE);
+        desk.key(VK_DOWN);
+        desk.key(VK_RETURN);
+    }
+    assert_eq!(desk.settings.closed_next_lines, MAX_NEXT_LINES);
+    desk.key(VK_TAB);
+    desk.key(VK_RIGHT);
+    assert_eq!(desk.settings.closed_font_size, 17.0);
+    for _ in 0..40 {
+        desk.view.check_focus(desk.now);
+        desk.key(VK_TAB);
+    }
+    desk.key(VK_SPACE);
+    desk.key(VK_ESCAPE);
+    let request = desk.view.key(VK_ESCAPE, false, desk.now).unwrap();
+    assert!(matches!(request, Some(Request::Close)));
+}
+
+/// Cek manual: melihat hasil gambarnya.
+/// `cargo test -p notch-tail-windows save_window -- --ignored --nocapture`
+#[test]
+#[ignore = "hanya menyimpan gambar untuk dilihat"]
+fn save_window() {
+    init_mta().unwrap();
+    let light = Theme {
+        dark: false,
+        ..DARK
+    };
+    for (name, theme, pixels) in [("gelap", DARK, 1.0), ("terang", light, 1.5)] {
+        for section in Section::ALL {
+            let mut desk = Desk::new(theme, WINDOW, Settings::default());
+            desk.show(section);
+            desk.save(&format!("pengaturan-{section:?}-{name}"), pixels);
+            if section == Section::Lyrics {
+                desk.view.wheel(1_000.0, desk.now);
+                desk.now += Duration::from_secs(1);
+                desk.save(&format!("pengaturan-bawah-{name}"), pixels);
+                let font = desk.control("Jenis font");
+                desk.click(font);
+                desk.save(&format!("pengaturan-font-{name}"), pixels);
+            }
+        }
+    }
+}

@@ -23,6 +23,15 @@ pub mod icons {
     pub const REFRESH: char = '\u{e72c}';
     pub const SETTINGS: char = '\u{e713}';
     pub const MUSIC: char = '\u{ec4f}';
+    pub const DOWN: char = '\u{e70d}';
+    pub const CHECK: char = '\u{e73e}';
+    pub const CLOSE: char = '\u{e8bb}';
+    // Bagian-bagian jendela pengaturan.
+    pub const TOUCH: char = '\u{e815}';
+    pub const PALETTE: char = '\u{e790}';
+    pub const PLAYER: char = '\u{e93c}';
+    pub const LYRICS: char = '\u{e90b}';
+    pub const INFO: char = '\u{e946}';
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

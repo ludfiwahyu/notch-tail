@@ -10,8 +10,9 @@ use super::*;
 use crate::components::button::{Button, ICON_SIZE, Ink, icons};
 use crate::features::lyrics;
 use crate::features::lyrics::layout::Style;
+use crate::features::lyrics::view::Lettering;
 use crate::features::music::view::{GRAY, PlayerView};
-use crate::settings::{MAX_NEXT_LINES, Roll, Settings};
+use crate::settings::{MAX_NEXT_LINES, Preview, Roll, Settings};
 use crate::utils::drawing::{Canvas, Font, Writer};
 
 const MESSAGE: Font = Font::Regular(13.0);
@@ -56,14 +57,20 @@ impl Notch {
             state,
             settings,
             place,
+            preview,
             reduce_motion,
             now,
         } = tick;
         let text = settings.language.strings();
         let song = state.playback();
         let style = open_style(settings, reduce_motion, place.pixels);
-        let (content, progress) = lyrics::now(state, settings, settings.next_lines, reduce_motion);
-        let has_lyrics = song.is_some() && matches!(state.lyrics, Lyrics::Found(_));
+        let next_lines = settings.next_lines;
+        let (mut content, progress) = lyrics::now(state, settings, next_lines, reduce_motion);
+        let mut has_lyrics = song.is_some() && matches!(state.lyrics, Lyrics::Found(_));
+        if preview == Some(Preview::Open) && content.lines.is_empty() {
+            content = lyrics::sample(settings, next_lines);
+            has_lyrics = true;
+        }
         let (height, note) = if has_lyrics {
             (style.height(content.pinyin, content.meaning), "")
         } else if song.is_some() {
@@ -71,9 +78,10 @@ impl Notch {
         } else {
             (0.0, "")
         };
+        let lettering = Lettering::new(style, settings);
         self.dirty |= self
             .open_lyrics
-            .show(&self.writer, &style, &content, progress, now)?;
+            .show(&self.writer, &lettering, &content, progress, now)?;
         let body = song.map_or(Body::Message, |song| Body::Player {
             playing: song.playing,
         });
@@ -87,11 +95,12 @@ impl Notch {
         } else {
             text.nothing_playing
         };
-        let tint = self.tint;
-        let dragged = self.dragged;
+        let (tint, accent, dragged) = (self.tint, self.accent, self.dragged);
         let home = Home {
-            player: song
-                .map(|song| PlayerView::new(columns.player, settings, song, tint, dragged, mouse)),
+            player: song.map(|song| {
+                let column = columns.player;
+                PlayerView::new(column, settings, song, tint, accent, dragged, mouse)
+            }),
             header: header(place, song.map(|_| state.lyrics), mouse, dragged.is_some()),
             message: (columns.message(), message),
             note: (layout.note(), note),
@@ -100,7 +109,7 @@ impl Notch {
     }
 }
 
-/// Tombol menu, dan tombol yang mengambil ulang lirik bila ada lagu.
+/// Tombol pengaturan, dan tombol yang mengambil ulang lirik bila ada lagu.
 fn header(
     place: &Place,
     lyrics: Option<Lyrics>,
@@ -125,8 +134,8 @@ fn header(
         };
         button(parts.refetch, icons::REFRESH, ink, Action::Refetch)
     });
-    let menu = button(parts.gear, icons::SETTINGS, Ink::White, Action::Menu);
-    refetch.into_iter().chain([menu]).collect()
+    let gear = button(parts.gear, icons::SETTINGS, Ink::White, Action::Settings);
+    refetch.into_iter().chain([gear]).collect()
 }
 
 fn open_style(settings: &Settings, still: bool, pixels: f64) -> Style {

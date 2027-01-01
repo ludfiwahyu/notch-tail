@@ -9,14 +9,13 @@ use windows::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCWSTR, Result, w};
+use windows::core::{HSTRING, Result, w};
 
 use crate::settings::{Language, Settings};
+use crate::utils::window::ICON;
 
 /// Pesan dari ikon di tray.
 pub const CALLBACK: u32 = WM_APP + 1;
-/// Ikon pertama di dalam exe, dipasang oleh `build.rs`.
-const ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 /// Dikirim saat ikonnya dipilih dengan keyboard.
 const KEY_SELECT: u32 = NIN_SELECT | 1;
 /// Judul yang lebih panjang membuat menunya selebar layar.
@@ -101,6 +100,7 @@ pub enum Choice {
     Sooner,
     Later,
     Refetch,
+    Settings,
     Language(Language),
     OpenAtLogin,
     AutoUpdate,
@@ -193,6 +193,7 @@ pub fn items(facts: Facts) -> Vec<Item> {
     };
     items.extend([
         Item::Line,
+        entry(text.settings, Choice::Settings),
         Item::Group(text.language, languages.collect()),
         toggle(
             text.open_at_login,
