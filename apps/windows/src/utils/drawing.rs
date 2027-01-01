@@ -77,6 +77,23 @@ impl Writer {
         Ok(text)
     }
 
+    /// Teks di tengah, yang dilipat dan dipotong dengan elipsis di baris terakhir yang muat.
+    pub fn label(&self, text: &str, font: Font, size: Size) -> Result<Text> {
+        let mut text = self.centered(text, font, size.width)?;
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            ..Default::default()
+        };
+        // SAFETY: semua objeknya milik factory ini.
+        unsafe {
+            let sign = self.factory.CreateEllipsisTrimmingSign(&text.layout)?;
+            text.layout.SetTrimming(&trimming, &sign)?;
+            text.layout.SetMaxHeight(size.height as f32)?;
+        }
+        text.size = size;
+        Ok(text)
+    }
+
     pub fn limited(&self, text: &str, font: Font, limit: Limit) -> Result<Text> {
         self.compose(text, self.look(font), limit)
     }
@@ -411,6 +428,61 @@ impl Canvas {
                 None,
             );
         }
+    }
+
+    /// Garis putus-putus setebal `width` di tepi `rect`, di sebelah dalamnya. Panjang setiap garis dan
+    /// jaraknya `dash`.
+    pub fn dashed(
+        &self,
+        rect: Rect,
+        radius: f64,
+        width: f64,
+        dash: f64,
+        paint: Paint,
+    ) -> Result<()> {
+        let look = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            dashCap: D2D1_CAP_STYLE_ROUND,
+            dashStyle: D2D1_DASH_STYLE_CUSTOM,
+            ..Default::default()
+        };
+        let inner = Rect::new(
+            rect.x + width / 2.0,
+            rect.y + width / 2.0,
+            rect.width - width,
+            rect.height - width,
+        );
+        // Satuannya tebal garisnya.
+        let dash = (dash / width) as f32;
+        // SAFETY: semua objeknya milik factory dan konteks ini.
+        unsafe {
+            let factory: &ID2D1Factory = &self.factory;
+            let style = factory.CreateStrokeStyle(&look, Some(&[dash, dash]))?;
+            self.context.DrawRoundedRectangle(
+                &corners(inner, radius),
+                self.ink(paint),
+                width as f32,
+                &style,
+            );
+        }
+        Ok(())
+    }
+
+    /// Seluruh gambar di tengah `rect`, sebesar yang muat.
+    pub fn whole_picture(&self, picture: &ID2D1Bitmap1, rect: Rect, radius: f64) -> Result<()> {
+        // SAFETY: gambarnya milik konteks ini.
+        let size = unsafe { picture.GetSize() };
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        let scale = (rect.width / width).min(rect.height / height);
+        let (width, height) = (width * scale, height * scale);
+        let area = Rect::new(
+            rect.x + (rect.width - width) / 2.0,
+            rect.y + (rect.height - height) / 2.0,
+            width,
+            height,
+        );
+        self.picture(picture, area, radius, 1.0)
     }
 
     /// Gambar yang memenuhi `rect`. Gambar yang tidak persegi dipotong tepinya.

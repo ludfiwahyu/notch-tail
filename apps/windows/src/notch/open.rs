@@ -1,8 +1,9 @@
 //! Isi notch yang terbuka.
 
 use notch_tail_core::features::music::sync::Lyrics;
+use notch_tail_core::features::shelf::strip::has_tabs;
 use notch_tail_core::notch::geometry::{
-    Body, Columns, Header, Layout, NOTE_HEIGHT, OPEN_LYRICS_WIDTH, Rect,
+    Body, Columns, Header, Layout, NOTE_HEIGHT, OPEN_LYRICS_WIDTH, Rect, shelf,
 };
 use windows::core::Result;
 
@@ -11,15 +12,21 @@ use crate::components::button::{Button, ICON_SIZE, Ink, icons};
 use crate::features::lyrics::layout::Style;
 use crate::features::lyrics::{self, Content};
 use crate::features::music::view::{GRAY, PlayerView, Touch};
+use crate::features::shelf::view;
 use crate::settings::{MAX_NEXT_LINES, Preview, Roll, Settings};
+use crate::utils::animation::SMOOTH;
 use crate::utils::drawing::{Canvas, Font, Writer};
 
 const MESSAGE: Font = Font::Regular(13.0);
+const TABS: [(Tab, char); 2] = [(Tab::Player, icons::HOME), (Tab::Shelf, icons::SHELF)];
 
 /// Semua yang hanya tampil saat notch terbuka, kecuali sampul dan lirik.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Home {
     pub player: Option<PlayerView>,
+    /// Pemutar dan rak. Kosong bila pilihannya tidak tampil.
+    pub tabs: Vec<Button<Action>>,
+    pub shelf: Option<view::Scene>,
     /// Tombol di samping notch asli.
     pub header: Vec<Button<Action>>,
     /// Baterai di tepi kanannya.
@@ -33,7 +40,7 @@ pub struct Home {
 impl Home {
     pub fn buttons(&self) -> impl Iterator<Item = &Button<Action>> {
         let player = self.player.iter().flat_map(|player| &player.buttons);
-        self.header.iter().chain(player)
+        self.tabs.iter().chain(&self.header).chain(player)
     }
 
     /// Judul dan artis beserta tempatnya. Kosong bila tidak ada lagu.
@@ -51,7 +58,7 @@ impl Home {
         if let Some(player) = &self.player {
             player.draw(canvas, writer)?;
         }
-        for button in &self.header {
+        for button in self.tabs.iter().chain(&self.header) {
             button.draw(canvas, writer)?;
         }
         if let Some((area, picture)) = self.battery {
@@ -81,6 +88,10 @@ impl Notch {
             now,
         } = tick;
         let text = settings.language.strings();
+        let tabs = self.show_tabs(tick);
+        if self.tab == Tab::Shelf {
+            return self.show_shelf(tick, mouse, tabs);
+        }
         let song = state.playback();
         let style = open_style(settings, reduce_motion, place.pixels);
         let next_lines = settings.next_lines;
@@ -131,28 +142,13 @@ impl Notch {
         } else {
             text.nothing_playing
         };
-        // HUD menggantikan semua yang ada di kanan atas.
-        let hud = settings.hud_open && self.is_showing_level(now);
-        let battery = self.battery.battery().filter(|_| settings.battery);
-        let parts =
-            Header::new(place.notch).with(battery.is_some(), settings.gear, settings.mirror);
-        let battery = battery.filter(|_| !hud).map(|battery| {
-            let picture = battery::Picture {
-                battery,
-                percentage: settings.battery_percentage,
-                icons: settings.power_icons,
-            };
-            (parts.battery, picture)
-        });
-        let header = if hud {
-            Vec::new()
-        } else {
-            header(parts, settings, song.map(|_| state.lyrics), touch)
-        };
+        let (header, battery) = self.show_header(tick, song.map(|_| state.lyrics), touch);
         let (tint, accent) = (self.tint, self.accent);
         let home = Home {
             player: song
                 .map(|song| PlayerView::new(columns.player, settings, song, tint, accent, touch)),
+            tabs,
+            shelf: None,
             header,
             battery,
             mirror: columns.mirror.map(|area| {
@@ -165,6 +161,120 @@ impl Notch {
         for (title, (area, text)) in self.titles.iter_mut().zip(home.titles()) {
             self.dirty |= title.set(&self.writer, text, *area, reduce_motion, now)?;
         }
+        Ok((layout, home))
+    }
+
+    /// Tombol dan baterai di kanan atas. HUD menggantikan semuanya.
+    fn show_header(
+        &self,
+        tick: &Tick,
+        lyrics: Option<Lyrics>,
+        touch: Touch,
+    ) -> (Vec<Button<Action>>, Option<(Rect, battery::Picture)>) {
+        let settings = tick.settings;
+        if settings.hud_open && self.is_showing_level(tick.now) {
+            return (Vec::new(), None);
+        }
+        let battery = self.battery.battery().filter(|_| settings.battery);
+        let parts =
+            Header::new(tick.place.notch).with(battery.is_some(), settings.gear, settings.mirror);
+        let battery = battery.map(|battery| {
+            let picture = battery::Picture {
+                battery,
+                percentage: settings.battery_percentage,
+                icons: settings.power_icons,
+            };
+            (parts.battery, picture)
+        });
+        (header(parts, settings, lyrics, touch), battery)
+    }
+
+    /// Pilihan pemutar dan rak di kiri atas.
+    fn show_tabs(&mut self, tick: &Tick) -> Vec<Button<Action>> {
+        if !has_tabs(tick.settings, self.shelf.is_empty()) {
+            return Vec::new();
+        }
+        let areas = Header::new(tick.place.notch).tabs;
+        let mark = areas[self.tab as usize];
+        // Latarnya baru bergeser setelah pernah tampil.
+        let appeared = self.tab_mark.target() != Rect::default();
+        let curve = Curve::Spring(SMOOTH).when(appeared && !tick.reduce_motion);
+        self.tab_mark.go(mark, curve, tick.now);
+        let tabs = TABS.iter().zip(areas).map(|(&(tab, icon), rect)| Button {
+            rect,
+            icon,
+            size: ICON_SIZE,
+            ink: if tab == self.tab {
+                Ink::White
+            } else {
+                Ink::Dim
+            },
+            action: Action::Tab(tab),
+            hovered: false,
+        });
+        tabs.collect()
+    }
+
+    fn show_shelf(
+        &mut self,
+        tick: &Tick,
+        mouse: Point,
+        tabs: Vec<Button<Action>>,
+    ) -> Result<(Layout, Home)> {
+        let &Tick {
+            settings,
+            place,
+            reduce_motion,
+            now,
+            ..
+        } = tick;
+        self.mirror.stop();
+        self.reflection = None;
+        let style = open_style(settings, reduce_motion, place.pixels);
+        self.dirty |= self
+            .open_lyrics
+            .show(&self.writer, &style, &Content::default(), 0.0, now)?;
+        let [tile, _] = shelf(place.notch);
+        let (left, top) = place.on_screen(Point::new(tile.x, tile.y));
+        let (right, bottom) =
+            place.on_screen(Point::new(tile.x + tile.width, tile.y + tile.height));
+        self.landing.share.set(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        });
+        let scene = match &self.surface {
+            Some(surface) => Some(self.shelf.show(
+                &surface.canvas,
+                place.notch,
+                place.pixels,
+                self.landing.target(),
+                settings.language.strings(),
+                now,
+            )?),
+            None => None,
+        };
+        let touch = Touch {
+            mouse,
+            dragged: self.dragged,
+            volume_open: false,
+        };
+        let (header, battery) = self.show_header(tick, None, touch);
+        let home = Home {
+            player: None,
+            tabs,
+            shelf: scene,
+            header,
+            battery,
+            mirror: None,
+            message: (Rect::default(), ""),
+            note: (Rect::default(), ""),
+        };
+        let layout = Layout {
+            big_corners: settings.big_corners,
+            ..Layout::open(place.notch, Body::Shelf, 0.0)
+        };
         Ok((layout, home))
     }
 }

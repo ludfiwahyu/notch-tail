@@ -15,6 +15,8 @@ pub const PANEL_PADDING: f64 = 8.0;
 pub const DASH_WIDTH: f64 = 3.0;
 pub const DASH: f64 = 10.0;
 pub const RADII: [f64; 2] = [12.0, 16.0];
+/// Kursor harus bergeser sejauh ini sebelum item ikut terbawa.
+pub const DRAG_DISTANCE: f64 = 3.0;
 
 /// Tempat isi yang sedang dibawa akan jatuh.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +89,15 @@ impl Strip {
     /// `change` positif menggeser ke item berikutnya.
     pub fn scroll_by(&mut self, change: f64) {
         self.scroll = (self.scroll + change).clamp(0.0, self.most());
+    }
+
+    pub fn scroll(&self) -> f64 {
+        self.scroll
+    }
+
+    /// Deretan yang sama selagi masih bergerak ke tempat terakhirnya.
+    pub fn scrolled(self, scroll: f64) -> Self {
+        Self { scroll, ..self }
     }
 
     pub fn item(&self, index: usize) -> Rect {

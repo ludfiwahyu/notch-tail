@@ -65,9 +65,9 @@ impl Notch {
             }
         });
         let inside = !passing && area.is_some_and(|area| area.contains(mouse));
-        if carrying && inside && !hover.open {
+        if carrying && inside {
             self.tab.set(Tab::Shelf);
-            clicked = true;
+            clicked |= !hover.open;
         }
         let adjusting = self.hud.is_dragging();
         let dragging = self.player.is_dragging() || adjusting;

@@ -11,7 +11,8 @@ use notch_tail_core::features::mirror::Failure;
 use notch_tail_core::features::music::sync::{self, Lyrics, State};
 use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
 use notch_tail_core::notch::closed::{TitlePlace, title_place};
-use notch_tail_core::notch::geometry::notice_sides;
+use notch_tail_core::notch::geometry::{self, notice_sides};
+use tempfile::TempDir;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
@@ -24,7 +25,7 @@ use windows::core::init_mta;
 
 use super::*;
 use crate::features::battery::Battery;
-use crate::features::music;
+use crate::features::{music, shelf};
 use crate::settings::{self, MAX_NEXT_LINES, PeekStyle, Roll, Source, Weight};
 
 const SCREEN: RECT = RECT {
@@ -177,6 +178,8 @@ struct Scenery {
     notch: Notch,
     place: Place,
     state: Arc<Mutex<State>>,
+    /// Tempat isi raknya disimpan.
+    _shelf: TempDir,
 }
 
 impl Scenery {
@@ -195,16 +198,19 @@ impl Scenery {
     /// Menunggu liriknya dimuat bila `waits`.
     fn of(platform: Arc<dyn Platform>, folder: PathBuf, waits: bool, dpi: u32) -> Self {
         init_mta().unwrap();
+        let kept = tempfile::tempdir().unwrap();
+        let shelf = Rc::new(Shelf::load(kept.path().join("shelf.toml")));
         let (state, _commands) = start(platform, folder, waits);
         let panel = Panel::new(Box::new(|_, _, _| None)).unwrap();
         let place = Place::new(SCREEN, dpi, &settings::defaults(), tallest_lyrics());
-        let mut notch = Notch::new(panel).unwrap();
+        let mut notch = Notch::new(panel, shelf).unwrap();
         notch.place = Some(place.clone());
         notch.surface = Some(Surface::new(notch.panel.window, &place.extent()).unwrap());
         Self {
             notch,
             place,
             state,
+            _shelf: kept,
         }
     }
 
@@ -346,8 +352,8 @@ fn every_enabled_button_is_visible_and_clickable() {
         .collect();
     assert_eq!(
         enabled.len(),
-        7,
-        "lima tombol pemutar, ambil ulang, dan pengaturan"
+        9,
+        "dua tab, lima tombol pemutar, ambil ulang, dan pengaturan"
     );
     for button in enabled {
         let Rect {
@@ -814,6 +820,179 @@ fn save_pictures() {
     let mut silent = Scenery::new(None, 96);
     save(&mut silent, "kosong-tertutup", &below, false, AWAY);
     save(&mut silent, "kosong-terbuka", &below, true, AWAY);
+}
+
+/// Rak berisi file gambar, file teks, folder, tautan, dan teks.
+fn fill_shelf(scenery: &Scenery, dir: &Path) -> Rc<Shelf> {
+    let photo = dir.join("Foto liburan di pantai Parangtritis 2026.bmp");
+    fs::write(&photo, cover()).unwrap();
+    let note = dir.join("今天的天气.txt");
+    fs::write(&note, "isi").unwrap();
+    let folder = dir.join("Folder");
+    fs::create_dir(&folder).unwrap();
+    let shelf = Rc::clone(scenery.notch.shelf.shared());
+    let files = [photo, note, folder].map(shelf::data::file);
+    let mut store = shelf.store.borrow_mut();
+    store.add(files);
+    store.add([
+        Item::Link {
+            url: "https://example.com/halaman".into(),
+        },
+        Item::Text {
+            text: "Catatan singkat".into(),
+        },
+    ]);
+    drop(store);
+    shelf
+}
+
+/// Menunggu gambar isi semua filenya.
+fn wait_for_pictures(scenery: &mut Scenery, settings: &Settings) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while scenery.notch.shelf.is_loading() || scenery.notch.home.is_none() {
+        assert!(Instant::now() < deadline, "gambarnya tidak pernah jadi");
+        scenery.picture(settings, true, AWAY);
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_shelf_shows_what_was_dropped() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = Settings::default();
+    scenery.notch.tab = Tab::Shelf;
+    let picture = scenery.picture(&settings, true, AWAY);
+    let [tile, panel] = geometry::shelf(scenery.place.notch);
+    assert!(picture.has_ink(tile), "kotak berbagi");
+    let middle = |area: Rect| Point::new(area.x + area.width / 2.0, area.y + area.height / 2.0);
+    assert_eq!(
+        scenery.notch.button_at(middle(tile)),
+        Some(Action::ShareFiles)
+    );
+    assert!(
+        scenery
+            .notch
+            .shelf
+            .at(middle(panel), Instant::now())
+            .is_none()
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let shelf = fill_shelf(&scenery, dir.path());
+    wait_for_pictures(&mut scenery, &settings);
+    let picture = scenery.picture(&settings, true, AWAY);
+    let now = Instant::now() + Duration::from_secs(3);
+    let first = Point::new(panel.x + 60.0, panel.y + 50.0);
+    let id = scenery.notch.shelf.at(first, now).expect("fotonya");
+    let [blue, _, red, _] = picture.at(first.x, first.y);
+    assert!(red > blue, "gambar isinya");
+
+    // Terpilih, lalu dibawa bersama item lain.
+    assert!(!scenery.notch.shelf.press(id, first, false, now));
+    assert!(!scenery.notch.shelf.drag(Point::new(first.x + 2.0, first.y)));
+    assert!(scenery.notch.shelf.drag(Point::new(first.x + 9.0, first.y)));
+    assert!(!scenery.notch.shelf.drag(first), "hanya sekali");
+    let ids: Vec<_> = shelf
+        .store
+        .borrow()
+        .items()
+        .iter()
+        .map(|(id, _)| *id)
+        .collect();
+    for id in &ids[1..] {
+        scenery.notch.shelf.press(*id, first, true, now);
+    }
+    assert_eq!(scenery.notch.selected_items().len(), 5);
+    let stamp = scenery.notch.stamp().unwrap();
+    assert_eq!(stamp.pixels.len(), stamp.width * stamp.width);
+    assert!(stamp.pixels.iter().any(|pixel| pixel[3] == 255));
+    assert_eq!(stamp.pixels[stamp.width - 1], [0; 4], "sudutnya kosong");
+
+    // Lima item tidak muat, jadi roda mouse menggesernya.
+    assert!(scenery.notch.shelf.scroll(first, 1.0, true, now));
+    assert_eq!(scenery.notch.shelf.at(first, now), Some(ids[1]));
+    assert!(!scenery.notch.shelf.scroll(middle(tile), 1.0, true, now));
+}
+
+#[test]
+fn a_second_click_opens_the_item() {
+    let mut scenery = Scenery::new(None, 96);
+    let shelf = Rc::clone(scenery.notch.shelf.shared());
+    let link = |url: &str| Item::Link { url: url.into() };
+    shelf
+        .store
+        .borrow_mut()
+        .add([link("https://a.id"), link("https://b.id")]);
+    let view = &mut scenery.notch.shelf;
+    let (now, at) = (Instant::now(), Point::ZERO);
+    let later = now + Duration::from_millis(50);
+    assert!(!view.press(0, at, false, now));
+    assert!(view.press(0, at, false, later));
+    assert!(
+        !view.press(0, at, false, later),
+        "klik ketiga bukan klik ganda"
+    );
+    assert!(!view.press(1, at, false, later), "item lain");
+    assert!(!view.press(1, at, false, later + Duration::from_secs(10)));
+}
+
+#[test]
+fn tabs_appear_only_when_they_are_useful() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let quiet = Settings {
+        always_tabs: false,
+        ..Settings::default()
+    };
+    let off = Settings {
+        shelf: false,
+        ..Settings::default()
+    };
+    for (settings, count) in [(&Settings::default(), 2), (&quiet, 0), (&off, 0)] {
+        scenery.picture(settings, true, AWAY);
+        assert_eq!(scenery.notch.home.as_ref().unwrap().tabs.len(), count);
+    }
+    let shelf = Rc::clone(scenery.notch.shelf.shared());
+    shelf
+        .store
+        .borrow_mut()
+        .add([Item::Text { text: "isi".into() }]);
+    scenery.picture(&quiet, true, AWAY);
+    assert_eq!(scenery.notch.home.as_ref().unwrap().tabs.len(), 2);
+}
+
+/// Cek manual: rak kosong, berisi, dan selagi ada yang dibawa ke sana.
+/// `cargo test -p notch-tail-windows save_shelf -- --ignored --nocapture`
+#[test]
+#[ignore = "hanya menyimpan gambar untuk dilihat"]
+fn save_shelf() {
+    let folder = folder();
+    let settings = Settings::default();
+    for (dpi, scale) in [(96, "100"), (144, "150")] {
+        let mut scenery = Scenery::new(Some(song(true)), dpi);
+        let save = |scenery: &mut Scenery, name: &str| {
+            let picture = scenery.picture(&settings, true, AWAY);
+            picture.save(&folder.join(format!("rak-{name}-{scale}.bmp")));
+        };
+        scenery.notch.tab = Tab::Shelf;
+        save(&mut scenery, "kosong");
+        let dir = tempfile::tempdir().unwrap();
+        fill_shelf(&scenery, dir.path());
+        wait_for_pictures(&mut scenery, &settings);
+        save(&mut scenery, "berisi");
+        for id in [0, 1, 3] {
+            scenery.notch.shelf.selection.select(id, true);
+        }
+        save(&mut scenery, "terpilih");
+        let stamp = scenery.notch.stamp().unwrap();
+        let stamp = Picture {
+            pixels: stamp.pixels,
+            width: stamp.width,
+            scale: scenery.place.pixels,
+        };
+        stamp.save(&folder.join(format!("rak-dibawa-{scale}.bmp")));
+        scenery.notch.tab = Tab::Player;
+        save(&mut scenery, "tab-pemutar");
+    }
 }
 
 /// Cek manual: cermin dengan kamera palsu.

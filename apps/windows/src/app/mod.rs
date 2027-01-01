@@ -9,7 +9,7 @@ use tray::Tray;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ use notch_tail_core::app::menu::{self, Choice};
 use notch_tail_core::features::lyrics::editor::page::Action as EditorAction;
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
+use notch_tail_core::features::shelf::strip::Target;
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
@@ -34,6 +35,8 @@ use crate::features::hud::{Kind, SAMPLE_LEVEL, levels};
 use crate::features::lyrics::editor::Editor;
 use crate::features::lyrics::overlay::Overlay;
 use crate::features::music::{self, Command, Playback};
+use crate::features::shelf::share::{self, Sharing};
+use crate::features::shelf::{self, Item, Shelf, drag};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
 use crate::notch::{Action, Notch, displays, tallest_lyrics};
@@ -41,12 +44,17 @@ use crate::settings::page::{Facts, Request};
 use crate::settings::shortcuts::{self, Shortcuts};
 use crate::settings::window::Preferences;
 use crate::settings::{self, Control, PLATFORM, Preview, Sample, Settings, ShortcutAction};
-use crate::utils::apps;
+use crate::utils::ole::Ole;
 use crate::utils::window::{self, notches};
+use crate::utils::{apps, files};
 
 /// Jarak antar pengecekan baris lirik dan kursor.
 const TICK_MS: u32 = 50;
 const TICK: usize = 1;
+/// Jarak gambar selama Windows menjalankan jendela pilihan file atau seretan, sehingga `listen`
+/// berhenti.
+const DRAWING_MS: u32 = 15;
+const DRAWING: usize = 2;
 /// Tombol mundur dan maju.
 const SKIP_MS: i64 = 15_000;
 /// Layar yang mati tidak membuat gambar ditunggu, jadi jaraknya dibatasi di sini.
@@ -66,6 +74,11 @@ pub struct App {
     brightness: RefCell<levels::Watch>,
     /// Satu untuk setiap layar yang dipakai. Yang pertama selalu ada.
     notches: RefCell<Vec<Notch>>,
+    shelf: Rc<Shelf>,
+    /// Jendela Bagikan yang terakhir dibuka.
+    sharing: RefCell<Option<Sharing>>,
+    /// Isi yang sedang disiapkan di thread lain untuk dibagikan.
+    package: RefCell<Option<Receiver<share::Package>>>,
     /// Lirik yang melayang di luar notch.
     overlay: RefCell<Overlay>,
     /// Jendela pengaturan, sejak pertama kali dibuka.
@@ -88,6 +101,8 @@ pub struct App {
     topic: RefCell<Topic>,
     /// Windows sedang menjalankan pemindahan jendela, jadi `listen` berhenti.
     waiting: Cell<bool>,
+    /// Sama seperti `waiting`, tetapi dimulai oleh aplikasi ini lewat `modal`.
+    modal: Cell<bool>,
     updater: Updater,
     quiet: RefCell<Quiet>,
     /// Aplikasinya dibuka lagi setelah keluar, dengan versi yang baru dipasang.
@@ -130,6 +145,7 @@ pub fn run() -> Result<()> {
         mutex
     };
     let _apartment = init_sta()?;
+    let _ole = Ole::start()?;
     let exe = Exe::running()?;
     // Build lokal tidak pernah memasang pembaruan, jadi tidak punya versi lama.
     if Version::current().is_some() {
@@ -162,6 +178,8 @@ impl App {
         let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
         let mut overlay = Overlay::new(overlay_panel(&me)?)?;
         overlay.configure(&settings);
+        let shelf = Rc::new(Shelf::load(settings::shelf_path()));
+        let notch = new_notch(panel, &shelf)?;
         let app = Rc::new(Self {
             window,
             me: Rc::clone(&me),
@@ -170,7 +188,10 @@ impl App {
             shortcuts: Shortcuts::new(window),
             media_keys: RefCell::default(),
             brightness: RefCell::default(),
-            notches: RefCell::new(vec![Notch::new(panel)?]),
+            notches: RefCell::new(vec![notch]),
+            shelf,
+            sharing: RefCell::default(),
+            package: RefCell::default(),
             overlay: RefCell::new(overlay),
             preferences: OnceCell::new(),
             editor: RefCell::default(),
@@ -184,6 +205,7 @@ impl App {
             popup: OnceCell::new(),
             topic: RefCell::default(),
             waiting: Cell::default(),
+            modal: Cell::default(),
             updater,
             quiet: RefCell::default(),
             reopens: Cell::default(),
@@ -203,7 +225,7 @@ impl App {
         notches.truncate(places.len().max(1));
         while notches.len() < places.len() {
             let panel = notch_panel(&self.me, notches.len())?;
-            notches.push(Notch::new(panel)?);
+            notches.push(new_notch(panel, &self.shelf)?);
         }
         for notch in &mut *notches {
             notch.move_to(places.next(), &settings)?;
@@ -347,14 +369,17 @@ impl App {
         match message {
             WM_TIMER if wparam.0 == TICK => {
                 // Hanya di sini, karena notch yang menerima pesan lain tidak boleh ikut dihapus.
-                if self.screens_changed.take()
+                if !self.modal.get()
+                    && self.screens_changed.take()
                     && let Err(error) = self.follow_screens()
                 {
                     eprintln!("notch gagal dipindah: {error}");
                 }
                 self.follow_levels();
+                self.follow_shelf();
                 self.tick();
             }
+            WM_TIMER if wparam.0 == DRAWING => self.draw_notches(Instant::now()),
             WM_LBUTTONDOWN | WM_RBUTTONDOWN if self.open_popup_now().is_some() => {
                 // Notch tidak mengambil fokus, jadi popup-nya tidak tertutup sendiri.
                 self.open_popup_now().into_iter().for_each(Popup::close);
@@ -374,6 +399,12 @@ impl App {
                     notch.scroll(notches(wparam), now);
                 }
                 self.tick();
+            }
+            WM_MOUSEHWHEEL => {
+                let now = Instant::now();
+                if let Some(notch) = self.notches.borrow_mut().get_mut(index) {
+                    notch.scroll_shelf(notches(wparam), now);
+                }
             }
             WM_HOTKEY => {
                 let now = Instant::now();
@@ -736,6 +767,7 @@ impl App {
         let open = notches.iter().any(Notch::is_open)
             || popup.is_some()
             || configuring
+            || self.modal.get()
             || self.editor().is_some();
         drop(notches);
         if self.waiting.get() {
@@ -793,9 +825,107 @@ impl App {
                     visit("ms-settings:privacy-webcam");
                 }
             }
+            // Notch berpindah tab sendiri.
+            Action::Tab(_) => {}
+            Action::ShareFiles => self.choose_files(),
+            Action::OpenItems => {
+                let items = self.with_notch(|notch| notch.selected_items());
+                items.iter().for_each(open_item);
+            }
+            Action::CarryItems => self.carry_items(),
             Action::Settings => self.open_settings(),
             Action::DragLyrics => self.drag_lyrics(),
             Action::DropLyrics => self.drop_lyrics(),
+        }
+    }
+
+    /// Menjalankan jendela milik Windows yang baru selesai setelah ditutup pengguna. Notch tetap
+    /// bergerak selama itu. `None` bila masih ada jendela lain yang seperti itu.
+    fn modal<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
+        if self.modal.replace(true) {
+            return None;
+        }
+        // SAFETY: jendelanya milik aplikasi ini.
+        unsafe { SetTimer(Some(self.window), DRAWING, DRAWING_MS, None) };
+        let result = run();
+        // SAFETY: sama seperti di atas.
+        let _ = unsafe { KillTimer(Some(self.window), DRAWING) };
+        self.modal.set(false);
+        Some(result)
+    }
+
+    /// Isi rak yang baru dilepas di notch, dan yang sudah siap dibagikan.
+    fn follow_shelf(&self) {
+        let dropped: Vec<_> = {
+            let notches = self.notches.borrow();
+            notches.iter().filter_map(Notch::take_drop).collect()
+        };
+        for (target, items) in dropped {
+            match target {
+                Target::Shelf => self.shelf.store.borrow_mut().add(items),
+                Target::Share => self.share(items),
+            }
+        }
+        let ready = self.package.borrow().as_ref().map(Receiver::try_recv);
+        match ready {
+            Some(Ok(package)) => {
+                self.package.take();
+                self.open_sharing(package);
+            }
+            // Thread-nya berhenti karena isinya tidak bisa dibagikan.
+            Some(Err(TryRecvError::Disconnected)) => drop(self.package.take()),
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
+    /// Menyiapkan isinya di thread lain, lalu membuka jendela Bagikan.
+    fn share(&self, items: Vec<Item>) {
+        if !items.is_empty() {
+            self.package.replace(Some(share::prepare(items)));
+        }
+    }
+
+    fn open_sharing(&self, package: share::Package) {
+        let window = self.with_notch(|notch| notch.window());
+        // Yang lama dilepas dulu, supaya isinya tidak tertukar.
+        self.sharing.take();
+        match Sharing::open(window, package) {
+            Ok(sharing) => drop(self.sharing.replace(Some(sharing))),
+            Err(error) => eprintln!("jendela Bagikan gagal dibuka: {error}"),
+        }
+    }
+
+    /// Memilih file untuk dibagikan.
+    fn choose_files(&self) {
+        let window = self.with_notch(|notch| notch.window());
+        if let Some(Ok(paths)) = self.modal(|| files::choose(window)) {
+            self.share(paths.into_iter().map(shelf::data::file).collect());
+        }
+    }
+
+    /// Item yang terpilih dibawa dengan mouse sampai tombolnya dilepas.
+    fn carry_items(&self) {
+        let (window, items, ids, stamp) = self.with_notch(|notch| {
+            let ids = notch.selection().ids().clone();
+            (notch.window(), notch.selected_items(), ids, notch.stamp())
+        });
+        let Some(stamp) = stamp.filter(|_| !items.is_empty()) else {
+            return;
+        };
+        let (copy_only, removes) = {
+            let settings = self.settings.borrow();
+            (settings.copy_on_drag, settings.remove_after_drag)
+        };
+        self.shelf.carried.replace(items.clone());
+        let taken = self.modal(|| drag::carry(window, &items, &stamp, copy_only));
+        self.shelf.carried.take();
+        let mut store = self.shelf.store.borrow_mut();
+        match taken {
+            Some(Ok(true)) if removes => store.remove(&ids),
+            // File yang dipindah oleh aplikasi tujuan tidak lagi di tempatnya.
+            Some(Ok(_)) => store.clean_up(),
+            Some(Err(error)) => eprintln!("isi rak gagal dibawa: {error}"),
+            None => {}
         }
     }
 
@@ -1051,9 +1181,27 @@ fn overlay_panel(me: &Rc<OnceCell<Weak<App>>>) -> Result<Panel> {
     }))
 }
 
+fn new_notch(panel: Panel, shelf: &Rc<Shelf>) -> Result<Notch> {
+    let mut notch = Notch::new(panel, Rc::clone(shelf))?;
+    notch.accept_drops(shelf);
+    Ok(notch)
+}
+
 /// Membuka sebuah alamat, atau halaman pengaturan Windows.
 fn visit(address: &str) {
-    let address = HSTRING::from(address);
+    open(&HSTRING::from(address));
+}
+
+/// Membuka file atau tautan dari rak dengan aplikasi bawaannya. Teks tidak bisa dibuka.
+fn open_item(item: &Item) {
+    match item {
+        Item::File { path, .. } => open(&HSTRING::from(&**path)),
+        Item::Link { url } => visit(url),
+        Item::Text { .. } => {}
+    }
+}
+
+fn open(address: &HSTRING) {
     // SAFETY: alamatnya ada sampai fungsinya selesai.
-    unsafe { ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL) };
+    unsafe { ShellExecuteW(None, w!("open"), address, None, None, SW_SHOWNORMAL) };
 }

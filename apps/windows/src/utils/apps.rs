@@ -14,7 +14,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY, ShellExecuteW,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_ICONONLY,
+    SIIGBF_RESIZETOFIT, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowTextLengthW,
@@ -160,20 +161,26 @@ pub fn icon(app: &str, side: i32) -> Option<Picture> {
         return None;
     }
     // Aplikasi yang dipasang tanpa ID dikenali dari program pemilik jendelanya.
-    image(&format!("{APPS}{app}"), side).ok().or_else(|| {
+    let icon = |address: HSTRING| image(&address, side, SIIGBF_ICONONLY).ok();
+    icon(HSTRING::from(format!("{APPS}{app}"))).or_else(|| {
         let path = path(window_of(app)?)?;
-        image(path.to_str()?, side).ok()
+        icon(HSTRING::from(&*path))
     })
 }
 
-fn image(address: &str, side: i32) -> Result<Picture> {
+/// Gambar isi sebuah file, atau ikonnya bila isinya tidak bisa digambar. Sisi terpanjangnya paling
+/// banyak `side` piksel.
+pub fn thumbnail(path: &HSTRING, side: i32) -> Option<Picture> {
+    image(path, side, SIIGBF_RESIZETOFIT).ok()
+}
+
+fn image(address: &HSTRING, side: i32, flags: SIIGBF) -> Result<Picture> {
     use windows::Win32::Foundation::SIZE;
 
     // SAFETY: gambarnya dilepas setelah disalin.
     unsafe {
-        let item: IShellItemImageFactory =
-            SHCreateItemFromParsingName(&HSTRING::from(address), None)?;
-        let bitmap = item.GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY)?;
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(address, None)?;
+        let bitmap = item.GetImage(SIZE { cx: side, cy: side }, flags)?;
         let picture = artwork::from_bitmap(bitmap);
         let _ = DeleteObject(bitmap.into());
         picture
@@ -211,7 +218,8 @@ mod tests {
     #[test]
     fn programs_have_icons() {
         init_mta().unwrap();
-        let picture = image(r"C:\Windows\explorer.exe", 60).expect("ikon Explorer");
+        let explorer = HSTRING::from(r"C:\Windows\explorer.exe");
+        let picture = image(&explorer, 60, SIIGBF_ICONONLY).expect("ikon Explorer");
         assert_eq!((picture.width, picture.height), (60, 60));
         let clear = picture.pixels.as_chunks::<4>().0;
         assert!(

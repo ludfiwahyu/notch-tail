@@ -73,6 +73,11 @@ pub fn path() -> PathBuf {
     folder("APPDATA").join("settings.toml")
 }
 
+/// `%APPDATA%\notch-tail\shelf.toml`.
+pub fn shelf_path() -> PathBuf {
+    folder("APPDATA").join("shelf.toml")
+}
+
 /// `%LOCALAPPDATA%\notch-tail\cache`.
 pub fn cache_dir() -> PathBuf {
     folder("LOCALAPPDATA").join("cache")

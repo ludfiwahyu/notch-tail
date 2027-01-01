@@ -46,7 +46,7 @@ use crate::features::shelf::images;
 use crate::features::shelf::menu::{self, Action, Chosen, Entry};
 use crate::features::shelf::quick_look::QuickLook;
 use crate::features::shelf::strip::{
-    DASH, DASH_WIDTH, ICON, ICON_TOP, ITEM, ITEM_GAP, PANEL_PADDING, RADII, Target,
+    DASH, DASH_WIDTH, DRAG_DISTANCE, ICON, ICON_TOP, ITEM, ITEM_GAP, PANEL_PADDING, RADII, Target,
 };
 use crate::features::shelf::{self, Item, Selection, TRACKER, archive_path, file_url};
 use crate::notch::geometry::{self, InWindow, Size};
@@ -56,8 +56,6 @@ use crate::utils::drawing::{draw_text, image, rounded, symbol, text_size};
 use notch_tail_core::strings::Strings;
 
 const ITEM_SIZE: NSSize = NSSize::new(ITEM.width, ITEM.height);
-/// Kursor harus bergeser sejauh ini sebelum item ikut terbawa.
-const DRAG_DISTANCE: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Options {

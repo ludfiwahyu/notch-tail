@@ -10,18 +10,20 @@ mod open;
 #[cfg(test)]
 pub mod pictures;
 
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use notch_tail_core::components::press::Press;
 use notch_tail_core::features::music::sync::State;
-use notch_tail_core::notch::geometry::{Below, Hover, Layout, Point, Pointer, Rect, Sides};
+use notch_tail_core::features::shelf::strip::{Target, next_tab};
+use notch_tail_core::notch::geometry::{Below, Hover, Layout, Point, Pointer, Rect, Sides, Tab};
 use notch_tail_core::notch::gesture::Swipe;
 use notch_tail_core::utils::time::{Brief, Linger};
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_CONTROL};
 use windows::core::{Result, init_sta};
 
 use crate::components::button::icons;
@@ -38,13 +40,17 @@ use crate::features::music::artwork::{self, Artwork, Picture};
 use crate::features::music::peek::Peek;
 use crate::features::music::view::{ARTIST, GRAY, PlayerView, Slider, TITLE};
 use crate::features::music::visualizer::{self, Bars};
+use crate::features::shelf::drag::Stamp;
+use crate::features::shelf::drop::{Landing, Registration};
+use crate::features::shelf::view::View;
+use crate::features::shelf::{Item, Selection, Shelf};
 use crate::notch::displays::Place;
 use crate::notch::motion::{Look, Motion};
 use crate::notch::notice::Notice;
 use crate::notch::open::Home;
 pub use crate::notch::open::tallest_lyrics;
 use crate::settings::{Control, FONT_SIZES, Preview, Settings};
-use crate::utils::animation::{Curve, RESIZING, reduce_motion};
+use crate::utils::animation::{Animated, Curve, RESIZING, reduce_motion};
 use crate::utils::drawing::{BLACK, Canvas, Paint, WHITE};
 use crate::utils::spaces::Cover;
 use crate::utils::surface::Surface;
@@ -82,6 +88,14 @@ pub enum Action {
     Mirror,
     /// Menyalakan atau mematikan kameranya.
     TapMirror,
+    /// Pemutar atau rak file.
+    Tab(Tab),
+    /// Memilih file untuk dibagikan.
+    ShareFiles,
+    /// Membuka item yang terpilih di rak.
+    OpenItems,
+    /// Item yang terpilih mulai dibawa keluar dari rak.
+    CarryItems,
     Settings,
     /// Lirik diseret keluar dari notch, lalu dilepas.
     DragLyrics,
@@ -119,6 +133,8 @@ struct AppIcon {
 }
 
 pub struct Notch {
+    /// Dicabut sebelum jendelanya dihancurkan.
+    registration: Option<Registration>,
     panel: Panel,
     writer: drawing::Writer,
     /// `None` bila harus dibuat ulang.
@@ -151,6 +167,16 @@ pub struct Notch {
     mirror: Mirror,
     /// Gambar terakhir dari kamera. Tetap ada selama notch-nya menutup.
     reflection: Option<ID2D1Bitmap1>,
+
+    tab: Tab,
+    /// Latar tab yang dipilih.
+    tab_mark: Animated<Rect>,
+    shelf: View,
+    /// Yang sedang dibawa ke notch ini.
+    landing: Rc<Landing>,
+    /// Tombol mouse yang sekarang ditekan mulai ditekan di luar notch, jadi bisa sedang membawa
+    /// sesuatu ke sini.
+    pressed_outside: bool,
 
     hover: Hover,
     clicked: bool,
@@ -188,9 +214,10 @@ pub struct Notch {
 }
 
 impl Notch {
-    pub fn new(panel: Panel) -> Result<Self> {
+    pub fn new(panel: Panel, shelf: Rc<Shelf>) -> Result<Self> {
         let now = Instant::now();
         Ok(Self {
+            registration: None,
             panel,
             writer: drawing::Writer::new()?,
             surface: None,
@@ -213,6 +240,11 @@ impl Notch {
             battery: battery::Watch::new(battery::read()),
             mirror: Mirror::default(),
             reflection: None,
+            tab: Tab::default(),
+            tab_mark: Animated::new(Rect::default(), now),
+            shelf: View::new(shelf, now),
+            landing: Rc::default(),
+            pressed_outside: false,
             hover: Hover::new(now),
             clicked: false,
             press: Press::default(),
@@ -238,6 +270,53 @@ impl Notch {
 
     pub fn is_open(&self) -> bool {
         self.hover.open
+    }
+
+    /// File, tautan, dan teks bisa dibawa ke notch ini dengan mouse.
+    pub fn accept_drops(&mut self, shelf: &Rc<Shelf>) {
+        match Registration::new(self.panel.window, &self.landing, shelf) {
+            Ok(registration) => self.registration = Some(registration),
+            Err(error) => eprintln!("rak tidak bisa menerima file: {error}"),
+        }
+    }
+
+    /// Yang baru saja dilepas di notch ini.
+    pub fn take_drop(&self) -> Option<(Target, Vec<Item>)> {
+        self.landing.take()
+    }
+
+    pub fn window(&self) -> HWND {
+        self.panel.window
+    }
+
+    /// Item yang terpilih di rak.
+    pub fn selected_items(&self) -> Vec<Item> {
+        self.shelf.selected()
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.shelf.selection
+    }
+
+    /// Gambar item yang terpilih, untuk di bawah kursor selama dibawa.
+    pub fn stamp(&self) -> Option<Stamp> {
+        let (surface, place) = (self.surface.as_ref()?, self.place.as_ref()?);
+        let drawn =
+            surface.picture(|canvas| self.shelf.draw_carried(canvas, &self.writer, self.accent));
+        let (pixels, row) = drawn
+            .inspect_err(|error| eprintln!("yang dibawa gagal digambar: {error}"))
+            .ok()?;
+        let area = View::carried_area();
+        let side = (area.width * place.pixels).ceil() as usize;
+        let left = (row / 2).saturating_sub(side / 2);
+        let lines = pixels.chunks_exact(row).take(side);
+        Some(Stamp {
+            pixels: lines
+                .flat_map(|line| &line[left..left + side])
+                .copied()
+                .collect(),
+            width: side,
+        })
     }
 
     /// Layar notch, dan batas bawah notch yang paling tinggi di layar itu, dalam piksel.
@@ -299,6 +378,7 @@ impl Notch {
         self.artwork = None;
         self.app_icon = AppIcon::default();
         self.reflection = None;
+        self.shelf.forget_pictures();
         self.surface = None;
     }
 
@@ -352,6 +432,7 @@ impl Notch {
     }
 
     pub fn toggle_mirror(&mut self) {
+        self.tab = Tab::Player;
         self.mirror.toggle();
     }
 
@@ -362,7 +443,23 @@ impl Notch {
 
     /// Roda mouse diputar di atas notch. `notches` positif ke atas.
     pub fn scroll(&mut self, notches: f64, now: Instant) {
-        self.swipe.scroll((0.0, -notches * WHEEL_STEP), now);
+        if !self.scroll_shelf(-notches, now) {
+            self.swipe.scroll((0.0, -notches * WHEEL_STEP), now);
+        }
+    }
+
+    /// Menggeser deretan item di rak. `false` bila kursornya di luar deretan itu.
+    pub fn scroll_shelf(&mut self, items: f64, now: Instant) -> bool {
+        let Some(mouse) = self.mouse().filter(|_| self.shows_shelf()) else {
+            return false;
+        };
+        let scrolled = self.shelf.scroll(mouse, items, reduce_motion(), now);
+        self.dirty |= scrolled;
+        scrolled
+    }
+
+    fn shows_shelf(&self) -> bool {
+        self.hover.open && self.tab == Tab::Shelf
     }
 
     /// Dipanggil tiap tick.
@@ -390,8 +487,17 @@ impl Notch {
         let mouse = place.locate(cursor());
         let was_open = self.hover.open;
         let reduce_motion = reduce_motion();
+        self.landing.enabled.set(settings.shelf);
         self.follow_mouse(mouse, settings, !reduce_motion, now);
         let open = self.hover.open;
+        if !settings.shelf {
+            self.tab = Tab::Player;
+        } else if open && !was_open {
+            self.shelf.clean_up();
+        }
+        if !open {
+            self.tab = next_tab(self.tab, settings, self.shelf.is_empty());
+        }
         if open != was_open {
             for lyrics in [
                 &mut self.open_lyrics,
@@ -485,7 +591,7 @@ impl Notch {
             look: Look {
                 layout,
                 raised: settings.shadow && (open || self.hover.inside),
-                glowing: settings.glow && playing && open,
+                glowing: settings.glow && playing && open && self.tab == Tab::Player,
                 singing: matches!(layout.sides, Sides::Lyrics(_))
                     || matches!(layout.below, Below::Lyrics(_)),
             },
@@ -590,6 +696,8 @@ impl Notch {
         if !pressed {
             self.dragged = None;
             self.press.end();
+            self.shelf.release();
+            self.landing.leave();
         }
         let mut clicked = std::mem::take(&mut self.clicked);
         match self.follow_swipe(settings, animated, now) {
@@ -600,13 +708,33 @@ impl Notch {
             }
             None => {}
         }
+        let carrying = self.landing.is_over();
         // Jendela yang di-drag melewati notch tidak membukanya.
-        let passing = !self.hover.open && !clicked && pressed;
+        let passing = !self.hover.open && !clicked && pressed && !carrying;
         let layout = self.scene.as_ref().map(|scene| scene.look.layout);
-        let area = layout.map(Layout::hover_area);
+        let landing = layout.map(|layout| {
+            if settings.wide_drop {
+                layout.drop_area()
+            } else {
+                layout.hover_area()
+            }
+        });
+        let near = landing.is_some_and(|area| area.contains(mouse));
+        let area = if carrying {
+            landing
+        } else {
+            layout.map(Layout::hover_area)
+        };
         // Kursor di popup yang menutupi notch juga tidak membukanya.
         let covered = self.menu_open && !self.hover.open;
         let inside = !passing && !covered && area.is_some_and(|area| area.contains(mouse));
+        if carrying && inside {
+            self.tab = Tab::Shelf;
+            clicked |= !self.hover.open;
+        }
+        if !pressed {
+            self.pressed_outside = !near;
+        }
         let dragging = self.dragged.is_some();
         // HUD dan judul lagu di bawah kursor tidak langsung tertutup oleh notch yang membuka.
         let busy = self.is_showing_level(now) || self.peek.is_active(now);
@@ -626,7 +754,10 @@ impl Notch {
         // luar semua itu, klik tembus ke jendela di belakangnya.
         let on_lyrics = layout.is_some_and(|layout| layout.has_lyrics_at(mouse));
         let held = dragging || self.press.is_held();
-        self.panel.set_clickable(inside || on_lyrics || held);
+        // Windows hanya menawarkan yang sedang dibawa ke jendela yang bisa diklik.
+        let receives = settings.shelf && pressed && self.pressed_outside && near;
+        self.panel
+            .set_clickable(inside || on_lyrics || held || receives);
     }
 
     /// Menggulir ke bawah membuka notch, ke atas menutupnya. Mengembalikan `true` atau `false`
@@ -654,6 +785,9 @@ impl Notch {
             unsafe { SetCapture(self.panel.window) };
         }
         self.pressed = self.button_at(mouse);
+        if let Some(action) = self.press_item(mouse) {
+            return action;
+        }
         let (slider, area, max) = self.slider(|_, area| area.contains(mouse))?;
         let value = value_at(area, mouse, max);
         self.dragged = Some((slider, value));
@@ -668,11 +802,37 @@ impl Notch {
         if self.press.is_held() && self.press.follow(mouse) && self.moves_lyrics {
             return Some(Action::DragLyrics);
         }
+        if self.shelf.drag(mouse) {
+            self.press.end();
+            // Yang dibawa boleh kembali ke notch, misalnya untuk dibagikan.
+            self.pressed_outside = true;
+            // SAFETY: gagal hanya bila mouse sudah diambil jendela lain.
+            let _ = unsafe { ReleaseCapture() };
+            return Some(Action::CarryItems);
+        }
         let (slider, old) = self.dragged?;
         let (_, area, max) = self.slider(|other, _| other == slider)?;
         let value = value_at(area, mouse, max);
         self.dragged = Some((slider, value));
         self.live(slider, value).filter(|_| value != old)
+    }
+
+    /// Item rak di titik itu ditekan. `None` bila tidak ada item di sana.
+    fn press_item(&mut self, mouse: Point) -> Option<Option<Action>> {
+        let now = Instant::now();
+        let id = self.shelf_item_at(mouse, now)?;
+        let add = window::is_down(VK_CONTROL);
+        let twice = self.shelf.press(id, mouse, add, now);
+        self.dirty = true;
+        // SAFETY: jendelanya milik notch ini. Dilepas lagi di `drag` atau `release`.
+        unsafe { SetCapture(self.panel.window) };
+        Some(twice.then_some(Action::OpenItems))
+    }
+
+    fn shelf_item_at(&self, mouse: Point, now: Instant) -> Option<u64> {
+        self.shows_shelf()
+            .then(|| self.shelf.at(mouse, now))
+            .flatten()
     }
 
     /// Yang berubah selama slider-nya masih digeser. Posisi lagu baru berubah setelah dilepas.
@@ -710,9 +870,22 @@ impl Notch {
             return None;
         }
         let mouse = self.mouse()?;
+        if self.tab == Tab::Shelf && pressed.is_none() {
+            // SAFETY: gagal hanya bila mouse sudah diambil jendela lain.
+            let _ = unsafe { ReleaseCapture() };
+            let on_item = self.shelf.is_held();
+            self.shelf.release();
+            if !on_item && self.shelf_item_at(mouse, Instant::now()).is_none() {
+                self.shelf.selection.clear();
+            }
+        }
         let action = pressed.filter(|pressed| self.button_at(mouse) == Some(*pressed))?;
         if action == Action::Control(Control::Volume) {
             self.volume_open = !self.volume_open;
+            return None;
+        }
+        if let Action::Tab(tab) = action {
+            self.tab = tab;
             return None;
         }
         Some(action)
@@ -748,11 +921,14 @@ impl Notch {
         let cover = player.is_some_and(|player| player.cover.contains(mouse));
         let battery = home.battery.is_some_and(|(area, _)| area.contains(mouse));
         let mirror = home.mirror.is_some_and(|tile| tile.area.contains(mouse));
+        let shelf = home.shelf.as_ref();
+        let share = shelf.is_some_and(|shelf| shelf.tile.contains(mouse));
         button
             .map(|button| button.action)
             .or_else(|| cover.then_some(Action::OpenPlayer))
             .or_else(|| battery.then_some(Action::Battery))
             .or_else(|| mirror.then_some(Action::TapMirror))
+            .or_else(|| share.then_some(Action::ShareFiles))
     }
 
     /// Slider pertama yang dipilih `wanted`, letaknya, dan nilai terbesarnya.
@@ -813,6 +989,8 @@ impl Notch {
             || self.peek.is_moving(now)
             || self.hud.is_moving(now)
             || self.notice.is_moving(now)
+            || self.tab_mark.is_moving(now)
+            || self.shelf.is_moving(now)
     }
 
     pub fn draw(&mut self, now: Instant) {
@@ -910,7 +1088,15 @@ impl Notch {
             canvas.faded(home, |canvas| {
                 canvas.scaled(Point::ZERO, motion.home_scale.at(now), |canvas| {
                     if let Some(home) = &self.home {
+                        if !home.tabs.is_empty() {
+                            let mark = self.tab_mark.at(now);
+                            canvas.rounded(mark, mark.height / 2.0, Paint::gray(1.0, 0.14));
+                        }
                         home.draw(canvas, &self.writer, self.reflection.as_ref())?;
+                        if let Some(scene) = &home.shelf {
+                            self.shelf
+                                .draw(scene, canvas, &self.writer, self.accent, now)?;
+                        }
                         if let Some(player) = &home.player {
                             let [title, artist] = &self.titles;
                             title.draw(canvas, WHITE, now)?;

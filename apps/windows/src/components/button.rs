@@ -41,6 +41,13 @@ pub mod icons {
     pub const INFO: char = '\u{e946}';
     pub const BATTERY: char = '\u{e83f}';
     pub const SHELF: char = '\u{e8b7}';
+    pub const HOME: char = '\u{e80f}';
+    // Isi rak.
+    pub const SHARE: char = '\u{e72d}';
+    pub const DROP: char = '\u{e896}';
+    pub const FILE: char = '\u{e8a5}';
+    pub const LINK: char = '\u{e71b}';
+    pub const TEXT: char = '\u{e8e4}';
     pub const CALENDAR: char = '\u{e787}';
     pub const CAMERA: char = '\u{e722}';
     pub const WARNING: char = '\u{e7ba}';
@@ -51,6 +58,8 @@ pub enum Ink {
     White,
     /// Tidak bisa dipakai sekarang.
     Gray,
+    /// Tab yang tidak dipilih.
+    Dim,
     /// Acak atau ulang sedang menyala.
     Red,
 }
@@ -59,7 +68,7 @@ impl Ink {
     fn paint(self) -> Paint {
         match self {
             Self::White => WHITE,
-            Self::Gray => Paint::gray(1.0, 0.35),
+            Self::Gray | Self::Dim => Paint::gray(1.0, 0.35),
             Self::Red => Paint::new([1.0, 0.27, 0.23], 1.0),
         }
     }

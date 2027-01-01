@@ -120,8 +120,7 @@ impl Surface {
         }
     }
 
-    /// Satu frame sebagai piksel biru, hijau, merah, dan alfa, beserta lebarnya.
-    #[cfg(test)]
+    /// Satu frame sebagai piksel biru, hijau, merah, dan alfa, beserta lebarnya. Tidak tampil di layar.
     pub fn picture(
         &self,
         draw: impl FnOnce(&Canvas) -> Result<()>,
