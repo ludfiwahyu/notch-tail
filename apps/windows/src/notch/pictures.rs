@@ -299,6 +299,24 @@ fn the_closed_notch_covers_only_its_own_shape() {
 }
 
 #[test]
+fn a_popup_opens_right_below_the_notch() {
+    for (dpi, pixels) in [(96, 1.0), (144, 1.5)] {
+        let mut scenery = Scenery::new(None, dpi);
+        let below = |scenery: &Scenery| scenery.notch.below().unwrap();
+        let mut settings = settings::defaults();
+        settings.shelf = true;
+        scenery.picture(&settings, false, AWAY);
+        let closed = below(&scenery);
+        assert_eq!(closed.0, (SCREEN.left + SCREEN.right) / 2);
+        scenery.picture(&settings, true, AWAY);
+        let open = below(&scenery);
+        assert_eq!(open.0, closed.0);
+        let height = f64::from(open.1 - SCREEN.top) / pixels;
+        assert!(open.1 > closed.1 && height < 260.0, "{closed:?} {open:?}");
+    }
+}
+
+#[test]
 fn a_playing_song_shows_its_cover_and_lyrics() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
     let picture = scenery.picture(&Settings::default(), false, AWAY);

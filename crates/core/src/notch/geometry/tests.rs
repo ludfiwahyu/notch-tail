@@ -344,9 +344,7 @@ fn outline_touches_every_edge_of_the_layout() {
         Layout::closed(NOTCH, Sides::Song, Below::Lyrics(LYRICS)),
         Layout::open(NOTCH, PLAYING, 60.0),
     ] {
-        let points = layout.outline().map(|segment| match segment {
-            Segment::Move(to) | Segment::Line(to) | Segment::Curve { to, .. } => to,
-        });
+        let points = layout.outline().map(Segment::end);
         let most = |value: fn(&Point) -> f64| points.iter().map(value).fold(f64::MIN, f64::max);
         assert_eq!(most(|point| point.x), layout.width / 2.0);
         assert_eq!(most(|point| -point.x), layout.width / 2.0);

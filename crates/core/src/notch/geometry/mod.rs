@@ -146,6 +146,14 @@ pub enum Segment {
     Curve { control: Point, to: Point },
 }
 
+impl Segment {
+    /// Titik terakhirnya.
+    pub fn end(self) -> Point {
+        let (Self::Move(to) | Self::Line(to) | Self::Curve { to, .. }) = self;
+        to
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f64,

@@ -1046,12 +1046,10 @@ impl App {
         self.open_popup(Topic::Discard(track_id), place);
     }
 
-    /// Tempat popup di bawah notch yang terbuka.
+    /// Tempat popup di bawah notch.
     fn below_notch(&self) -> Place {
-        let lowest = self.with_notch(|notch| notch.lowest());
-        let (x, y) = lowest.map_or_else(window::cursor, |(screen, lowest)| {
-            ((screen.left + screen.right) / 2, lowest)
-        });
+        let below = self.with_notch(|notch| notch.below());
+        let (x, y) = below.unwrap_or_else(window::cursor);
         Place::Top(x, y)
     }
 

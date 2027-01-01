@@ -58,6 +58,8 @@ use crate::utils::theme;
 use crate::utils::{apps, drawing, window};
 
 const SHADOW_RADIUS: f64 = 6.0;
+/// Jarak popup dari notch di atasnya.
+const POPUP_GAP: f64 = 12.0;
 /// Cahaya sewarna sampul di belakangnya.
 const GLOW_RADIUS: f64 = 32.0;
 /// Warna pengganti selama lagu belum punya sampul.
@@ -340,6 +342,18 @@ impl Notch {
     pub fn lowest(&self) -> Option<(RECT, i32)> {
         let place = self.place.as_ref()?;
         Some((place.screen, place.window.bottom))
+    }
+
+    /// Tempat sisi atas popup, tepat di bawah tengah notch yang sedang tampil, dalam piksel layar.
+    pub fn below(&self) -> Option<(i32, i32)> {
+        let place = self.place.as_ref()?;
+        let RECT {
+            left, top, right, ..
+        } = place.screen;
+        let outline = self.motion.as_ref().map(|motion| motion.outline.target());
+        let points = outline.into_iter().flatten().map(|segment| segment.end().y);
+        let gap = (points.fold(0.0, f64::max) + POPUP_GAP) * place.pixels;
+        Some((left + (right - left) / 2, top + gap.round() as i32))
     }
 
     /// Kursor sedang berada di layar notch ini.
