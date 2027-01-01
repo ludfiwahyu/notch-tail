@@ -35,6 +35,8 @@ pub struct Strings {
     pub open_at_login: &'static str,
     pub update: Update,
     pub quit: &'static str,
+    /// Pengganti `quit` di tray Windows.
+    pub close_app: &'static str,
 
     // Jendela pengaturan.
     pub settings_title: &'static str,

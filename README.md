@@ -40,6 +40,8 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 - **Notch tertutup** menampilkan sampul, visualizer, dan lirik selama lagu diputar. Semuanya hilang setelah lagu dijeda 3 detik.
 - **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, atau setelah diklik.
 - **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan.
+- **Tutup Notch Tail** di baris terakhir menu itu menutup aplikasinya.
+- **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil.
 - **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
 - Selama ada aplikasi layar penuh, notch menghilang.
 

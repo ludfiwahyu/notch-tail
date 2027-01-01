@@ -35,6 +35,7 @@ pub const INDONESIAN: Strings = Strings {
         failed: "Pembaruan gagal",
     },
     quit: "Keluar",
+    close_app: "Tutup Notch Tail",
 
     settings_title: "Pengaturan Notch Tail",
     text_color: "Warna lirik",

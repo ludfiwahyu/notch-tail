@@ -212,7 +212,7 @@ pub fn items(facts: Facts) -> Vec<Item> {
     items.extend([
         Item::Note(version),
         Item::Line,
-        entry(text.quit, Choice::Quit),
+        entry(text.close_app, Choice::Quit),
     ]);
     items
 }
@@ -337,6 +337,23 @@ mod tests {
         // SAFETY: menunya masih ada.
         let count = unsafe { GetMenuItemCount(Some(native.0)) };
         assert_eq!(count as usize, items.len());
+    }
+
+    #[test]
+    fn the_app_can_always_be_closed_from_the_last_entry() {
+        for (status, has_song) in [(Status::Idle, false), (Status::Checking, true)] {
+            let items = menu(&status, has_song, false);
+            let Some(Item::Entry {
+                title,
+                choice: Choice::Quit,
+                enabled: true,
+                ..
+            }) = items.last()
+            else {
+                panic!("{:?}", items.last());
+            };
+            assert_eq!(*title, "Tutup Notch Tail");
+        }
     }
 
     #[test]
