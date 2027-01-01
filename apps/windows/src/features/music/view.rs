@@ -66,14 +66,13 @@ pub struct PlayerView {
 impl PlayerView {
     /// `tint` adalah warna dari sampul, dan `accent` warna aksen bila pengguna belum memilih sendiri.
     pub fn new(
-        column: Rect,
+        parts: geometry::Player,
         settings: &Settings,
         song: &Playback,
         tint: [f64; 3],
         accent: Paint,
         touch: Touch,
     ) -> Self {
-        let parts = geometry::Player::new(column);
         let dragged = touch.dragged(Slider::Position);
         let duration = song.track.duration_ms;
         let artwork = Paint::new(tint, 1.0);
@@ -216,7 +215,7 @@ mod tests {
     use super::*;
     use crate::features::music::Track;
     use crate::settings::Color;
-    use notch_tail_core::notch::geometry::{Columns, Size};
+    use notch_tail_core::notch::geometry::{Columns, Size, Sizes};
     use std::time::Instant;
 
     fn song(duration_ms: i64) -> Playback {
@@ -250,9 +249,9 @@ mod tests {
     };
 
     fn view(song: &Playback, settings: &Settings, touch: Touch) -> PlayerView {
-        let column = Columns::new(Size::new(185.0, 32.0), 138.0, false, false).player;
+        let parts = Columns::new(Size::new(185.0, 32.0), Sizes::LARGEST, false, false).parts();
         let accent = Paint::from(Color(0, 0, 255));
-        PlayerView::new(column, settings, song, [1.0; 3], accent, touch)
+        PlayerView::new(parts, settings, song, [1.0; 3], accent, touch)
     }
 
     #[test]

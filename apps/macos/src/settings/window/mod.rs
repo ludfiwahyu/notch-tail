@@ -1,8 +1,10 @@
 //! Jendela pengaturan. Setiap perubahan langsung terlihat di notch.
 //!
-//! File ini mengurus jendela dan sidebar-nya, dan `form.rs` cara menggambar kelompok serta barisnya.
-//! Isi setiap bagian ada di `settings/page.rs` di `core`, sama untuk semua platform.
+//! File ini mengurus jendela dan sidebar-nya, `form.rs` cara menggambar kelompok serta barisnya, dan
+//! `board.rs` kisi tempat ukuran sampul dan pemutar diubah. Isi setiap bagian ada di
+//! `settings/page.rs` di `core`, sama untuk semua platform.
 
+mod board;
 mod form;
 
 use std::cell::{Cell, RefCell};

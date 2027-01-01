@@ -15,6 +15,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSRect, NSSize, NSString};
 
+use super::board::Pad;
 use crate::settings::page::{Control, Form, Item, Request, Row};
 use crate::settings::shortcuts::Recorder;
 use crate::settings::{Color, Number, WithAlpha};
@@ -46,6 +47,7 @@ enum View {
     Popup(Retained<NSPopUpButton>),
     /// Slider dan tulisan nilainya.
     Slider(Retained<NSSlider>, Retained<NSTextField>),
+    Board(Retained<Pad>),
     Color(Retained<NSColorWell>),
     Shortcut(Retained<Recorder>),
     /// Isinya tidak berubah selama barisnya ada.
@@ -73,8 +75,9 @@ impl Linked {
                 slider.setDoubleValue(*value);
                 label.setStringValue(&NSString::from_str(&number.describe(*value)));
             }
+            (View::Board(pad), Control::Board(sizes)) => pad.show(*sizes),
             // Warna yang sama tidak dipasang lagi, supaya panel warnanya tidak bergeser sendiri.
-            (View::Color(well), Control::Color(color, _)) if color_of(well) != *color => {
+            (View::Color(well), Control::Color(color, _)) if rgb(&well.color()) != *color => {
                 well.setColor(&color.with_alpha(1.0));
             }
             (View::Shortcut(recorder), Control::Shortcut(_, name)) => recorder.set_name(name),
@@ -84,6 +87,7 @@ impl Linked {
             View::Switch(switch) => switch,
             View::Popup(popup) => popup,
             View::Slider(slider, _) => slider,
+            View::Board(pad) => pad,
             View::Color(well) => well,
             View::Shortcut(recorder) => recorder,
             View::Fixed => return,
@@ -105,7 +109,8 @@ impl Linked {
             View::Switch(_) | View::Fixed => row.pressed(),
             View::Popup(popup) => row.chosen(usize::try_from(popup.selectedTag()).ok()?),
             View::Slider(slider, _) => row.slid(slider.doubleValue()),
-            View::Color(well) => row.colored(color_of(well)),
+            View::Board(pad) => row.sized(pad.take()?),
+            View::Color(well) => row.colored(rgb(&well.color())),
             View::Shortcut(recorder) => row.recorded(recorder.take()?),
         }
     }
@@ -173,6 +178,15 @@ impl Builder<'_> {
                 }
             }
             Control::Slider(number, _) => self.slider(title, *number),
+            Control::Board(sizes) => {
+                let pad = Pad::new(self.mtm, *sizes, self.target, sel!(changeRow:));
+                pad.setTag(self.tag);
+                let title = self.below(title, &pad);
+                Linked {
+                    view: View::Board(pad),
+                    title: Some(title),
+                }
+            }
             Control::Color(..) => {
                 let well = NSColorWell::colorWellWithStyle(NSColorWellStyle::Default, self.mtm);
                 well.setSupportsAlpha(false);
@@ -359,10 +373,31 @@ impl Builder<'_> {
         self.push(&row, false);
     }
 
-    fn row(&self, title: &str, control: &NSView) -> Retained<NSTextField> {
+    /// Kontrol yang memenuhi lebar barisnya, di bawah `title`.
+    fn below(&self, title: &str, control: &NSView) -> Retained<NSTextField> {
+        let label = self.title(title);
+        let NSSize { width, height } = PADDING;
+        let top = NSView::new(self.mtm);
+        pin(&top, &label, NSSize::new(width - height, 0.0), height);
+        let both = column(self.mtm);
+        both.setSpacing(0.0);
+        stretch(&both, &top, 0.0);
+        stretch(&both, control, 0.0);
+        let row = NSView::new(self.mtm);
+        pin(&row, &both, NSSize::new(height, height), height);
+        self.push(&row, true);
+        label
+    }
+
+    fn title(&self, title: &str) -> Retained<NSTextField> {
         let label = NSTextField::wrappingLabelWithString(&NSString::from_str(title), self.mtm);
         label.setSelectable(false);
         yield_width(&label);
+        label
+    }
+
+    fn row(&self, title: &str, control: &NSView) -> Retained<NSTextField> {
+        let label = self.title(title);
         let row = NSView::new(self.mtm);
         for view in [&**label, control] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -438,13 +473,12 @@ fn start_card(mtm: MainThreadMarker, groups: &NSStackView, title: &str) -> Retai
     rows
 }
 
-/// Warna yang dipilih pengguna.
-fn color_of(well: &NSColorWell) -> Color {
+/// Merah, hijau, dan birunya.
+pub fn rgb(color: &NSColor) -> Color {
     let (mut red, mut green, mut blue, mut alpha) = (0.0, 0.0, 0.0, 0.0);
-    let color = well
-        .color()
+    let color = color
         .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
-        .expect("warna dari color well bisa diubah ke sRGB");
+        .expect("warna dari color well dan warna aksen bisa diubah ke sRGB");
     // SAFETY: keempat pointer menunjuk variabel lokal.
     unsafe { color.getRed_green_blue_alpha(&mut red, &mut green, &mut blue, &mut alpha) };
     let [red, green, blue] = [red, green, blue].map(|value| (value * 255.0).round() as u8);

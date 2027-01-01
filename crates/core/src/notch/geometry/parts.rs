@@ -160,22 +160,61 @@ impl Header {
     }
 }
 
+/// Ukuran sampul dan pemutarnya di notch yang terbuka, dipilih sendiri-sendiri.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sizes {
+    /// Sisi sampulnya.
+    pub cover: f64,
+    /// Lebar pemutar bersama sampulnya, dan tinggi judul sampai tombolnya.
+    pub player: Size,
+}
+
+impl Sizes {
+    pub const LARGEST: Self = Self {
+        cover: COVER_SIZES.1,
+        player: Size::new(PLAYER_WIDTHS.1, PLAYER_HEIGHTS.1),
+    };
+
+    /// Pemutarnya melebar seperlunya, supaya judul dan tombolnya muat di samping sampul.
+    pub fn new(cover: f64, player: Size) -> Self {
+        let width = player.width.max(beside_cover(cover) + MIN_CONTROLS);
+        Self {
+            cover,
+            player: Size { width, ..player },
+        }
+    }
+
+    /// Tinggi yang muat untuk keduanya.
+    pub fn height(self) -> f64 {
+        self.player.height.max(self.cover + 2.0 * ART_INSET)
+    }
+}
+
+/// Jarak judul dari tepi kiri pemutar.
+fn beside_cover(cover: f64) -> f64 {
+    cover + 2.0 * ART_INSET + COLUMN_GAP
+}
+
 /// Isi notch yang terbuka, dari kiri ke kanan.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Columns {
     pub player: Rect,
     pub calendar: Option<Rect>,
     pub mirror: Option<Rect>,
+    /// Ukuran isi kolom pemutarnya.
+    pub sizes: Sizes,
 }
 
 impl Columns {
-    /// `height` adalah tinggi pemutar yang dipilih pengguna. Di samping kalender atau cermin,
-    /// pemutarnya setinggi keduanya.
-    pub fn new(notch: Size, height: f64, calendar: bool, mirror: bool) -> Self {
+    /// `sizes` dipilih pengguna. Di samping kalender atau cermin, pemutarnya setinggi keduanya.
+    pub fn new(notch: Size, sizes: Sizes, calendar: bool, mirror: bool) -> Self {
+        let sizes = if calendar || mirror {
+            Sizes::LARGEST
+        } else {
+            sizes
+        };
         let mut player = Header::new(notch).body;
-        if !calendar && !mirror {
-            player.height = height;
-        }
+        player.height = sizes.height();
         let (gap, calendar_width, side) = COLUMNS[usize::from(calendar && mirror)];
         let mut take = |shown: bool, width: f64, height: f64| {
             shown.then(|| {
@@ -192,7 +231,13 @@ impl Columns {
             player,
             calendar,
             mirror,
+            sizes,
         }
+    }
+
+    /// Isi pemutarnya.
+    pub fn parts(self) -> Player {
+        Player::new(self.player, self.sizes)
     }
 
     /// Tempat pesan pengganti pemutar.
@@ -217,11 +262,13 @@ pub fn shelf(notch: Size) -> [Rect; 2] {
     ]
 }
 
-/// Isi pemutar. Letaknya hanya bergantung pada kolomnya. Di kolom yang pendek, tombolnya berada di
-/// samping judul, dan waktunya di samping slider posisi.
-#[derive(Clone, Copy, Debug)]
+/// Isi pemutar. Letaknya hanya bergantung pada kolom dan ukurannya. Di pemutar yang pendek, tombolnya
+/// berada di samping judul, dan waktunya di samping slider posisi.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Player {
     pub art: Rect,
+    /// Tempat judul sampai tombolnya, di samping sampul.
+    pub beside: Rect,
     pub title: Rect,
     pub artist: Rect,
     pub scrubber: Rect,
@@ -233,18 +280,20 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(column: Rect) -> Self {
-        let Rect {
-            x,
-            y: top,
-            width,
-            height,
-        } = column;
-        let edge = x + width;
-        let left = x + height + COLUMN_GAP;
-        let width = edge - left;
-        let side = height - 2.0 * ART_INSET;
-        let art = Rect::new(x + ART_INSET, top + ART_INSET, side, side);
+    /// Di tengah kolomnya, dan sampulnya sejajar dengan tengah pemutarnya.
+    pub fn new(column: Rect, sizes: Sizes) -> Self {
+        // Selalu di batas poin, supaya tepi sampulnya tajam.
+        let centered = |room: f64, size: f64| ((room - size) / 2.0).floor();
+        let Sizes { cover, player } = sizes;
+        let whole = player.width.min(column.width);
+        let x = column.x + centered(column.width, whole);
+        let edge = x + whole;
+        let left = x + beside_cover(cover);
+        let (width, height) = (edge - left, player.height);
+        let art_y = column.y + centered(column.height, cover);
+        let art = Rect::new(x + ART_INSET, art_y, cover, cover);
+        let top = column.y + centered(column.height, height);
+        let beside = Rect::new(left, top, width, height);
         let buttons = PLAY_BUTTON.height;
         if height < FULL_PLAYER {
             // Jarak yang sama di atas, di antara, dan di bawah kedua barisnya.
@@ -256,6 +305,7 @@ impl Player {
             let line = |x, width| Rect::new(x, low, width, SCRUBBER_HEIGHT);
             return Self {
                 art,
+                beside,
                 title: Rect::new(left, title, words, TITLE_HEIGHT),
                 artist: Rect::new(left, title + TITLE_HEIGHT, words, TITLE_HEIGHT),
                 scrubber: line(left + TIME_WIDTH, width - 2.0 * TIME_WIDTH),
@@ -273,6 +323,7 @@ impl Player {
         let low = top + height - 4.0 * loose - buttons;
         Self {
             art,
+            beside,
             title: Rect::new(left, title, width, TITLE_HEIGHT),
             artist: Rect::new(left, title + TITLE_HEIGHT, width, TITLE_HEIGHT),
             scrubber: Rect::new(left, scrubber, width, SCRUBBER_HEIGHT),

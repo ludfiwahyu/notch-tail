@@ -729,12 +729,23 @@ fn save_pictures() {
     }
     for (dpi, scale) in [(96, "100"), (144, "150")] {
         let mut playing = Scenery::new(Some(song(true)), dpi);
-        for player_size in [64.0, 76.0, 88.0, 100.0, 110.0, 112.0, 124.0, 138.0] {
+        for (cover_size, player_height, player_width) in [
+            (66.0, 76.0, 578.0),
+            (32.0, 54.0, 578.0),
+            (32.0, 54.0, 430.0),
+            (40.0, 90.0, 500.0),
+            (128.0, 54.0, 578.0),
+            (128.0, 76.0, 430.0),
+            (81.0, 112.0, 560.0),
+            (128.0, 138.0, 578.0),
+        ] {
             let settings = Settings {
-                player_size,
+                cover_size,
+                player_height,
+                player_width,
                 ..below.clone()
             };
-            let name = format!("ukuran-{player_size:03}-{scale}");
+            let name = format!("ukuran-{cover_size:03}-{player_height:03}x{player_width}-{scale}");
             save(&mut playing, &name, &settings, true, AWAY);
         }
     }

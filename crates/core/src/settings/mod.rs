@@ -1,8 +1,10 @@
 //! Semua pengaturan, di satu file TOML yang susunannya sama di setiap platform. Yang belum ada di
 //! sebuah platform tetap tersimpan, tetapi tidak tampil di jendela pengaturannya.
 //!
-//! `options.rs` berisi daftar pengaturan yang bisa diubah, dan `page.rs` isi jendela pengaturannya.
+//! `options.rs` berisi daftar pengaturan yang bisa diubah, `page.rs` isi jendela pengaturannya, dan
+//! `board.rs` kisi tempat ukuran sampul dan pemutar diubah di jendela itu.
 
+pub mod board;
 mod options;
 pub mod page;
 
@@ -14,14 +16,18 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::notch::geometry::{Size, Sizes};
+
 pub const MAX_NEXT_LINES: usize = 3;
 
 /// Nilai terkecil, terbesar, dan kelipatan sebuah pengaturan.
 pub type Range = (f64, f64, f64);
 pub const FONT_SIZES: Range = (16.0, 32.0, 1.0);
 pub const CLOSED_FONT_SIZES: Range = (12.0, 24.0, 1.0);
-/// Tinggi pemutar di notch yang terbuka.
-pub const PLAYER_SIZES: Range = (64.0, 138.0, 2.0);
+/// Sisi sampul, lalu tinggi dan lebar pemutar di notch yang terbuka.
+pub const COVER_SIZES: Range = (32.0, 128.0, 1.0);
+pub const PLAYER_HEIGHTS: Range = (54.0, 138.0, 1.0);
+pub const PLAYER_WIDTHS: Range = (430.0, 578.0, 1.0);
 pub const HOVER_DELAYS: Range = (0.0, 1.0, 0.1);
 pub const PAUSE_DELAYS: Range = (0.0, 10.0, 1.0);
 
@@ -57,9 +63,13 @@ pub struct Settings {
     pub offset_ms: i64,
     /// Tombol pemutar, dari kiri ke kanan.
     pub controls: [Control; 5],
-    /// Tinggi pemutar dan sampulnya di notch yang terbuka. Semakin kecil, semakin tinggi letak
+    /// Sisi sampul di notch yang terbuka.
+    pub cover_size: f64,
+    /// Tinggi judul sampai tombol di samping sampul. Semakin kecil keduanya, semakin tinggi letak
     /// liriknya.
-    pub player_size: f64,
+    pub player_height: f64,
+    /// Lebar pemutar bersama sampulnya.
+    pub player_width: f64,
     /// Cahaya sewarna sampul di belakangnya.
     pub glow: bool,
     /// Artis dan waktu sewarna sampul.
@@ -343,7 +353,9 @@ impl Default for Settings {
                 Control::Next,
                 Control::Repeat,
             ],
-            player_size: 76.0,
+            cover_size: 66.0,
+            player_height: 76.0,
+            player_width: PLAYER_WIDTHS.1,
             glow: true,
             tint: true,
             open_on_hover: true,
@@ -448,6 +460,12 @@ impl Settings {
         }
         let actions = ShortcutAction::ALL.len();
         self.shortcuts.resize(actions, Shortcut::default());
+    }
+
+    /// Ukuran sampul dan pemutar di notch yang terbuka.
+    pub fn sizes(&self) -> Sizes {
+        let player = Size::new(self.player_width, self.player_height);
+        Sizes::new(self.cover_size, player)
     }
 
     /// Lirik tampil di notch yang tertutup.
@@ -654,7 +672,9 @@ mod tests {
         let mut settings = Settings {
             font_size: 400.0,
             closed_font_size: 1.0,
-            player_size: 10.0,
+            cover_size: 10.0,
+            player_height: 900.0,
+            player_width: 0.0,
             hover_delay: -1.0,
             pause_delay: 99.0,
             next_lines: 9,
@@ -664,7 +684,9 @@ mod tests {
         settings.clamp();
         assert_eq!(settings.font_size, FONT_SIZES.1);
         assert_eq!(settings.closed_font_size, CLOSED_FONT_SIZES.0);
-        assert_eq!(settings.player_size, PLAYER_SIZES.0);
+        assert_eq!(settings.cover_size, COVER_SIZES.0);
+        assert_eq!(settings.player_height, PLAYER_HEIGHTS.1);
+        assert_eq!(settings.player_width, PLAYER_WIDTHS.0);
         assert_eq!(settings.hover_delay, HOVER_DELAYS.0);
         assert_eq!(settings.pause_delay, PAUSE_DELAYS.1);
         assert_eq!(settings.next_lines, MAX_NEXT_LINES);
@@ -700,7 +722,9 @@ mod tests {
             font_size: 18.0,
             offset_ms: -300,
             controls: Control::ALL[5..].try_into().unwrap(),
-            player_size: 120.0,
+            cover_size: 120.0,
+            player_height: 60.0,
+            player_width: 500.0,
             glow: false,
             tint: false,
             open_on_hover: false,

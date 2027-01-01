@@ -58,9 +58,7 @@ impl Notch {
         animate(&self.art, &art_keys, spring, || {
             self.art.setPosition(center(art));
             self.art.setBounds(NSRect::new(NSPoint::ZERO, art.size));
-            let (open, closed) = ART_RADII;
-            self.art
-                .setCornerRadius(if layout.open { open } else { closed });
+            self.art.setCornerRadius(layout.art_radius());
             self.art.setOpacity(layout.art_opacity);
         });
         let icon = layout.app_icon.in_window(window);
@@ -73,7 +71,7 @@ impl Notch {
             self.app_icon.setOpacity(if visible { 1.0 } else { 0.0 });
         });
         change(None, || {
-            let path = rounded(art, ART_RADII.0);
+            let path = rounded(art, layout.art_radius());
             self.glow.setShadowPath(Some(&path));
         });
         animate(&self.glow, &["shadowOpacity"], spring, || {

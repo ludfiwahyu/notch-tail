@@ -207,11 +207,11 @@ impl Preferences {
             }),
             WM_SETCURSOR if lparam.0 as u16 == HTCLIENT as u16 => {
                 let view = self.view.try_borrow();
-                if !view.is_ok_and(|view| view.is_over_link(now)) {
+                let Some(cursor) = view.ok().and_then(|view| view.cursor(now)) else {
                     return (None, None);
-                }
+                };
                 // SAFETY: kursor bawaan Windows selalu ada.
-                unsafe { SetCursor(LoadCursorW(None, IDC_HAND).ok()) };
+                unsafe { SetCursor(LoadCursorW(None, cursor).ok()) };
                 return (Some(LRESULT(1)), None);
             }
             WM_SETTINGCHANGE => {

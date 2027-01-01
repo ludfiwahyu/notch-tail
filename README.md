@@ -69,7 +69,7 @@ Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.t
 
 Susunannya seperti di macOS: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), **Fitur lain** (HUD, Baterai, Rak File, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
-Di **Pemutar**, **Ukuran pemutar** mengatur tinggi sampul dan pemutar di notch yang terbuka. Semakin kecil, semakin tinggi letak liriknya. Selama cermin tampil, pemutarnya setinggi cerminnya.
+Di **Pemutar**, ukuran sampul dan pemutar di notch yang terbuka diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama cermin tampil, pemutarnya setinggi cerminnya.
 
 Pilihan di **Lirik**:
 
@@ -117,7 +117,7 @@ Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tamp
 
 Bagiannya dikelompokkan di sidebar: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin). Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
 
-Di **Pemutar**, **Ukuran pemutar** mengatur tinggi sampul dan pemutar di notch yang terbuka. Semakin kecil, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
+Di **Pemutar**, ukuran sampul dan pemutar di notch yang terbuka diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
 
 Pilihan di **Lirik**:
 
@@ -243,7 +243,7 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 | `features/hud/` | arti tombol media, pilihan ikon dan angka | mengubah volume dan kecerahan, tampilan HUD |
 | `features/mirror` | kapan kameranya menyala dan mati | membaca gambar kamera, tampilan cermin |
 | `features/shelf` | isi rak, yang dipilih, menu, letak isinya, pilihan ubah format, penulis ZIP dan PDF | seret dan lepas, gambar kecil, menjalankan aksinya |
-| `settings/` | semua pengaturan, dan isi jendelanya di `page.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
+| `settings/` | semua pengaturan, isi jendelanya di `page.rs`, dan kisi ukuran pemutar di `board.rs` | bawaan dan yang belum ada di platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
 | `components/` | lembar menu, pemilih warna, sakelar, tombol, batang gulir, title bar | jendela dan popup, tombol notch, slider, kotak teks, dan alat gambar untuk komponen `core` |
 | `utils/` | palet warna, animasi, tipe gambar | alat bantu dengan API platform |

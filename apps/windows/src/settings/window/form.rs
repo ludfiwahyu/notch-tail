@@ -10,6 +10,7 @@ use crate::components::brush::Brush;
 use crate::components::button::icons;
 use crate::components::card::CORNER_RADIUS;
 use crate::settings::Number;
+use crate::settings::board::{Board, Part};
 use crate::settings::page::{Control, Form, Row};
 use crate::utils::drawing::{Canvas, Font, Paint, Text, Writer};
 use crate::utils::palette::Palette;
@@ -42,6 +43,8 @@ fn size(control: &Control, text: Option<&Text>) -> (f64, f64) {
             (CONTROL_WIDTH, CONTROL_HEIGHT)
         }
         Control::Slider(..) => (SLIDER_WIDTH + PADDING.1 + VALUE_WIDTH, CONTROL_HEIGHT),
+        // Lebarnya mengikuti kartunya.
+        Control::Board(_) => (0.0, Board::HEIGHT),
         Control::Color(..) => (COLOR_WIDTH, CONTROL_HEIGHT),
         Control::Link(_) | Control::Fact(_) => {
             text.map_or((0.0, 0.0), |text| (text.size.width, text.size.height))
@@ -78,6 +81,8 @@ pub struct Touch {
     pub sliding: Option<(usize, f64)>,
     /// Pintasan yang menunggu kombinasi tombol, dan tulisannya selama itu.
     pub recording: Option<(usize, &'static str)>,
+    /// Bagian kisi di bawah kursor, atau yang sedang diseret.
+    pub part: Option<Part>,
 }
 
 /// Form yang sudah disusun di dalam lebar jendelanya. Titik asalnya di kiri atas jendela.
@@ -128,13 +133,17 @@ impl Page {
                 let room = width - 2.0 * side - if wide > 0.0 { wide + side } else { 0.0 };
                 let font = if hint { HINT } else { TEXT };
                 let title = writer.wrapped(&row.title, font, room)?;
+                let board = matches!(row.control, Control::Board(_));
                 let height = match row.control {
+                    Control::Board(_) => title.size.height + high + 3.0 * above,
                     Control::Hint => title.size.height + above,
                     Control::Icon => high + 4.0 * above,
                     _ => ROW_HEIGHT.max(title.size.height + 2.0 * above),
                 };
                 let title_y = if hint {
                     y
+                } else if board {
+                    y + above
                 } else {
                     y + (height - title.size.height) / 2.0
                 };
@@ -143,9 +152,16 @@ impl Page {
                 } else {
                     left + width - side - wide
                 };
+                let control = if board {
+                    // Di bawah namanya, tepat di batas poin supaya garis kisinya tajam.
+                    let top = (y + height - above - high).round();
+                    Rect::new(left + above, top, width - 2.0 * above, high)
+                } else {
+                    Rect::new(x, y + (height - high) / 2.0, wide, high)
+                };
                 page.rows.push(Placed {
                     row,
-                    control: Rect::new(x, y + (height - high) / 2.0, wide, high),
+                    control,
                     title: (title, Point::new(left + side, title_y)),
                     value,
                 });
@@ -278,6 +294,16 @@ impl Placed {
                     let x = area.x + area.width - text.size.width;
                     let y = middle - text.size.height / 2.0;
                     canvas.write(text, Point::new(x, y), palette.secondary);
+                }
+            }
+            Control::Board(sizes) => {
+                let active = touch.part.filter(|_| self.row.applies);
+                for shape in Board::new(*sizes, area).shapes(palette.accent, active) {
+                    let (area, radius, paint) = (shape.area, shape.radius, shape.paint);
+                    match shape.border {
+                        Some(width) => canvas.bordered(area, radius, width, paint),
+                        None => canvas.rounded(area, radius, paint),
+                    }
                 }
             }
             Control::Color(color, _) => {

@@ -79,7 +79,7 @@ impl PlayerView {
             volume_open: Cell::default(),
             message: Label::new(parent, &text, center, &white),
             note: Label::new(parent, &text, center, &gray),
-            parts: Cell::new(geometry::Player::new(Rect::default())),
+            parts: Cell::default(),
             window: Cell::default(),
             color: RefCell::new(gray.clone()),
             tinted: Cell::default(),
@@ -90,7 +90,7 @@ impl PlayerView {
 
     /// Menata semuanya di kolom yang baru.
     pub fn place(&self, columns: Columns, window: NSSize) {
-        let parts = geometry::Player::new(columns.player);
+        let parts = columns.parts();
         self.parts.set(parts);
         self.window.set(window);
         self.slots.take();

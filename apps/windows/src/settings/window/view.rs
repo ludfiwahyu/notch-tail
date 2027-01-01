@@ -10,12 +10,14 @@ use notch_tail_core::notch::geometry::{Point, Rect, Size};
 use notch_tail_core::strings::Strings;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::core::Result;
+use windows::Win32::UI::WindowsAndMessaging::{IDC_HAND, IDC_SIZENWSE};
+use windows::core::{PCWSTR, Result};
 
 use super::form::{Page, TEXT, Tools, Touch, slider_value};
 use super::list::{List, Released};
 use crate::components::button::icons;
 use crate::components::{card, key};
+use crate::settings::board::{Board, Grip};
 use crate::settings::page::{Control, Facts, Form, Request, Section};
 use crate::settings::shortcuts::Recorded;
 use crate::settings::{PLATFORM, Preview, Settings};
@@ -86,6 +88,8 @@ pub struct View {
     mouse: Option<Point>,
     /// Yang sedang ditekan dengan mouse.
     held: Option<Target>,
+    /// Bagian kisi yang sedang diseret.
+    grip: Option<Grip>,
     focus: Focus,
     /// Fokusnya hanya terlihat selama pengguna memakai keyboard.
     shows_focus: bool,
@@ -112,6 +116,7 @@ impl View {
             scroll: Animated::new(0.0, now),
             mouse: None,
             held: None,
+            grip: None,
             focus: Focus::Sidebar,
             shows_focus: false,
             list: None,
@@ -163,6 +168,7 @@ impl View {
     pub fn release_all(&mut self) {
         self.close_popups();
         self.held = None;
+        self.grip = None;
         self.mouse = None;
     }
 
@@ -339,13 +345,33 @@ impl View {
             && !self.popup_area().is_some_and(|area| area.contains(point))
     }
 
-    /// Kursor berada di atas tautan.
-    pub fn is_over_link(&self, now: Instant) -> bool {
-        let target = self.mouse.and_then(|mouse| self.target_at(mouse, now));
-        let Some(Target::Control(index)) = target.filter(|_| self.popup_area().is_none()) else {
-            return false;
+    /// Gambar kursornya di atas tautan dan kisi.
+    pub fn cursor(&self, now: Instant) -> Option<PCWSTR> {
+        let mouse = self.mouse.filter(|_| self.popup_area().is_none())?;
+        let Target::Control(index) = self.target_at(mouse, now)? else {
+            return None;
         };
-        matches!(self.page.rows[index].row.control, Control::Link(_))
+        match self.page.rows[index].row.control {
+            Control::Link(_) => Some(IDC_HAND),
+            Control::Board(_) => self.grip_at(index, mouse, now).map(|_| IDC_SIZENWSE),
+            _ => None,
+        }
+    }
+
+    /// Bagian kisi di baris itu yang berada di `point`.
+    fn grip_at(&self, index: usize, point: Point, now: Instant) -> Option<Grip> {
+        let (board, point) = self.board(index, point, now)?;
+        board.grip_at(point)
+    }
+
+    /// Kisi di baris itu, dan letak `point` di halamannya.
+    fn board(&self, index: usize, point: Point, now: Instant) -> Option<(Board, Point)> {
+        let placed = self.page.rows.get(index)?;
+        let Control::Board(sizes) = placed.row.control else {
+            return None;
+        };
+        let point = Point::new(point.x, point.y - self.page_top(now));
+        Some((Board::new(sizes, placed.control), point))
     }
 
     // Mouse.
@@ -366,6 +392,9 @@ impl View {
             Some(Target::Section(section)) => {
                 self.focus = Focus::Sidebar;
                 self.show_section(section, now)?;
+            }
+            Some(Target::Control(index)) if self.board(index, point, now).is_some() => {
+                self.grip = self.grip_at(index, point, now);
             }
             Some(Target::Control(index)) => {
                 self.focus = Focus::Control(index);
@@ -423,6 +452,7 @@ impl View {
             colors.picker.release();
             return None;
         }
+        self.grip = None;
         let held = self.held.take()?;
         if self.target_at(point, now) != Some(held) {
             return None;
@@ -434,7 +464,7 @@ impl View {
         }
     }
 
-    /// Slider atau batang gulir yang sedang ditekan mengikuti kursor.
+    /// Slider, kisi, atau batang gulir yang sedang ditekan mengikuti kursor.
     fn drag(&mut self, point: Point, now: Instant) -> Option<Request> {
         match self.held? {
             Target::Scroller => {
@@ -444,6 +474,12 @@ impl View {
             }
             Target::Control(index) => {
                 let placed = &self.page.rows[index];
+                if let Some(grip) = self.grip {
+                    let (board, point) = self.board(index, point, now)?;
+                    let request = placed.row.sized(board.dragged(grip, point));
+                    self.show_result(index);
+                    return request;
+                }
                 let Control::Slider(number, _) = placed.row.control else {
                     return None;
                 };
@@ -594,7 +630,9 @@ impl View {
 
     /// Ke kontrol berikutnya, lalu kembali ke sidebar.
     fn move_focus(&mut self, backward: bool, now: Instant) {
-        let usable = (0..self.page.rows.len()).filter(|index| self.is_usable(*index));
+        let rows = self.page.rows.iter().enumerate();
+        let usable = rows.filter(|(_, placed)| placed.row.takes_keys());
+        let usable = usable.map(|(index, _)| index);
         let mut stops = vec![Focus::Sidebar];
         stops.extend(usable.map(Focus::Control));
         let current = stops.iter().position(|stop| *stop == self.focus);
@@ -751,6 +789,10 @@ impl View {
 
         let target = self.mouse.and_then(|mouse| self.target_at(mouse, now));
         let target = target.filter(|_| self.popup_area().is_none());
+        let hovered_grip = match (target, self.mouse) {
+            (Some(Target::Control(index)), Some(mouse)) => self.grip_at(index, mouse, now),
+            _ => None,
+        };
         let viewport = self.viewport();
         canvas.within(viewport, |canvas| {
             let origin = Point::new(0.0, self.page_top(now));
@@ -769,6 +811,7 @@ impl View {
                         .as_ref()
                         .map(|(index, knob)| (*index, knob.at(now))),
                     recording: self.recording.map(|index| (index, self.text().press_keys)),
+                    part: self.grip.or(hovered_grip).map(|grip| grip.part),
                 };
                 self.page.draw(tools, touch)
             })
@@ -900,9 +943,11 @@ impl View {
         let right = self.size.width - MARGIN;
         for placed in &self.page.rows {
             let title = placed.title_area();
-            let Rect { x, width, .. } = placed.control;
+            let Rect { x, y, width, .. } = placed.control;
             let name = &placed.row.title;
-            if width > 0.0 && !name.is_empty() {
+            if matches!(placed.row.control, Control::Board(_)) {
+                assert!(title.y + title.height < y, "{name}");
+            } else if width > 0.0 && !name.is_empty() {
                 assert!(title.x + title.width <= x, "{name}");
             }
             assert!(x + width <= right && x >= SIDEBAR_WIDTH + MARGIN, "{name}");

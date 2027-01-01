@@ -62,8 +62,6 @@ use notch_tail_core::utils::time::Linger;
 const FADE_DELAY: Duration = Duration::from_millis(500);
 /// Notch yang dibuka lewat pintasan menutup lagi setelah ini, kecuali kursor ada di atasnya.
 const SHORTCUT_DURATION: Duration = Duration::from_secs(3);
-/// Sudut sampul saat notch terbuka dan tertutup.
-const ART_RADII: (f64, f64) = (13.0, 4.0);
 /// Cahaya sewarna sampul di belakangnya.
 const GLOW_RADIUS: f64 = 32.0;
 const GLOW_OPACITY: f32 = 0.55;

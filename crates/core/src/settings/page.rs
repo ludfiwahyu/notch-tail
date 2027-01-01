@@ -226,6 +226,8 @@ pub enum Control {
         set: Set<usize>,
     },
     Slider(Number, f64),
+    /// Kisi tempat sampul dan pemutar diubah ukurannya, di bawah nama barisnya.
+    Board(Sizes),
     Color(Color, Set<Color>),
     /// Pintasan keyboard, dan tulisannya sekarang.
     Shortcut(ShortcutAction, String),
@@ -272,6 +274,11 @@ impl Row {
         self.applies && !fixed
     }
 
+    /// Kontrolnya juga bisa dipakai dengan keyboard. Ukuran di kisi punya slidernya sendiri.
+    pub fn takes_keys(&self) -> bool {
+        self.is_usable() && !matches!(self.control, Control::Board(_))
+    }
+
     /// Barisnya sama, mungkin dengan nilai yang berbeda. Kontrolnya cukup diperbarui di tempat.
     pub fn continues(&self, old: &Self) -> bool {
         let same_kind = match (&self.control, &old.control) {
@@ -312,6 +319,19 @@ impl Row {
         };
         let value = number.snapped(value);
         (value != old).then(|| change(move |settings| *number.of(settings) = value))
+    }
+
+    pub fn sized(&self, sizes: Sizes) -> Option<Request> {
+        let Control::Board(old) = self.control else {
+            return None;
+        };
+        (sizes != old).then(|| {
+            change(move |settings| {
+                settings.cover_size = sizes.cover;
+                settings.player_width = sizes.player.width;
+                settings.player_height = sizes.player.height;
+            })
+        })
     }
 
     pub fn colored(&self, color: Color) -> Option<Request> {
@@ -435,7 +455,11 @@ impl Builder<'_> {
         if self.facts.platform.no_numbers.contains(&number) {
             return;
         }
-        let value = *number.of(&mut self.settings.clone());
+        let value = match number {
+            // Sampul yang besar melebarkan pemutarnya.
+            Number::PlayerWidth => self.settings.sizes().player.width,
+            _ => *number.of(&mut self.settings.clone()),
+        };
         let applies = number.applies(self.settings);
         self.add(
             self.text.numbers[number as usize],
@@ -599,7 +623,12 @@ impl Builder<'_> {
         self.choice(Choice::PeekStyle);
 
         self.group(text.groups.open_notch);
-        self.number(Number::PlayerSize);
+        self.add(text.sizes, Control::Board(settings.sizes()))
+            .when(Number::CoverSize.applies(settings))
+            .shown(Number::CoverSize.preview());
+        for number in [Number::CoverSize, Number::PlayerHeight, Number::PlayerWidth] {
+            self.number(number);
+        }
         self.toggles(&[Toggle::Glow, Toggle::Tint]);
 
         self.group(text.groups.buttons);
@@ -970,6 +999,15 @@ mod tests {
                                 "{name}"
                             );
                         }
+                    }
+                    Control::Board(old) => {
+                        let now = after(row.sized(Sizes::LARGEST));
+                        assert!(
+                            matches!(now, Control::Board(now) if now == Sizes::LARGEST),
+                            "{name}"
+                        );
+                        assert!(row.sized(*old).is_none(), "{name}");
+                        assert!(!row.takes_keys(), "{name}");
                     }
                     Control::Color(..) => {
                         let other = Color(9, 8, 7);

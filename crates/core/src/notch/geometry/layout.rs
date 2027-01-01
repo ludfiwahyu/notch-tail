@@ -141,9 +141,9 @@ impl Layout {
         }
     }
 
-    /// `player` adalah tinggi pemutarnya. Selama pemutarnya tidak tampil, sampulnya yang tembus
-    /// pandang tetap berada di sana.
-    pub fn open(notch: Size, body: Body, player: f64, lyrics: f64) -> Self {
+    /// Selama pemutarnya tidak tampil, sampulnya yang tembus pandang tetap berada di tempatnya.
+    pub fn open(notch: Size, body: Body, sizes: Sizes, lyrics: f64) -> Self {
+        let player = sizes.height();
         let column = Rect {
             height: player,
             ..Header::new(notch).body
@@ -160,7 +160,8 @@ impl Layout {
         if lyrics > 0.0 {
             height += LYRICS_GAP + lyrics;
         }
-        let art = Player::new(column).art.scaled(art_scale);
+        let art = Player::new(column, sizes).art.scaled(art_scale);
+        let icon_scale = (sizes.cover / Sizes::LARGEST.cover).max(APP_ICON_SCALE);
         let edge = OPEN_WIDTH / 2.0 - OPEN_PADDING;
         Self {
             open: true,
@@ -169,13 +170,23 @@ impl Layout {
             width: OPEN_WIDTH,
             height,
             art,
-            app_icon: app_icon(art, art_scale * player / BODY_HEIGHT),
+            app_icon: app_icon(art, art_scale * icon_scale),
             bars: Self::closed(notch, Sides::Song, Below::Nothing).bars,
             sides: Sides::Empty,
             below: Below::Nothing,
             strip: notch.height,
             lyrics: Rect::new(-edge, bottom + LYRICS_GAP, 2.0 * edge, lyrics),
             next: Rect::default(),
+        }
+    }
+
+    /// Lengkungan sudut sampulnya.
+    pub fn art_radius(self) -> f64 {
+        let (open, closed) = ART_RADII;
+        if self.open {
+            open.min(ART_ROUNDNESS * self.art.width)
+        } else {
+            closed
         }
     }
 

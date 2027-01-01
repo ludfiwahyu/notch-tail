@@ -14,7 +14,7 @@ pub use parts::*;
 
 use std::time::Duration;
 
-use crate::settings::{Height, PLAYER_SIZES};
+use crate::settings::{COVER_SIZES, Height, PLAYER_HEIGHTS, PLAYER_WIDTHS};
 
 /// Lebar notch di layar yang tidak punya notch asli.
 const DEFAULT_NOTCH_WIDTH: f64 = 185.0;
@@ -32,7 +32,9 @@ const CLOSED_RADII: (f64, f64) = (6.0, 14.0);
 const OPEN_PADDING: f64 = OPEN_RADII.0 + 12.0;
 const HEADER_GAP: f64 = 8.0;
 /// Tinggi rak file, dan pemutar yang paling besar. Bersama header dan jaraknya menjadi 190.
-const BODY_HEIGHT: f64 = PLAYER_SIZES.1;
+const BODY_HEIGHT: f64 = PLAYER_HEIGHTS.1;
+/// Lebar isi notch yang terbuka.
+pub const BODY_WIDTH: f64 = PLAYER_WIDTHS.1;
 /// Pemutar yang lebih pendek dari ini menjadi ringkas: tombolnya di samping judul.
 const FULL_PLAYER: f64 = 112.0;
 /// Tinggi isi pemutar yang tidak ringkas, tanpa jarak di antaranya.
@@ -44,6 +46,12 @@ const SCRUBBER_HEIGHT: f64 = 14.0;
 const TIME_WIDTH: f64 = 44.0;
 /// Jarak sampul dari tepi pemutar.
 const ART_INSET: f64 = 5.0;
+/// Lebar terkecil judul dan tombol di samping sampul.
+const MIN_CONTROLS: f64 = 340.0;
+/// Sudut sampul di notch yang terbuka dan tertutup. Di sampul yang kecil, sudutnya paling banyak
+/// sebagian ini dari sisinya.
+const ART_RADII: (f64, f64) = (13.0, 4.0);
+const ART_ROUNDNESS: f64 = 0.25;
 /// Tinggi pesan saat pemutar tidak bisa ditampilkan.
 const MESSAGE_HEIGHT: f64 = 18.0;
 const COLUMN_GAP: f64 = 13.0;
@@ -59,8 +67,8 @@ const HEADER_BUTTON_GAP: f64 = 4.0;
 const BATTERY_WIDTH: f64 = 74.0;
 const SLOT_GAP: f64 = 6.0;
 /// Tombol pemutar biasa, dan tombol putar yang lebih besar.
-const BUTTON: Size = Size::new(30.0, 30.0);
-const PLAY_BUTTON: Size = Size::new(40.0, 40.0);
+pub const BUTTON: Size = Size::new(30.0, 30.0);
+pub const PLAY_BUTTON: Size = Size::new(40.0, 40.0);
 const SHELF_GAP: f64 = 12.0;
 /// Jarak antar kolom, lebar kalender, dan sisi cermin: bila hanya salah satunya yang tampil, dan
 /// bila keduanya tampil.
@@ -72,6 +80,8 @@ const VOLUME_WIDTH: f64 = 48.0;
 /// Ikon aplikasi pemutar di sudut sampul, dan seberapa jauh ikon itu keluar dari sampul.
 const APP_ICON: f64 = 30.0;
 const APP_ICON_OFFSET: f64 = 10.0;
+/// Ukuran terkecilnya di notch yang terbuka, dibanding `APP_ICON`.
+const APP_ICON_SCALE: f64 = 0.55;
 /// Lebar keterangan di kiri dan kanan notch yang tertutup: status baterai, HUD, dan judul lagu.
 const NOTICE_WIDTH: f64 = 126.0;
 const HUD_WIDTH: f64 = 92.0;
@@ -246,7 +256,12 @@ pub enum Tab {
 /// Ukuran jendela yang muat untuk notch terbuka dengan lirik setinggi `lyrics`, dan untuk notch
 /// tertutup dengan lirik di sampingnya. Jendelanya menempel di tengah atas layar.
 pub fn window_size(notch: Size, lyrics: f64) -> Size {
-    let open = Layout::open(notch, Body::Player { playing: true }, BODY_HEIGHT, lyrics);
+    let open = Layout::open(
+        notch,
+        Body::Player { playing: true },
+        Sizes::LARGEST,
+        lyrics,
+    );
     let lane = Lane {
         width: LANE_WIDTHS.1,
         height: 0.0,

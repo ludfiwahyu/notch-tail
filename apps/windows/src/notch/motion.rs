@@ -7,8 +7,6 @@ use notch_tail_core::notch::gesture;
 
 use crate::utils::animation::{Animated, CLOSING, Curve, OPENING, RESIZING, SMOOTH};
 
-/// Sudut sampul saat notch terbuka dan tertutup.
-const ART_RADII: (f64, f64) = (13.0, 4.0);
 const GLOW_OPACITY: f64 = 0.55;
 const SHADOW_OPACITY: f64 = 0.7;
 /// Isi notch muncul sambil membesar dari ukuran ini.
@@ -90,9 +88,7 @@ impl Motion {
             .go(on(look.raised) * SHADOW_OPACITY, spring, now);
         self.glow.go(on(look.glowing) * GLOW_OPACITY, spring, now);
         self.art.go(layout.art, spring, now);
-        let (open, closed) = ART_RADII;
-        let radius = if layout.open { open } else { closed };
-        self.art_radius.go(radius, spring, now);
+        self.art_radius.go(layout.art_radius(), spring, now);
         self.art_opacity
             .go(f64::from(layout.art_opacity), spring, now);
         self.app_icon.go(layout.app_icon, spring, now);
@@ -152,7 +148,7 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notch_tail_core::notch::geometry::{Below, Body, Size};
+    use notch_tail_core::notch::geometry::{Below, Body, Size, Sizes};
     use std::time::Duration;
 
     const NOTCH: Size = Size::new(185.0, 32.0);
@@ -173,7 +169,7 @@ mod tests {
         let open = look(Layout::open(
             NOTCH,
             Body::Player { playing: true },
-            138.0,
+            Sizes::LARGEST,
             60.0,
         ));
         let mut motion = Motion::new(closed, start);
@@ -195,7 +191,7 @@ mod tests {
     fn nothing_moves_without_animation() {
         let start = Instant::now();
         let closed = look(Layout::closed(NOTCH, Sides::Empty, Below::Nothing));
-        let open = look(Layout::open(NOTCH, Body::Message, 138.0, 0.0));
+        let open = look(Layout::open(NOTCH, Body::Message, Sizes::LARGEST, 0.0));
         let mut motion = Motion::new(closed, start);
         motion.go(open, false, false, start);
         assert!(!motion.is_moving(start));

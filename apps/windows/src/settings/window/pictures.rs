@@ -14,6 +14,7 @@ use crate::utils::theme::Theme;
 use crate::utils::window::Window;
 use notch_tail_core::notch::geometry::Point;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::IDC_SIZENWSE;
 use windows::core::{init_mta, w};
 
 const DARK: Theme = Theme {
@@ -167,6 +168,54 @@ fn a_slider_follows_the_mouse_to_both_ends() {
 }
 
 #[test]
+fn the_cover_and_the_player_are_resized_by_their_corners() {
+    let mut desk = Desk::new(DARK, WINDOW, defaults());
+    desk.show(Section::Player);
+    let text = Language::Indonesian.strings();
+    desk.view.wheel(200.0, desk.now);
+    desk.now += Duration::from_secs(1);
+    let board = desk.control(text.sizes);
+    // Sudut kanan bawah sampul dan pemutarnya, dari tengah kisinya. Satu poin di notch selebar 0,8
+    // poin di sini.
+    let cover = Point::new(board.x - 175.2, board.y - 17.2);
+    let player = Point::new(board.x + 230.4, board.y - 13.2);
+    assert_eq!(desk.view.cursor(desk.now), None);
+
+    assert!(!desk.press(cover), "belum bergeser");
+    assert_eq!(desk.view.cursor(desk.now), Some(IDC_SIZENWSE));
+    let request = desk
+        .view
+        .moved(Point::new(cover.x + 16.0, cover.y + 16.0), desk.now);
+    assert!(desk.grant(request));
+    assert_eq!(desk.settings.cover_size, 86.0);
+    // Ukurannya mengikuti kursor, juga setelah kisinya disusun ulang.
+    let request = desk
+        .view
+        .moved(Point::new(cover.x - 8.0, cover.y - 8.0), desk.now);
+    assert!(desk.grant(request));
+    assert!((55.0..=58.0).contains(&desk.settings.cover_size));
+    assert!(!desk.release(cover));
+    let request = desk
+        .view
+        .moved(Point::new(cover.x + 50.0, cover.y), desk.now);
+    assert!(!desk.grant(request), "sudah dilepas");
+    assert_eq!(desk.settings.player_height, 76.0);
+    assert_eq!(desk.settings.player_width, 578.0);
+    assert_eq!(desk.view.preview(), Some(Preview::Open));
+
+    desk.settings = defaults();
+    desk.view.refresh(&desk.settings, None, desk.now).unwrap();
+    desk.press(player);
+    let request = desk
+        .view
+        .moved(Point::new(player.x - 20.0, player.y + 20.0), desk.now);
+    assert!(desk.grant(request));
+    assert!((527.0..=529.0).contains(&desk.settings.player_width));
+    assert_eq!(desk.settings.player_height, 101.0);
+    assert_eq!(desk.settings.cover_size, 66.0);
+}
+
+#[test]
 fn a_popup_can_be_used_with_the_mouse() {
     let mut desk = Desk::new(DARK, WINDOW, defaults());
     desk.show(Section::Lyrics);
@@ -264,6 +313,13 @@ fn save_window() {
             let mut desk = Desk::new(theme, WINDOW, defaults());
             desk.show(section);
             desk.save(&format!("pengaturan-{section:?}-{name}"), pixels);
+            if section == Section::Player {
+                desk.view.wheel(200.0, desk.now);
+                desk.now += Duration::from_secs(1);
+                let board = desk.control(Language::Indonesian.strings().sizes);
+                desk.press(Point::new(board.x - 175.0, board.y - 17.0));
+                desk.save(&format!("pengaturan-kisi-{name}"), pixels);
+            }
             if section == Section::Lyrics {
                 desk.view.wheel(1_000.0, desk.now);
                 desk.now += Duration::from_secs(1);
