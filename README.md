@@ -1,35 +1,51 @@
 # Notch Tail
 
-Aplikasi macOS yang menjadikan notch sebagai pemutar musik, rak file, kalender, dan HUD volume. Lirik baris yang sedang dinyanyikan tampil di bawah notch, di sampingnya, atau melayang di mana saja di layar, lengkap dengan pinyin untuk lagu Mandarin dan artinya dalam bahasa Indonesia atau Inggris.
+Aplikasi yang menjadikan notch sebagai pemutar musik dan tempat lirik, untuk macOS dan Windows. Baris yang sedang dinyanyikan tampil di bawah notch atau di sampingnya, lengkap dengan pinyin untuk lagu Mandarin.
 
-Ditulis dalam Rust dengan AppKit dan Core Animation. Dibuat di macOS 27 (Apple Silicon) dengan Rust 1.100.
+| | macOS | Windows |
+| --- | --- | --- |
+| Sampul, tombol pemutar, visualizer | ✓ | ✓ |
+| Lirik dan pinyin di notch | ✓ | ✓ |
+| Auto-update | ✓ | ✓ |
+| Arti lirik, editor lirik, lirik melayang | ✓ | belum |
+| Rak file, kalender, cermin, HUD, baterai | ✓ | belum |
+
+Ditulis dalam Rust. Versi macOS memakai AppKit dan Core Animation, versi Windows memakai Win32, Direct2D, dan DirectComposition. Android menyusul.
 
 Dibuat oleh [ludfiwahyu](https://github.com/ludfiwahyu).
 
-## Build
+## Memasang
 
-Butuh Rust dan Swift. Swift sudah termasuk di Xcode maupun Command Line Tools (`xcode-select --install`).
+Unduh dari [release terbaru](https://github.com/ludfiwahyu/notch-tail/releases/latest).
 
-```sh
-./bundle.sh
-```
+**Windows 11.** Windows 10 belum pernah dicoba. Taruh `notch-tail-windows-x64.exe` di folder yang boleh ditulis, misalnya `%LOCALAPPDATA%\Programs\Notch Tail`, lalu buka. Jangan di `Program Files`, karena auto-update tidak bisa mengganti file di sana. Filenya tidak ditandatangani, jadi SmartScreen bisa memperingatkan saat pertama kali dibuka: pilih **More info > Run anyway**.
 
-Hasilnya `target/Notch Tail.app`. Aplikasi ini boleh dipindah ke `/Applications`.
+**macOS (Apple Silicon).** Buka `notch-tail-macos-arm64.zip`, lalu pindahkan **Notch Tail** ke `/Applications`. Aplikasinya belum dinotarisasi Apple, jadi macOS menolaknya saat pertama kali dibuka. Izinkan di **System Settings > Privacy & Security > Open Anyway**.
 
-Untuk menjalankan tes:
+## Auto-update
 
-```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
-```
+Setiap perubahan kode di branch `main` menjadi release baru. Aplikasi mengeceknya saat dibuka dan setiap 6 jam, lalu memasangnya sendiri:
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di Mac tidak ikut dijalankan. Jalankan dengan `cargo test -- --ignored --nocapture`.
+1. File yang diunduh harus cocok dengan SHA-256 dari GitHub. Jika tidak, file itu dibuang.
+2. Aplikasi dibuka ulang setelah satu menit tanpa lagu dan tanpa notch yang terbuka.
+3. Setelah versi baru berjalan, versi lama di komputer dihapus.
 
-## Menjalankan
+Matikan lewat **Perbarui Otomatis**: di menu tray untuk Windows, di **Pengaturan > Tentang** untuk macOS. **Cek Pembaruan** di menu tetap bisa dipakai. Di GitHub hanya release terbaru yang disimpan. Tag setiap versi tetap ada, jadi versi lama bisa dibangun ulang dari kodenya.
 
-```sh
-open "target/Notch Tail.app"
-```
+## Windows
+
+Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
+
+- **Notch tertutup** menampilkan sampul, visualizer, dan lirik selama lagu diputar. Semuanya hilang setelah lagu dijeda 3 detik.
+- **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, atau setelah diklik.
+- **Menu** terbuka dari ikon tray, klik kanan di notch, atau tombol gerigi: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan.
+- Selama ada aplikasi layar penuh, notch menghilang.
+
+Lagu dibaca dari sesi media Windows, jadi semua pemutar yang muncul di panel volume Windows bisa dipakai: Spotify, browser, Apple Music, dan lainnya. Tombol yang tidak didukung pemutarnya berwarna abu-abu.
+
+Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`. Di sana juga bisa diatur yang belum ada di menu, misalnya `closed_place = "beside"` untuk lirik di samping notch. Aplikasinya harus ditutup dulu. Lirik disimpan di `%LOCALAPPDATA%\notch-tail\cache`.
+
+## macOS
 
 Aplikasi tidak muncul di Dock. Kendalinya ada di notch dan di ikon daftar lagu di menu bar.
 
@@ -57,13 +73,12 @@ Aplikasi tidak muncul di Dock. Kendalinya ada di notch dan di ikon daftar lagu d
 - **Lirik di Notch Tertutup**, **Lirik Melayang**, dan **Pinyin** untuk menyalakan atau mematikannya.
 - **Offset Lirik** bila lirik terlambat atau terlalu cepat.
 - **Edit Lirik…** dan **Ambil Ulang Lirik** untuk lagu yang sedang diputar. Keduanya juga ada di menu klik kanan notch.
+- **Cek Pembaruan**, hanya di aplikasi yang diunduh dari release.
 - **Pengaturan…** untuk semua yang lain.
 
 Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tampil di layar utama. Layar lain bisa dipilih di Pengaturan. Selama pemutar musiknya memenuhi layar, notch hanya sebesar notch aslinya. Gerakan berpegas mati selama **Reduce Motion** di System Settings menyala.
 
-Setelah build ulang, tutup aplikasi yang masih berjalan lewat menu **Keluar**, lalu buka lagi.
-
-## Pengaturan
+### Pengaturan
 
 Bagiannya dikelompokkan di sidebar: **Aplikasi** (Umum, Perilaku, Tampilan), **Musik** (Pemutar, Lirik), dan **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin). Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
 
@@ -75,7 +90,7 @@ Pilihan di **Lirik**:
 - **Perkecil baris berikutnya**: mati sejak awal, jadi semua baris memakai ukuran font yang sama. Baris yang terlalu panjang tetap mengecil supaya muat saat bergulir ke atas, atau bergeser sendiri saat bergulir ke kiri.
 - **Ukuran font** diatur terpisah untuk notch tertutup, notch terbuka, dan lirik melayang.
 
-## Sumber musik
+### Sumber musik
 
 Dipilih di **Pengaturan > Pemutar**.
 
@@ -84,9 +99,9 @@ Dipilih di **Pengaturan > Pemutar**.
 - **YouTube Music**, lewat [aplikasi desktop th-ch](https://github.com/th-ch/youtube-music) dengan plugin API Server yang menyala di port 26538. Aplikasi itu meminta persetujuan saat pertama kali tersambung.
 - **Aplikasi apa pun** yang tampil di Now Playing macOS, misalnya browser. Memakai fungsi macOS yang tidak resmi, jadi bisa berhenti berfungsi setelah macOS diperbarui.
 
-## Izin
+### Izin
 
-Setiap izin baru diminta saat fiturnya dipakai. Setelah build ulang, macOS bisa menanyakannya lagi.
+Setiap izin baru diminta saat fiturnya dipakai. Tanda tangan aplikasinya berubah di setiap versi, jadi macOS bisa menanyakannya lagi setelah pembaruan.
 
 | Izin | Dipakai untuk |
 | --- | --- |
@@ -97,9 +112,15 @@ Setiap izin baru diminta saat fiturnya dipakai. Setelah build ulang, macOS bisa 
 
 Jika terlanjur menolak, nyalakan lagi di **System Settings > Privacy & Security**.
 
+### Arti lirik
+
+Lirik diterjemahkan di Mac ini oleh fitur terjemahan bawaan macOS, tanpa mengirim lirik ke internet. Bahasa lagu dan bahasa artinya harus sudah diunduh di **System Settings > General > Language & Region > Translation Languages…**.
+
+Lagu yang baru pertama kali diputar diterjemahkan sekitar 2 detik per baris, mulai dari baris yang sedang dinyanyikan. Hasilnya disimpan, jadi langsung tampil saat lagu itu diputar lagi.
+
 ## Lirik yang tidak cocok
 
-Lirik dicari di LRCLIB, NetEase, QQ Music, dan Kugou. Yang dipakai hanya lirik sinkron dengan judul yang sama dan durasi yang selisihnya paling banyak 3 detik. Lagu yang liriknya telanjur salah bisa diperbaiki dengan dua cara:
+Lirik dicari di LRCLIB, NetEase, QQ Music, dan Kugou. Yang dipakai hanya lirik sinkron dengan judul yang sama dan durasi yang selisihnya paling banyak 3 detik. Lagu yang liriknya telanjur salah bisa diperbaiki dengan dua cara. Yang kedua hanya ada di macOS:
 
 - **Ambil Ulang Lirik** menghapus lirik yang tersimpan, lalu mencarinya lagi.
 - **Edit Lirik…** membuka jendela untuk memilih atau mengedit sendiri:
@@ -111,13 +132,9 @@ Lirik dicari di LRCLIB, NetEase, QQ Music, dan Kugou. Yang dipakai hanya lirik s
 
 Setiap baris ditulis sebagai `[menit:detik.perseratus]teks`. Baris yang belum punya waktu tetap tersimpan, tetapi tidak tampil di notch.
 
-## Arti lirik
-
-Lirik diterjemahkan di Mac ini oleh fitur terjemahan bawaan macOS, tanpa mengirim lirik ke internet. Bahasa lagu dan bahasa artinya harus sudah diunduh di **System Settings > General > Language & Region > Translation Languages…**.
-
-Lagu yang baru pertama kali diputar diterjemahkan sekitar 2 detik per baris, mulai dari baris yang sedang dinyanyikan. Hasilnya disimpan, jadi langsung tampil saat lagu itu diputar lagi.
-
 ## Data
+
+Letak file di macOS. Letaknya di Windows ada di bagian [Windows](#windows).
 
 - Pengaturan: `~/Library/Application Support/notch-tail/settings.toml`. Isi yang tidak dikenal diabaikan.
 - Isi rak: `~/Library/Application Support/notch-tail/shelf.toml`. Yang disimpan hanya letak filenya, bukan salinannya.
@@ -125,48 +142,79 @@ Lagu yang baru pertama kali diputar diterjemahkan sekitar 2 detik per baris, mul
 - Lirik diambil dari [LRCLIB](https://lrclib.net). Yang dikirim hanya judul, artis, album, dan durasi lagu.
 - Jika tidak ada di LRCLIB, dan saat mencari lewat jendela **Edit Lirik**, lirik juga dicari di NetEase Cloud Music, QQ Music, dan Kugou. Yang dikirim hanya judul dan artis. API ketiganya tidak resmi, jadi sewaktu-waktu bisa berhenti berfungsi.
 - Sampul diunduh dari alamat yang diberikan pemutar musiknya, dan tidak disimpan.
-- Pinyin dihitung di Mac ini dari kamus di dalam aplikasi, tanpa internet.
+- Pinyin dihitung di komputer ini dari kamus di dalam aplikasi, tanpa internet.
+
+## Build
+
+Butuh Rust 1.100 atau lebih baru.
+
+**Windows** juga butuh Visual Studio Build Tools dengan **Desktop development with C++**:
+
+```sh
+cargo build --release -p notch-tail-windows
+```
+
+Hasilnya `target/release/notch-tail.exe`.
+
+**macOS** juga butuh Swift, yang sudah termasuk di Xcode maupun Command Line Tools (`xcode-select --install`):
+
+```sh
+apps/macos/package/bundle.sh
+```
+
+Hasilnya `target/Notch Tail.app`. Tutup dulu aplikasi yang masih berjalan lewat menu **Keluar** sebelum membuka hasil build yang baru.
+
+Build lokal tidak punya nomor release, jadi tidak pernah memperbarui dirinya.
+
+Untuk menjalankan tes, ganti `windows` dengan `macos` bila di Mac:
+
+```sh
+cargo test -p notch-tail-core -p notch-tail-windows
+cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
+```
+
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Salah satunya, `save_pictures`, menyimpan gambar notch Windows di berbagai keadaan tanpa menampilkannya di layar.
 
 ## Struktur kode
 
 ```text
-src/
-  main.rs        titik masuk
-  app/           pengendali: menerima semua klik dan menu, menyimpan pengaturan, menjalankan timer
-  notch/         jendela notch: bentuk, gerakan, serta isi saat tertutup dan terbuka
-    geometry/    hitungan ukuran dan letak saja, jadi mudah dites
-  features/      satu modul untuk setiap fitur
-    music/       lagu yang diputar, tombol pemutar, sampul, dan visualizer
-      sources/   Spotify, Apple Music, YouTube Music, Now Playing
-    lyrics/      lirik, pinyin, arti, editor, dan lirik melayang
-      search/    LRCLIB, NetEase, QQ Music, Kugou
-    hud/         volume, kecerahan, dan lampu keyboard
-    calendar/    acara dan pengingat
-    shelf/       rak file
-    battery.rs   baterai
-    mirror.rs    cermin
-  settings/      isi file pengaturan dan daftar pilihannya
-    window/      jendela pengaturan
-  strings/       semua teks, satu file untuk setiap bahasa
-  components/    komponen UI yang dipakai beberapa kali: tombol, slider, label, menu, panel
-  utils/         alat bantu tanpa hubungan dengan fitur: animasi, gambar, waktu
-helper/          program Swift kecil untuk terjemahan, Now Playing, dan ikon
+crates/core/         dipakai semua platform: lagu, lirik, pinyin, auto-update, pengaturan, teks
+apps/macos/          jendela, gambar, dan semua yang memakai API macOS
+apps/windows/        jendela, gambar, dan semua yang memakai API Windows
+.github/workflows/   tes, build, dan release
 ```
 
-Baris pertama setiap file menjelaskan isinya.
+Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Windows ada di `apps/windows/src/features/lyrics/`, di macOS di `apps/macos/src/features/lyrics/`, dan yang dipakai keduanya di `crates/core/src/features/lyrics/`.
 
-**Alur kerjanya.** `features/music/sync.rs` berjalan di thread sendiri: membaca pemutar, lalu memuat sampul, lirik, dan artinya ke satu `State`. Setiap 50 milidetik `Controller` di `app/mod.rs` membaca `State` itu bersama pengaturan, lalu meminta notch dan lirik melayang menyamakan tampilannya. Klik berjalan ke arah sebaliknya: tombol mengirim action ke `Controller`, yang mengubah pengaturan atau mengirim perintah ke pemutar.
+| Folder | Di `crates/core/src/` | Di `apps/<platform>/src/` |
+| --- | --- | --- |
+| `app/` | | pengendali, menu atau tray |
+| `notch/` | hitungan ukuran dan letak | jendela notch, gerakan, dan isinya |
+| `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
+| `features/lyrics/` | pencarian, LRC, pinyin, susunan baris | tampilan lirik |
+| `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
+| `settings/` | pengaturan semua platform | pengaturan khusus platform itu |
+| `strings/` | teks Indonesia dan Inggris | |
+| `components/` | | tombol, slider, dan komponen lain |
+| `utils/` | alat bantu tanpa API platform | animasi dan alat gambar |
+
+Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris pertama setiap file menjelaskan isinya.
+
+**Batasnya.** `core` tidak memakai `cfg(target_os)`, `objc2`, atau `windows`. Yang berbeda antar platform masuk sebagai trait: `Platform` dan `Player` untuk membaca lagu, serta `Installer` untuk memasang pembaruan.
+
+**Alur kerjanya.** `features/music/sync.rs` di `core` berjalan di thread sendiri: membaca pemutar, lalu memuat sampul, lirik, dan artinya ke satu `State`. Setiap 50 milidetik pengendali di `app/mod.rs` membaca `State` itu bersama pengaturan, lalu meminta notch menyamakan tampilannya. Klik berjalan ke arah sebaliknya: tombol mengirim action ke pengendali, yang mengubah pengaturan atau mengirim perintah ke pemutar.
 
 **Mulai dari mana:**
 
 | Ingin | Buka |
 | --- | --- |
-| Menambah pengaturan | `settings/mod.rs` untuk nilainya, `settings/options.rs` untuk jenisnya, `strings/` untuk namanya, lalu satu baris di `settings/window/sections.rs` |
-| Mengubah teks atau menambah bahasa | `strings/`. Teks yang belum ada di salah satu bahasa membuat build gagal |
-| Menambah sumber musik | Satu file di `features/music/sources/`, lalu daftarkan di `Source` |
-| Menambah layanan lirik | Satu file di `features/lyrics/search/`, lalu daftarkan di `mod.rs`-nya |
-| Mengubah ukuran atau letak isi notch | `notch/geometry/`, beserta tesnya di `tests.rs` |
-| Mengubah tampilan baris lirik | `features/lyrics/view.rs`, dipakai notch dan lirik melayang |
+| Menambah pengaturan | `settings/mod.rs` di `core`, atau di aplikasinya bila hanya untuk satu platform. Di macOS dilanjutkan ke `settings/options.rs` dan `settings/window/sections.rs`, di Windows ke `app/tray.rs` |
+| Mengubah teks atau menambah bahasa | `crates/core/src/strings/`. Teks yang belum ada di salah satu bahasa membuat build gagal |
+| Menambah sumber musik | Satu file di `features/music/sources/` |
+| Menambah layanan lirik | Satu file di `crates/core/src/features/lyrics/search/`, lalu daftarkan di `mod.rs`-nya |
+| Mengubah ukuran atau letak isi notch | `crates/core/src/notch/geometry/`, beserta tesnya di `tests.rs` |
+| Mengubah tampilan baris lirik | `features/lyrics/layout.rs` di `core` untuk susunannya, `features/lyrics/view.rs` di setiap aplikasi untuk gambarnya |
+| Menambah platform | Folder baru di `apps/` dengan nama folder yang sama seperti di atas |
 
 **Menaruh kode baru.** Yang hanya dipakai satu fitur tinggal di folder fitur itu. Pindahkan ke `components/` atau `utils/` setelah dipakai lebih dari satu tempat. Keduanya tidak boleh memakai kode dari `features/`, `notch/`, atau `app/`.
 

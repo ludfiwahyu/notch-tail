@@ -2,6 +2,8 @@
 
 use std::env;
 
+use winresource::VersionInfo;
+
 fn main() {
     println!("cargo:rerun-if-changed=package");
     println!("cargo:rerun-if-env-changed=NOTCH_TAIL_VERSION");
@@ -15,9 +17,15 @@ fn main() {
         .set("ProductName", "Notch Tail")
         .set("FileDescription", "Notch Tail");
     // Nomor release, yang tidak ada di build lokal.
-    if let Ok(version) = env::var("NOTCH_TAIL_VERSION") {
-        resource.set("ProductVersion", &version);
-        resource.set("FileVersion", &version);
+    let version = env::var("NOTCH_TAIL_VERSION").unwrap_or_default();
+    if let [major, minor, patch] = version.split('.').collect::<Vec<_>>()[..] {
+        let part = |text: &str| text.parse::<u64>().expect("nomor versi");
+        let number = part(major) << 48 | part(minor) << 32 | part(patch) << 16;
+        resource
+            .set("ProductVersion", &version)
+            .set("FileVersion", &version)
+            .set_version_info(VersionInfo::PRODUCTVERSION, number)
+            .set_version_info(VersionInfo::FILEVERSION, number);
     }
     resource.compile().expect("rc.exe dari Windows SDK");
 }

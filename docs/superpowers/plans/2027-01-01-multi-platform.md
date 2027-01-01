@@ -55,10 +55,10 @@ Setiap baris punya tes di tugas yang disebut.
 
 **Menghasilkan:** paket `notch-tail-macos` dengan binary `notch-tail`. `default-members = ["crates/core"]`, karena aplikasi platform dibangun dengan `-p`.
 
-- [ ] Periksa dulu apakah `main` lolos `cargo check --target aarch64-apple-darwin` dari Windows. Kompiler C untuk `ring` dan sejenisnya diganti program kosong, karena `check` tidak melakukan linking. Catat hasilnya sebagai pembanding. Jika tidak bisa, pembandingnya adalah GitHub Actions.
-- [ ] Pindahkan file, lalu sesuaikan path di `bundle.sh`. Hasilnya tetap `target/Notch Tail.app`.
-- [ ] Pemeriksaan yang sama lolos dengan `-p notch-tail-macos`.
-- [ ] Commit.
+- [x] Periksa dulu apakah `main` lolos `cargo check --target aarch64-apple-darwin` dari Windows. Kompiler C untuk `ring` dan sejenisnya diganti program kosong, karena `check` tidak melakukan linking. Catat hasilnya sebagai pembanding. Jika tidak bisa, pembandingnya adalah GitHub Actions.
+- [x] Pindahkan file, lalu sesuaikan path di `bundle.sh`. Hasilnya tetap `target/Notch Tail.app`.
+- [x] Pemeriksaan yang sama lolos dengan `-p notch-tail-macos`.
+- [x] Commit.
 
 ### Tugas 2: `core` berisi geometri notch, waktu, dan gestur
 
@@ -77,11 +77,11 @@ impl Layout { pub fn outline(self, window: Size) -> Vec<Segment> }
 
 `apps/macos/src/utils/geometry.rs` mengubah tipe ini ke `NSPoint`, `NSSize`, `NSRect`, dan `CGPath`.
 
-- [ ] Tes `outline_always_has_the_same_segments`: jumlah dan jenis segmen sama untuk tertutup, terbuka, dan dengan lirik. Semua tes geometri lama ikut pindah.
-- [ ] Jalankan, gagal karena `outline` belum ada.
-- [ ] Pindahkan kodenya dan tulis `outline` dari isi `path` yang sekarang.
-- [ ] `cargo test -p notch-tail-core` lolos di Windows, dan pemeriksaan macOS lolos.
-- [ ] Commit.
+- [x] Tes `outline_always_has_the_same_segments`: jumlah dan jenis segmen sama untuk tertutup, terbuka, dan dengan lirik. Semua tes geometri lama ikut pindah.
+- [x] Jalankan, gagal karena `outline` belum ada.
+- [x] Pindahkan kodenya dan tulis `outline` dari isi `path` yang sekarang.
+- [x] `cargo test -p notch-tail-core` lolos di Windows, dan pemeriksaan macOS lolos.
+- [x] Commit.
 
 ### Tugas 3: Teks dan pengaturan yang dipisah per platform
 
@@ -101,10 +101,10 @@ pub struct Settings { #[serde(flatten)] pub common: core::settings::Settings, /*
 
 Umum: bahasa, lirik, pinyin, arti, warna, ukuran font, offset, tombol pemutar, cahaya, sudut, bayangan, buka saat kursor di atas, dan auto-update. Khusus macOS: sisanya, termasuk rak, kalender, cermin, HUD, pintasan, getaran, layar terkunci, sumber musik, dan `OptionKey`. Daftar `Toggle`, `Choice`, dan `Number` tetap di macOS, karena dipakai jendela pengaturannya.
 
-- [ ] Tes `settings_of_another_platform_are_ignored`: file berisi `haptics = false` dan `language = "en"` dibaca `core` dengan `language` Inggris dan nilai lain bawaan.
-- [ ] Tes `auto_update_is_on_by_default`. Tes lama `survives_a_round_trip` dan `reads_settings_from_spotify_lyric` tetap ada di macOS.
-- [ ] Jalankan, gagal; pisahkan strukturnya; jalankan lagi, lolos.
-- [ ] Pemeriksaan macOS lolos. Commit.
+- [x] Tes `settings_of_another_platform_are_ignored`: file berisi `haptics = false` dan `language = "en"` dibaca `core` dengan `language` Inggris dan nilai lain bawaan.
+- [x] Tes `auto_update_is_on_by_default`. Tes lama `survives_a_round_trip` dan `reads_settings_from_spotify_lyric` tetap ada di macOS.
+- [x] Jalankan, gagal; pisahkan strukturnya; jalankan lagi, lolos.
+- [x] Pemeriksaan macOS lolos. Commit.
 
 ### Tugas 4: Lirik dan sinkronisasi musik di `core`
 
@@ -130,10 +130,10 @@ pub fn sync::start(platform: Arc<dyn Platform>, cache_dir: PathBuf) -> (Arc<Mute
 
 `Playback` mendapat `can_repeat_one: bool`, pengganti perbandingan dengan bundle ID Spotify. `YoutubeMusic::new(is_running: fn() -> bool)` menggantikan `App::running`. Base64 di `kugou.rs` memakai crate `base64`.
 
-- [ ] Tes `repeat_skips_one_when_the_player_cannot`, dan `a_fake_player_drives_the_state`: pemutar tiruan berganti lagu, lalu `State::playback` mengikutinya.
-- [ ] Tes terjemahan yang memakai `/bin/sh` ditandai `#[cfg(unix)]`. Ini satu-satunya `cfg` platform di `core`, dan hanya di kode tes.
-- [ ] Jalankan, gagal; pindahkan kodenya; jalankan lagi, lolos di Windows.
-- [ ] Pemeriksaan macOS lolos. Commit.
+- [x] Tes `repeat_skips_one_when_the_player_cannot`, dan `a_fake_player_drives_the_state`: pemutar tiruan berganti lagu, lalu `State::playback` mengikutinya.
+- [x] Tes terjemahan yang memakai `/bin/sh` ditandai `#[cfg(unix)]`. Ini satu-satunya `cfg` platform di `core`, dan hanya di kode tes.
+- [x] Jalankan, gagal; pindahkan kodenya; jalankan lagi, lolos di Windows.
+- [x] Pemeriksaan macOS lolos. Commit.
 
 ### Tugas 5: Pengecek dan pengunduh pembaruan di `core`
 
@@ -157,7 +157,7 @@ pub fn start(current: Option<Version>, installer: Box<dyn Installer>, automatic:
 impl Updater { pub fn status(&self) -> Status; pub fn check_now(&self); pub fn set_automatic(&self, on: bool); }
 ```
 
-- [ ] Tes dengan server `TcpListener` lokal:
+- [x] Tes dengan server `TcpListener` lokal:
   - `newer_releases_are_found`: `v0.1.10` lebih baru daripada `0.1.9`; versi sama atau lebih lama diabaikan.
   - `a_release_without_our_file_or_hash_is_ignored`.
   - `a_wrong_hash_is_thrown_away`: hasilnya gagal, dan folder unduhan kosong.
@@ -165,8 +165,8 @@ impl Updater { pub fn status(&self) -> Status; pub fn check_now(&self); pub fn s
   - `being_offline_is_not_fatal`: 403 dan koneksi ditolak menghasilkan `Failed`, lalu `check_now` berhasil setelah server kembali.
   - `a_failed_install_is_not_downloaded_again`: versi yang gagal dipasang dilewati sampai pengguna menekan cek pembaruan.
   - `local_builds_never_update`: `current = None` tidak menghubungi server.
-- [ ] Jalankan, gagal; tulis kodenya dengan crate `sha2`; jalankan lagi, lolos.
-- [ ] Commit.
+- [x] Jalankan, gagal; tulis kodenya dengan crate `sha2`; jalankan lagi, lolos.
+- [x] Commit.
 
 ### Tugas 6: Jendela notch di Windows
 
@@ -177,11 +177,11 @@ impl Updater { pub fn status(&self) -> Status; pub fn check_now(&self); pub fn s
 - Gaya jendela: `WS_POPUP` dengan `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED`. `WS_EX_TRANSPARENT` menyala selama kursor di luar bentuk notch, supaya klik sampai ke aplikasi di bawahnya.
 - Manifest: `PerMonitorV2`, hak akses `asInvoker`.
 - Hanya satu aplikasi yang berjalan, dijaga dengan mutex bernama.
-- [ ] Tes `the_window_stays_centred_at_any_scale`: posisi untuk 100%, 150%, dan 200%, juga monitor dengan koordinat negatif.
-- [ ] Tes `a_spring_settles_on_its_target`.
-- [ ] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
-- [ ] Jalankan aplikasinya dan ambil tangkapan layar: notch hitam di tengah atas, membuka saat kursor di atasnya, dan klik di luarnya sampai ke aplikasi lain.
-- [ ] Commit.
+- [x] Tes `the_window_stays_centred_at_any_scale`: posisi untuk 100%, 150%, dan 200%, juga monitor dengan koordinat negatif.
+- [x] Tes `a_spring_settles_on_its_target`.
+- [x] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
+- [x] Jalankan aplikasinya dan ambil tangkapan layar: notch hitam di tengah atas, membuka saat kursor di atasnya, dan klik di luarnya sampai ke aplikasi lain.
+- [x] Commit.
 
 ### Tugas 7: Lagu, sampul, dan lirik di Windows
 
@@ -191,10 +191,10 @@ impl Updater { pub fn status(&self) -> Status; pub fn check_now(&self); pub fn s
 
 **Menghasilkan:** `NowPlaying: Player`, dibaca dari `GlobalSystemMediaTransportControlsSessionManager`.
 
-- [ ] Tes `position_continues_from_the_last_report`, `a_song_without_duration_has_no_scrubber`, dan `unsupported_buttons_are_disabled`.
-- [ ] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
-- [ ] Putar lagu sungguhan di PC ini. Periksa sampul, lirik yang berganti tepat waktu, pinyin lagu Mandarin, jeda, lagu berikutnya, dan slider.
-- [ ] Commit.
+- [x] Tes `position_continues_from_the_last_report`, `a_song_without_duration_has_no_scrubber`, dan `unsupported_buttons_are_disabled`.
+- [x] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
+- [x] Putar lagu sungguhan di PC ini. Periksa sampul, lirik yang berganti tepat waktu, pinyin lagu Mandarin, jeda, lagu berikutnya, dan slider.
+- [x] Commit.
 
 ### Tugas 8: Tray dan pengaturan Windows
 
@@ -202,9 +202,9 @@ impl Updater { pub fn status(&self) -> Status; pub fn check_now(&self); pub fn s
 
 **Menghasilkan:** menu tray berisi status lagu dan lirik, lirik di notch tertutup, pinyin, offset, ambil ulang lirik, bahasa, mulai bersama Windows, perbarui otomatis, cek pembaruan, versi, dan keluar. Mulai bersama Windows memakai `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
-- [ ] Tes `windows_settings_survive_a_round_trip` dan `every_menu_item_has_its_own_command`.
-- [ ] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
-- [ ] Coba setiap isi menu di aplikasi yang berjalan. Commit.
+- [x] Tes `windows_settings_survive_a_round_trip` dan `every_menu_item_has_its_own_command`.
+- [x] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
+- [x] Coba setiap isi menu di aplikasi yang berjalan. Commit.
 
 ### Tugas 9: Memasang pembaruan di kedua platform
 
@@ -215,10 +215,10 @@ impl Updater { pub fn status(&self) -> Status; pub fn check_now(&self); pub fn s
 - Windows: exe yang berjalan diganti namanya menjadi `notch-tail.old.exe`, lalu yang baru menempati namanya. Setelah versi baru berjalan, file lama dihapus.
 - macOS: zip dibuka dengan `ditto`, diperiksa dengan `codesign --verify`, lalu `.app` lama ditukar. Setelah versi baru berjalan, `.app` lama dihapus.
 - Mulai ulang hanya saat tidak ada lagu yang diputar dan notch tertutup.
-- [ ] Tes di folder sementara: `the_new_version_takes_the_old_name`, `a_failed_swap_restores_the_old_version`, `the_old_version_is_removed_on_the_next_start`, `a_read_only_folder_is_reported`.
-- [ ] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
-- [ ] Di PC ini, bangun versi `0.1.1` dan `0.1.2`, lalu perbarui dari server lokal. Pastikan versi baru berjalan dan file lama hilang.
-- [ ] Pemeriksaan macOS lolos. Commit.
+- [x] Tes di folder sementara: `the_new_version_takes_the_old_name`, `a_failed_swap_restores_the_old_version`, `the_old_version_is_removed_on_the_next_start`, `a_folder_that_cannot_be_written_is_reported`.
+- [x] Jalankan, gagal; tulis kodenya; jalankan lagi, lolos.
+- [x] Di PC ini, bangun versi `0.1.1` dan `0.1.2`, lalu perbarui dari server lokal. Pastikan versi baru berjalan dan file lama hilang.
+- [x] Pemeriksaan macOS lolos. Commit.
 
 ### Tugas 10: Release otomatis dan dokumentasi
 
@@ -228,7 +228,7 @@ impl Updater { pub fn status(&self) -> Status; pub fn check_now(&self); pub fn s
 - Push ke `main` yang tidak hanya mengubah `**.md` atau `docs/**`: versi `<major>.<minor>.<nomor workflow>` dipasang lewat `NOTCH_TAIL_VERSION` dan `Info.plist`, lalu satu release dibuat dengan kedua file.
 - Setelah release itu terbit dengan kedua filenya, semua release lain dihapus dengan `gh release delete --yes`. Tag tidak dihapus.
 - `contents: write` hanya untuk job release. `concurrency` mencegah dua release berjalan bersamaan.
-- [ ] Periksa workflow dengan `actionlint`.
-- [ ] Perbarui README: cara build kedua platform, struktur folder, auto-update, dan izin macOS yang bisa ditanyakan lagi setelah pembaruan.
-- [ ] Jalankan seluruh tes dan clippy sekali lagi. Commit.
-- [ ] Push dan penggabungan ke `main` dilakukan pengguna, setelah aplikasi dicek di Mac.
+- [x] Periksa workflow dengan `actionlint`.
+- [x] Perbarui README: cara build kedua platform, struktur folder, auto-update, dan izin macOS yang bisa ditanyakan lagi setelah pembaruan.
+- [x] Jalankan seluruh tes dan clippy sekali lagi. Commit.
+- [ ] Push dan penggabungan ke `main` dilakukan pengguna, setelah aplikasi dicek di Mac. Di PC Windows, versi macOS hanya bisa diperiksa tipenya dengan clippy. Tesnya, termasuk `the_app_is_replaced_and_the_old_one_is_kept` dan `a_damaged_app_is_refused`, baru berjalan di GitHub Actions.

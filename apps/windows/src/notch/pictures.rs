@@ -1,6 +1,6 @@
 //! Menggambar notch ke memori, tanpa menampilkannya di layar.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
@@ -12,7 +12,8 @@ use windows::Win32::Foundation::RECT;
 use windows::core::init_mta;
 
 use super::*;
-use crate::settings::{PeekStyle, Source};
+use crate::features::music;
+use crate::settings::{self, PeekStyle, Source};
 
 const SCREEN: RECT = RECT {
     left: 0,
@@ -112,11 +113,21 @@ struct Scenery {
 
 impl Scenery {
     fn new(song: Option<Playback>, dpi: u32) -> Self {
-        init_mta().unwrap();
-        let folder = env::temp_dir().join(format!("notch-tail-gambar-{}", process::id()));
+        let thread = thread::current().id();
+        let name = format!("notch-tail-gambar-{}-{thread:?}", process::id());
+        let folder = env::temp_dir().join(name);
         lrc::save(&folder, "song:tes", LRC).unwrap();
         let waits = song.is_some();
-        let (state, _commands) = sync::start(Arc::new(Song(song)), folder);
+        let scenery = Self::of(Arc::new(Song(song)), folder.clone(), waits, dpi);
+        // Liriknya sudah dimuat.
+        fs::remove_dir_all(folder).unwrap();
+        scenery
+    }
+
+    /// Menunggu liriknya dimuat bila `waits`.
+    fn of(platform: Arc<dyn Platform>, folder: PathBuf, waits: bool, dpi: u32) -> Self {
+        init_mta().unwrap();
+        let (state, _commands) = sync::start(platform, folder);
         let deadline = Instant::now() + Duration::from_secs(10);
         while waits && !matches!(state.lock().unwrap().lyrics, Lyrics::Found(_)) {
             assert!(Instant::now() < deadline, "liriknya tidak dimuat");
@@ -301,4 +312,22 @@ fn save_pictures() {
     let mut silent = Scenery::new(None, 96);
     save(&mut silent, "kosong-tertutup", &below, false, AWAY);
     save(&mut silent, "kosong-terbuka", &below, true, AWAY);
+}
+
+/// Cek manual: lagu yang sedang diputar, dari pemutar sampai gambarnya.
+/// `cargo test -p notch-tail-windows save_current_song -- --ignored --nocapture`
+#[test]
+#[ignore = "tergantung lagu yang sedang diputar dan internet"]
+fn save_current_song() {
+    let folder = env::temp_dir().join("notch-tail-gambar");
+    fs::create_dir_all(&folder).unwrap();
+    println!("disimpan di {}", folder.display());
+    let platform = Arc::new(music::Windows);
+    let mut scenery = Scenery::of(platform, settings::cache_dir(), true, 96);
+    let text = Settings::default().language.strings();
+    println!("{:?}", scenery.state.lock().unwrap().status(text));
+    for (name, open) in [("sekarang-tertutup", false), ("sekarang-terbuka", true)] {
+        let picture = scenery.picture(&Settings::default(), open, AWAY);
+        picture.save(&folder.join(format!("{name}.bmp")));
+    }
 }

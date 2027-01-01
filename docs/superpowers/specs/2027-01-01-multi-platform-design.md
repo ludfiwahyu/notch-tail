@@ -75,6 +75,7 @@ Aturan batasnya:
 - Lagu dibaca dari `GlobalSystemMediaTransportControlsSessionManager`, API resmi Windows yang diisi oleh Spotify, browser, dan pemutar lain yang mendukungnya.
 - Notch tertutup menampilkan sampul, visualizer, dan lirik. Notch terbuka menampilkan judul, artis, slider posisi, tombol pemutar, dan lirik dengan baris berikutnya.
 - Ikon tray berisi lagu yang terbaca, lirik, pinyin, offset lirik, bahasa, mulai bersama Windows, auto-update, cek pembaruan, dan keluar.
+- Selama ada aplikasi layar penuh di layarnya, notch menghilang seluruhnya. Di macOS notch hanya mengecil.
 - Pengaturan di `%APPDATA%\notch-tail\settings.toml`, cache lirik di `%LOCALAPPDATA%\notch-tail\cache`.
 
 ## Release
@@ -89,7 +90,7 @@ Aturan batasnya:
 - Pengaturan **Perbarui otomatis** ada di kedua platform dan menyala sejak awal. Jika dimatikan, menu **Cek pembaruan** tetap bisa dipakai.
 - Aplikasi mengecek release terbaru saat dibuka dan setiap 6 jam, hanya dari repo `ludfiwahyu/notch-tail`, lewat HTTPS.
 - File yang diunduh harus cocok dengan SHA-256 dari GitHub. Jika tidak cocok, file dibuang dan versi yang terpasang tidak disentuh.
-- Aplikasi dimulai ulang saat tidak ada lagu yang diputar. Jika lagu terus diputar, versi baru dipakai saat aplikasi dibuka lagi.
+- Aplikasi dimulai ulang setelah satu menit tanpa lagu dan tanpa notch yang terbuka. Di macOS, jendela pengaturan dan editor lirik juga harus tertutup. Jika lagu terus diputar, versi baru dipakai saat aplikasi dibuka lagi.
 - Versi lama di komputer disimpan sampai versi baru berhasil berjalan, lalu dihapus. Jika pemasangan gagal, versi lama dikembalikan.
 - Build lokal tidak punya nomor release, jadi tidak pernah memperbarui dirinya.
 

@@ -16,6 +16,7 @@ use windows::Media::Control::{
 };
 use windows::Media::MediaPlaybackAutoRepeatMode as RepeatMode;
 use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
+use windows::Win32::Foundation::ERROR_NOT_READY;
 use windows::core::{Result, init_mta};
 
 use crate::features::music::artwork::Artwork;
@@ -147,6 +148,10 @@ impl Player for NowPlaying {
 }
 
 fn number(error: windows::core::Error) -> Error {
+    // Pemutarnya sedang membuka lagu. Lagu sebelumnya tetap tampil sampai lagu itu siap.
+    if error.code() == ERROR_NOT_READY.to_hresult() {
+        return Error::Timeout;
+    }
     Error::Other(error.code().0)
 }
 
@@ -382,6 +387,14 @@ mod tests {
         assert_ne!(address(&first), address(&first[..3_999]));
     }
 
+    #[test]
+    fn a_player_that_is_opening_a_song_is_only_slow() {
+        let not_ready = windows::core::Error::from(ERROR_NOT_READY.to_hresult());
+        assert_eq!(number(not_ready), Error::Timeout);
+        let closed = windows::core::Error::from_hresult(windows::core::HRESULT(-1));
+        assert_eq!(number(closed), Error::Other(-1));
+    }
+
     /// Cek manual: putar lagu di aplikasi mana pun.
     /// `cargo test -p notch-tail-windows print_playback -- --ignored --nocapture`
     #[test]
@@ -389,5 +402,28 @@ mod tests {
     fn print_playback() {
         let player = NowPlaying::new();
         println!("{:#?}", player.read(None));
+    }
+
+    /// Cek manual: menekan tombol-tombol pemutar yang sedang berjalan.
+    /// `cargo test -p notch-tail-windows press_every_button -- --ignored --nocapture`
+    #[test]
+    #[ignore = "mengendalikan lagu yang sedang diputar"]
+    fn press_every_button() {
+        let player = NowPlaying::new();
+        let commands = [
+            Command::Seek(120_000),
+            Command::PlayPause,
+            Command::PlayPause,
+            Command::Next,
+            Command::Previous,
+        ];
+        for command in commands {
+            let sent = player.send(command);
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            let song = player.read(None).unwrap().expect("ada lagu");
+            let position = song.position_ms();
+            let (name, playing) = (song.track.name, song.playing);
+            println!("{command:?} {sent:?}: {name}, diputar: {playing}, {position} ms");
+        }
     }
 }

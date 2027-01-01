@@ -12,6 +12,12 @@ swiftc -O -parse-as-library -emit-library "$package/helper/now_playing.swift" \
 app="target/Notch Tail.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$package/Info.plist" "$app/Contents/"
+# Nomor release, yang tidak ada di build lokal.
+if [ -n "${NOTCH_TAIL_VERSION:-}" ]; then
+    for key in CFBundleShortVersionString CFBundleVersion; do
+        /usr/libexec/PlistBuddy -c "Set :$key $NOTCH_TAIL_VERSION" "$app/Contents/Info.plist"
+    done
+fi
 cp "$package/icon.icns" LICENSE "$app/Contents/Resources/"
 # `install` mengganti file, bukan menimpa isinya, jadi aplikasi yang sedang berjalan tidak rusak.
 install target/release/notch-tail target/release/translate target/release/libnow_playing.dylib \
