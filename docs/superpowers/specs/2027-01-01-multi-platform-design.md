@@ -43,15 +43,15 @@ Isi `crates/core` dan setiap folder di `apps/` memakai susunan dan nama yang sam
 
 | Folder | Di `crates/core/src/` | Di `apps/<platform>/src/` |
 | --- | --- | --- |
-| `app/` | tidak ada | pengendali, menu atau tray, mulai saat login |
+| `app/` | isi menu | pengendali, menu atau tray, mulai saat login |
 | `notch/` | `geometry/`, gestur | jendela notch dan gambarnya |
 | `features/music/` | tipe lagu, sinkronisasi, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | LRC, pencarian, pinyin | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, memverifikasi | memasang dan memulai ulang |
 | `settings/` | pengaturan semua platform | pengaturan khusus platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | tidak ada |
-| `components/` | tidak ada | komponen UI |
-| `utils/` | alat bantu tanpa API platform | alat bantu dengan API platform |
+| `components/` | lembar menu, pemilih warna, sakelar | komponen UI, dan alat gambar untuk komponen `core` |
+| `utils/` | palet warna, animasi, dan alat bantu lain tanpa API platform | alat bantu dengan API platform |
 
 Di luar `src/`, setiap aplikasi punya folder `package/` untuk ikon, manifest, dan skrip pembuat paketnya. Untuk macOS isinya `bundle.sh`, `Info.plist`, `icon.icns`, dan `helper/`.
 
@@ -65,7 +65,7 @@ Aturan konsistensinya:
 Aturan batasnya:
 
 - `core` tidak memakai `cfg(target_os)` dan tidak bergantung pada crate `objc2` atau `windows`.
-- Yang berbeda antar platform masuk ke `core` sebagai trait: pembaca lagu, penerjemah, dan pemasang pembaruan. Implementasinya ada di folder aplikasinya.
+- Yang berbeda antar platform masuk ke `core` sebagai trait: pembaca lagu, penerjemah, pemasang pembaruan, serta alat ukur dan gambar komponen. Implementasinya ada di folder aplikasinya.
 - `core` memakai tipe titik, ukuran, dan kotak miliknya sendiri. Setiap aplikasi mengubahnya ke tipe platformnya.
 - Pengaturan khusus platform tetap berada di file TOML yang sama, di tingkat yang sama, supaya file lama tetap terbaca.
 
@@ -89,6 +89,15 @@ Yang diminta pengguna: pengaturan yang mirip versi macOS, lirik beberapa baris y
 - Warna aksen Windows dicampur putih atau hitam seperlunya, sampai kontrasnya 4:1 terhadap latarnya.
 - Notch tertutup menampilkan 0 sampai 3 baris berikutnya, bawaannya 1.
 - Huruf Mandarin dihaluskan ke dua arah, dengan kontras lebih tinggi dan tebal normal sebagai bawaan. Huruf tebal goresannya menempel di layar berskala 100%. Teks yang sedang bergulir tidak dibulatkan ke piksel, supaya gerakannya halus.
+
+## Komponen bersama
+
+Yang diminta pengguna: popup yang tidak memakai tampilan bawaan Windows, fitur yang sama di semua platform, dan kode yang dipakai bersama selama memungkinkan.
+
+- Isi menu disusun sekali di `core/src/app/menu.rs`. Di Windows barisnya digambar sendiri, di macOS dijadikan `NSMenu` karena menu bawaannya sudah mengikuti tampilan sistem.
+- Komponen di `core/src/components/` mengurus susunan, mouse, keyboard, dan gambarnya lewat trait `Ruler` dan `Painter`. Aplikasi hanya menyediakan jendela dan alat gambarnya.
+- Menu, pertanyaan sebelum lirik hasil edit dihapus, dan pemilih warna di Windows memakai komponen itu. Seperti jendela pengaturannya, isinya belum bisa dibaca pembaca layar.
+- Fitur yang baru ada di satu platform dipindahkan bertahap. Logika dan pengaturannya masuk ke `core`, dan yang tersisa di aplikasinya hanya API platform.
 
 ## Release
 

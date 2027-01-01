@@ -2,11 +2,10 @@
 //!
 //! File ini mengurus jendelanya, `view.rs` isinya dan akibat mouse serta keyboard, `sections.rs` isi
 //! setiap bagian, `form.rs` cara menyusun dan menggambar kelompok serta barisnya, dan `list.rs` daftar
-//! pilihan yang sedang terbuka.
+//! pilihan yang sedang terbuka. Pemilih warnanya ada di `core`.
 
 mod form;
 mod list;
-mod palette;
 #[cfg(test)]
 mod pictures;
 mod sections;
@@ -19,58 +18,40 @@ use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
 use notch_tail_core::notch::geometry::{Point, Size};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromRect,
-    ScreenToClient, ValidateRect,
-};
-use windows::Win32::UI::Controls::Dialogs::{
-    CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW,
+    InvalidateRect, MONITOR_DEFAULTTOPRIMARY, MonitorFromRect, ScreenToClient, ValidateRect,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI,
-};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VIRTUAL_KEY, VK_SHIFT,
+    ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Result, w};
 
 use crate::features::music::artwork::Picture;
-use crate::settings::{Color, Preview, Settings};
+use crate::settings::{Preview, Settings};
+use crate::utils::clipboard;
 use crate::utils::surface::{Extent, Surface};
-use crate::utils::theme::Theme;
-use crate::utils::window::{Handler, Window, app_icon};
+use crate::utils::theme::{self, Theme};
+use crate::utils::window::{
+    self, Handler, USUAL_DPI, WHEEL_STEP, Window, app_icon, corner, is_down,
+};
 use view::View;
 
 const WINDOW: Size = Size::new(720.0, 620.0);
 const SMALLEST: Size = Size::new(580.0, 340.0);
-/// Piksel per inci di skala 100%.
-const USUAL_DPI: f64 = 96.0;
 /// Tepi atas yang mengubah tinggi jendelanya.
 const TOP_EDGE: f64 = 5.0;
-/// Jarak gulir untuk satu gerigi roda mouse.
-const WHEEL_STEP: f64 = 60.0;
 /// Seperti jendela biasa, tanpa tombol perkecil dan perbesar.
 const STYLE: WINDOW_STYLE =
     WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_THICKFRAME.0);
 const EXTRA: WINDOW_EX_STYLE = WS_EX_NOREDIRECTIONBITMAP;
-/// Warna yang tersedia di dialog warna selain warna dasar Windows.
-const COLORS: [Color; 8] = [
-    Color(255, 255, 255),
-    Color(255, 224, 138),
-    Color(255, 179, 186),
-    Color(255, 145, 77),
-    Color(152, 245, 183),
-    Color(120, 220, 255),
-    Color(165, 180, 255),
-    Color(226, 170, 255),
-];
-
+/// Ctrl+V sebagai WM_CHAR.
+const PASTE: char = '\u{16}';
 pub struct Preferences {
     window: Window,
     view: RefCell<View>,
@@ -80,18 +61,12 @@ pub struct Preferences {
     picture: RefCell<Option<ID2D1Bitmap1>>,
     /// Windows akan memberi tahu saat mouse keluar dari jendelanya.
     tracking: Cell<bool>,
-    /// Pilihan pengguna di dialog warna.
-    colors: Cell<[COLORREF; 16]>,
 }
 
 impl Preferences {
     /// Jendelanya belum tampil.
     pub fn new(handler: Handler) -> Result<Self> {
-        let theme = Theme::read();
-        let mut colors = [native(COLORS[0]); 16];
-        for (place, color) in colors.iter_mut().zip(COLORS) {
-            *place = native(color);
-        }
+        let theme = theme::read();
         let preferences = Self {
             window: Window::new(w!("Notch Tail"), STYLE, EXTRA, handler)?,
             view: RefCell::new(View::new(theme, WINDOW, Instant::now())?),
@@ -99,7 +74,6 @@ impl Preferences {
             icon: app_icon(256).ok(),
             picture: RefCell::default(),
             tracking: Cell::default(),
-            colors: Cell::new(colors),
         };
         preferences.color_frame(theme);
         Ok(preferences)
@@ -170,24 +144,6 @@ impl Preferences {
         self.redraw();
     }
 
-    /// Dialog warna milik Windows. `None` bila dibatalkan.
-    pub fn ask_color(&self, color: Color) -> Option<Color> {
-        let mut colors = self.colors.get();
-        let mut dialog = CHOOSECOLORW {
-            lStructSize: size_of::<CHOOSECOLORW>() as u32,
-            hwndOwner: self.handle(),
-            rgbResult: native(color),
-            lpCustColors: colors.as_mut_ptr(),
-            Flags: CC_FULLOPEN | CC_RGBINIT | CC_ANYCOLOR,
-            ..Default::default()
-        };
-        // SAFETY: `dialog` dan `colors` ada sampai dialognya ditutup.
-        let chosen = unsafe { ChooseColorW(&mut dialog).as_bool() };
-        let [red, green, blue, _] = dialog.rgbResult.0.to_le_bytes();
-        self.colors.set(colors);
-        chosen.then_some(Color(red, green, blue))
-    }
-
     /// Menangani pesan jendelanya. Tanpa hasil berarti pesannya diteruskan ke Windows.
     pub fn receive(
         &self,
@@ -242,7 +198,9 @@ impl Preferences {
                 self.change_view(|view| view.press(point, now))
             }
             WM_MOUSEMOVE => {
-                self.track_mouse();
+                if !self.tracking.replace(true) {
+                    self.window.notify_leave();
+                }
                 let point = self.point(lparam);
                 self.change_view(|view| Ok(view.moved(point, now)))
             }
@@ -259,27 +217,23 @@ impl Preferences {
                     Ok(None)
                 })
             }
-            WM_MOUSEWHEEL => {
-                let notches = f64::from((wparam.0 >> 16) as u16 as i16) / f64::from(WHEEL_DELTA);
-                self.change_view(|view| {
-                    view.wheel(-notches * WHEEL_STEP, now);
-                    Ok(None)
-                })
-            }
+            WM_MOUSEWHEEL => self.change_view(|view| {
+                view.wheel(-window::notches(wparam) * WHEEL_STEP, now);
+                Ok(None)
+            }),
             WM_KEYDOWN => {
                 let key = VIRTUAL_KEY(wparam.0 as u16);
-                // SAFETY: fungsinya hanya membaca keadaan tombol.
-                let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 };
-                self.change_view(|view| view.key(key, shift, now))
+                self.change_view(|view| view.key(key, is_down(VK_SHIFT), now))
             }
             WM_CHAR => {
                 let letter = char::from_u32(wparam.0 as u32);
-                self.change_view(|view| {
-                    letter
-                        .into_iter()
-                        .for_each(|letter| view.letter(letter, now));
-                    Ok(None)
-                })
+                if letter == Some(PASTE) {
+                    // Isinya bisa berupa gambar, yang tidak ditempel.
+                    let text = clipboard::read(self.handle()).unwrap_or_default();
+                    self.change_view(|view| Ok(view.write(&text)))
+                } else {
+                    self.change_view(|view| Ok(letter.and_then(|letter| view.letter(letter, now))))
+                }
             }
             WM_KILLFOCUS => self.change_view(|view| {
                 view.release_all();
@@ -295,7 +249,7 @@ impl Preferences {
                 return (Some(LRESULT(1)), None);
             }
             WM_SETTINGCHANGE => {
-                let theme = Theme::read();
+                let theme = theme::read();
                 self.color_frame(theme);
                 self.change_view(|view| {
                     view.set_theme(theme);
@@ -417,20 +371,6 @@ impl Preferences {
         Point::new(f64::from(x) / pixels, f64::from(y) / pixels)
     }
 
-    fn track_mouse(&self) {
-        if self.tracking.replace(true) {
-            return;
-        }
-        let mut event = TRACKMOUSEEVENT {
-            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-            dwFlags: TME_LEAVE,
-            hwndTrack: self.handle(),
-            dwHoverTime: 0,
-        };
-        // SAFETY: `event` terisi lengkap.
-        let _ = unsafe { TrackMouseEvent(&mut event) };
-    }
-
     /// Isi jendelanya sampai ke tepi atas, menggantikan title bar Windows. Tepi yang lain tetap ada
     /// untuk mengubah ukurannya.
     fn extend_to_top(&self, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -470,16 +410,6 @@ impl Preferences {
     }
 }
 
-/// Dua angka bertanda di dalam satu `lparam`. Layar di kiri atau di atas layar utama bernilai negatif.
-fn corner(lparam: LPARAM) -> (i32, i32) {
-    let word = |value: isize| i32::from(value as u16 as i16);
-    (word(lparam.0), word(lparam.0 >> 16))
-}
-
-fn native(Color(red, green, blue): Color) -> COLORREF {
-    COLORREF(u32::from_le_bytes([red, green, blue, 0]))
-}
-
 /// Lebar dan tinggi jendela dalam piksel, termasuk tepinya yang tidak terlihat.
 fn outer(Size { width, height }: Size, dpi: u32) -> (i32, i32) {
     let pixels = f64::from(dpi) / USUAL_DPI;
@@ -498,22 +428,12 @@ fn outer(Size { width, height }: Size, dpi: u32) -> (i32, i32) {
 /// Letak jendela yang baru dibuka: di tengah layar notch, di bawah notch-nya.
 fn place(notch: Option<(RECT, i32)>) -> Option<RECT> {
     let (screen, lowest) = notch.unwrap_or_default();
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    let (mut dpi, mut vertical) = (USUAL_DPI as u32, 0);
-    // SAFETY: ketiga alamatnya hidup selama ditulis. Bila gagal, skalanya dianggap 100%.
-    unsafe {
-        let monitor = MonitorFromRect(&screen, MONITOR_DEFAULTTOPRIMARY);
-        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return None;
-        }
-        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical);
-    }
+    // SAFETY: `screen` hidup selama dibaca.
+    let monitor = unsafe { MonitorFromRect(&screen, MONITOR_DEFAULTTOPRIMARY) };
+    let (work, dpi) = window::workspace(monitor).ok()?;
     let usual = outer(WINDOW, dpi);
     let smallest = outer(SMALLEST, dpi);
-    Some(fit(info.rcWork, lowest, usual, smallest.1))
+    Some(fit(work, lowest, usual, smallest.1))
 }
 
 /// Jendela seukuran `size` di tengah `work`, diturunkan sampai `top`. Dipendekkan sampai
@@ -553,15 +473,5 @@ mod tests {
         assert_eq!(at(400, (720, 520)), (400, 920), "diturunkan");
         assert_eq!(at(600, (720, 520)), (600, 1040), "dipendekkan");
         assert_eq!(at(900, (720, 520)), (700, 1040), "paling pendek");
-    }
-
-    #[test]
-    fn mouse_positions_left_of_the_main_screen_are_negative() {
-        assert_eq!(corner(LPARAM(0x0010_fff0)), (-16, 16));
-    }
-
-    #[test]
-    fn colors_survive_the_windows_dialog_format() {
-        assert_eq!(native(Color(1, 2, 3)).0, 0x0003_0201);
     }
 }

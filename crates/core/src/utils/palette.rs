@@ -1,7 +1,14 @@
-//! Warna jendela pengaturan, yang mengikuti mode terang atau gelap dan warna aksen Windows.
+//! Warna jendela pengaturan dan popup, yang mengikuti mode terang atau gelap dan warna aksen sistem.
 
+use crate::settings::Color;
 use crate::utils::drawing::Paint;
-use crate::utils::theme::Theme;
+
+/// Warna yang dipilih pengguna di pengaturan sistemnya.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Theme {
+    pub dark: bool,
+    pub accent: Color,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -57,7 +64,6 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Color;
 
     #[test]
     fn text_stays_readable_on_any_accent() {

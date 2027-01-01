@@ -4,7 +4,7 @@ mod autostart;
 mod tray;
 
 use autostart::Autostart;
-use tray::{Choice, Tray};
+use tray::Tray;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
@@ -13,16 +13,18 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use notch_tail_core::app::menu::{self, Choice};
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Owned, Result, init_sta, w};
 
+use crate::components::popup::{Place, Popup};
 use crate::features::music::{self, Command, Playback};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
@@ -43,7 +45,6 @@ const OFFSET_STEP_MS: i64 = 100;
 pub struct App {
     /// Diberikan ke jendela yang dibuat belakangan, supaya pesannya sampai ke sini.
     me: Rc<OnceCell<Weak<Self>>>,
-    window: HWND,
     tray: Tray,
     autostart: Autostart,
     notch: RefCell<Notch>,
@@ -60,8 +61,11 @@ pub struct App {
     screens_changed: Cell<bool>,
     /// Kesalahan terakhir yang sudah ditulis, supaya tidak ditulis tiap tick.
     failed: Cell<bool>,
-    menu_open: Cell<bool>,
-    /// Windows sedang menjalankan menu, dialog, atau pemindahan jendela, jadi `listen` berhenti.
+    /// Menu atau pertanyaan, sejak pertama kali dibuka.
+    popup: OnceCell<Popup<Choice>>,
+    /// ID lagu yang lirik hasil editnya akan dibuang, selama pengguna belum menjawab.
+    discarding: RefCell<Option<String>>,
+    /// Windows sedang menjalankan pemindahan jendela, jadi `listen` berhenti.
     waiting: Cell<bool>,
     updater: Updater,
     quiet: RefCell<Quiet>,
@@ -119,7 +123,6 @@ impl App {
         let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
         let app = Rc::new(Self {
             me: Rc::clone(&me),
-            window,
             tray: Tray::new(window),
             autostart: Autostart::new(),
             notch: RefCell::new(Notch::new(panel)?),
@@ -131,7 +134,8 @@ impl App {
             commands,
             screens_changed: Cell::new(true),
             failed: Cell::default(),
-            menu_open: Cell::default(),
+            popup: OnceCell::new(),
+            discarding: RefCell::default(),
             waiting: Cell::default(),
             updater,
             quiet: RefCell::default(),
@@ -161,9 +165,16 @@ impl App {
             if let Some(preferences) = preferences {
                 preferences.draw(started);
             }
+            let popup = self.popup.get();
+            let popup = popup.filter(|popup| popup.is_moving(started));
+            if let Some(popup) = popup {
+                popup.draw(started);
+            }
             let next = self.notch.borrow().next_frame(started);
             let wait = match next {
-                _ if preferences.is_some() && next != Some(Duration::ZERO) => Some(1),
+                _ if (preferences.is_some() || popup.is_some()) && next != Some(Duration::ZERO) => {
+                    Some(1)
+                }
                 Some(Duration::ZERO) => None,
                 Some(wait) => Some(wait.as_millis() as u32 + 1),
                 None => Some(INFINITE),
@@ -188,18 +199,14 @@ impl App {
         (preferences.is_open() && preferences.is_moving(now)).then_some(preferences)
     }
 
-    /// Menjalankan yang tidak selesai sebelum pengguna memilih. Sementara itu notch digambar di `tick`.
-    fn wait<T>(&self, run: impl FnOnce() -> T) -> T {
-        let waited = self.waiting.replace(true);
-        let result = run();
-        self.waiting.set(waited);
-        result
-    }
-
     /// `None` berarti pesannya diteruskan ke Windows.
     fn receive(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match message {
             WM_TIMER if wparam.0 == TICK => self.tick(),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN if self.open_popup_now().is_some() => {
+                // Notch tidak mengambil fokus, jadi popup-nya tidak tertutup sendiri.
+                self.open_popup_now().into_iter().for_each(Popup::close);
+            }
             WM_LBUTTONDOWN => {
                 self.notch.borrow_mut().press();
                 self.tick();
@@ -286,13 +293,6 @@ impl App {
         match request {
             Request::Change(change) => self.change(change),
             Request::Login(on) => self.open_at_login(on),
-            Request::Color(color, set) => {
-                let preferences = self.preferences.get();
-                let chosen = self.wait(|| preferences?.ask_color(color));
-                if let Some(chosen) = chosen {
-                    self.change(|settings| set(settings, chosen));
-                }
-            }
             Request::Visit(address) => {
                 let address = HSTRING::from(address);
                 // SAFETY: alamatnya ada sampai fungsinya selesai.
@@ -327,8 +327,16 @@ impl App {
 
     fn tick(&self) {
         let now = Instant::now();
+        if let Some(popup) = self.open_popup_now() {
+            popup.watch();
+        }
+        let popup = self.open_popup_now();
+        if let Some(popup) = popup {
+            popup.refresh(self.popup_items());
+        }
         let preferences = self.preferences.get();
         let mut notch = self.notch.borrow_mut();
+        notch.menu_open = popup.is_some();
         notch.preview = preferences.and_then(Preferences::preview);
         let settings = self.settings.borrow();
         let mut update = || {
@@ -346,7 +354,7 @@ impl App {
             }
         }
         let configuring = preferences.is_some_and(Preferences::is_open);
-        let open = notch.is_open() || self.menu_open.get() || configuring;
+        let open = notch.is_open() || popup.is_some() || configuring;
         if self.waiting.get() {
             if notch.next_frame(now) == Some(Duration::ZERO) {
                 notch.draw(now);
@@ -389,32 +397,68 @@ impl App {
         }
     }
 
-    fn open_menu(&self, place: (i32, i32)) {
-        // Ikon tray masih bisa diklik selama menunya terbuka.
-        if self.menu_open.replace(true) {
-            return;
-        }
-        let items = {
-            let settings = self.settings.borrow();
-            let state = self.sync.lock().unwrap();
-            tray::items(tray::Facts {
-                settings: &settings,
-                status: state.status(settings.language.strings()),
-                has_song: state.playback().is_some(),
-                opens_at_login: self.autostart.is_on(),
-                update: &self.updater.status(),
-                updatable: Version::current().is_some(),
-            })
+    fn open_menu(&self, (x, y): (i32, i32)) {
+        self.discarding.take();
+        self.open_popup(Place::Corner(x, y));
+    }
+
+    fn open_popup(&self, place: Place) {
+        let popup = match self.popup.get() {
+            Some(popup) => popup,
+            None => {
+                let receiver = Rc::clone(&self.me);
+                let created = Popup::new(Box::new(move |message, wparam, lparam| {
+                    let app = receiver.get()?.upgrade()?;
+                    app.receive_popup(message, wparam, lparam)
+                }));
+                match created {
+                    Ok(created) => self.popup.get_or_init(|| created),
+                    Err(error) => {
+                        eprintln!("popup gagal dibuat: {error}");
+                        return;
+                    }
+                }
+            }
         };
-        self.notch.borrow_mut().menu_open = true;
-        let choice = self.wait(|| tray::ask(self.window, place, &items));
-        self.notch.borrow_mut().menu_open = false;
-        self.menu_open.set(false);
-        match choice {
-            Ok(Some(choice)) => self.choose(choice),
-            Ok(None) => {}
-            Err(error) => eprintln!("menu gagal dibuka: {error}"),
+        if let Err(error) = popup.open(self.popup_items(), place) {
+            eprintln!("popup gagal dibuka: {error}");
         }
+        self.tick();
+    }
+
+    /// Pertanyaan yang belum dijawab, atau menunya.
+    fn popup_items(&self) -> Vec<menu::Item> {
+        let settings = self.settings.borrow();
+        let text = settings.language.strings();
+        if self.discarding.borrow().is_some() {
+            return menu::discard_question(text);
+        }
+        let state = self.sync.lock().unwrap();
+        menu::items(menu::Facts {
+            settings: &settings,
+            status: state.status(text),
+            has_song: state.playback().is_some(),
+            overlay: None,
+            editable: false,
+            opens_at_login: self.autostart.is_on(),
+            update: &self.updater.status(),
+            updatable: Version::current().is_some(),
+        })
+    }
+
+    /// Popup, bila sedang terbuka.
+    fn open_popup_now(&self) -> Option<&Popup<Choice>> {
+        self.popup.get().filter(|popup| popup.is_open())
+    }
+
+    /// Pesan untuk popup. Hasilnya sama seperti `receive`.
+    fn receive_popup(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let (result, choice) = self.popup.get()?.receive(message, wparam, lparam);
+        if let Some(choice) = choice {
+            self.choose(choice);
+            self.tick();
+        }
+        result
     }
 
     fn choose(&self, choice: Choice) {
@@ -426,6 +470,13 @@ impl App {
             Choice::Sooner => self.change(|settings| settings.offset_ms += OFFSET_STEP_MS),
             Choice::Later => self.change(|settings| settings.offset_ms -= OFFSET_STEP_MS),
             Choice::Refetch => self.refetch(),
+            Choice::Discard => {
+                if let Some(track_id) = self.discarding.take() {
+                    self.fetch_again(&track_id);
+                }
+            }
+            // Belum ada di menu Windows.
+            Choice::Overlay | Choice::Edit => {}
             Choice::Settings => self.open_settings(),
             Choice::Language(language) => self.change(|settings| settings.language = language),
             Choice::OpenAtLogin => self.open_at_login(!self.autostart.is_on()),
@@ -457,33 +508,39 @@ impl App {
         self.tick();
     }
 
-    /// Mencari lagi lirik lagu ini, tanpa memakai yang sudah disimpan.
+    /// Mencari lagi lirik lagu ini. Hasil edit pengguna tidak dibuang tanpa bertanya dulu.
     fn refetch(&self) {
-        let id = |state: &sync::State| state.playback().map(|song| song.track.id.clone());
-        let Some(track_id) = id(&self.sync.lock().unwrap()) else {
+        let song = self.sync.lock().unwrap().playback().cloned();
+        let Some(track_id) = song.map(|song| song.track.id) else {
             return;
         };
         let saved = lrc::saved(&self.cache_dir, &track_id);
         let was_edited = saved.is_some_and(|lrc| lrc::origin(&lrc).is_none());
-        if was_edited && !self.may_discard_lyrics() {
+        if !was_edited {
+            self.fetch_again(&track_id);
             return;
         }
-        if let Err(error) = lrc::forget(&self.cache_dir, &track_id) {
+        self.discarding.replace(Some(track_id));
+        let lowest = self.notch.borrow().lowest();
+        let (x, y) = lowest.map_or_else(cursor, |(screen, lowest)| {
+            ((screen.left + screen.right) / 2, lowest)
+        });
+        self.open_popup(Place::Top(x, y));
+    }
+
+    /// Mencari lirik tanpa memakai yang sudah disimpan.
+    fn fetch_again(&self, track_id: &str) {
+        if let Err(error) = lrc::forget(&self.cache_dir, track_id) {
             eprintln!("gagal menghapus lirik: {error}");
         }
         let mut state = self.sync.lock().unwrap();
-        // Lagunya bisa berganti selama peringatannya terbuka.
-        if id(&state) == Some(track_id) {
+        // Lagunya bisa berganti selama pertanyaannya terbuka.
+        if state
+            .playback()
+            .is_some_and(|song| song.track.id == track_id)
+        {
             state.reload();
         }
-    }
-
-    fn may_discard_lyrics(&self) -> bool {
-        let text = self.settings.borrow().language.strings();
-        let [warning, title] = [text.refetch_warning, text.refetch_title].map(HSTRING::from);
-        let style = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND;
-        // SAFETY: kedua teksnya ada sampai dialognya ditutup.
-        unsafe { MessageBoxW(Some(self.window), &warning, &title, style) == IDOK }
     }
 
     fn control(&self, control: Control) {

@@ -31,11 +31,8 @@ pub struct Strings {
     pub edit_lyrics: &'static str,
     pub refetch_lyrics: &'static str,
     pub settings: &'static str,
-    /// Hanya di tray Windows. Di macOS pilihannya ada di jendela pengaturan, dengan teks `login`.
     pub open_at_login: &'static str,
     pub update: Update,
-    pub quit: &'static str,
-    /// Pengganti `quit` di tray Windows.
     pub close_app: &'static str,
 
     // Jendela pengaturan.

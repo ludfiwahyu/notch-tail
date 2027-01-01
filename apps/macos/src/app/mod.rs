@@ -615,9 +615,13 @@ define_class!(
 
         #[unsafe(method(chooseLanguage:))]
         fn choose_language(&self, popup: &NSPopUpButton) {
-            let language = Language::ALL[popup.indexOfSelectedItem() as usize];
-            self.update(|settings| settings.language = language);
-            self.refill_preferences();
+            self.set_language(popup.indexOfSelectedItem());
+        }
+
+        // `tag` adalah letaknya di `Language::ALL`.
+        #[unsafe(method(useLanguage:))]
+        fn use_language(&self, item: &NSMenuItem) {
+            self.set_language(item.tag());
         }
     }
 
@@ -831,6 +835,11 @@ impl Controller {
             settings.save(&ivars.settings_path);
         }
         self.apply_settings();
+    }
+
+    fn set_language(&self, index: isize) {
+        self.update(|settings| settings.language = Language::ALL[index as usize]);
+        self.refill_preferences();
     }
 
     fn apply_settings(&self) {

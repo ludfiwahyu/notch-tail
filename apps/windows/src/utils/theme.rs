@@ -1,4 +1,6 @@
-//! Warna yang dipilih pengguna di pengaturan Windows.
+//! Mode gelap dan warna aksen yang dipilih pengguna di pengaturan Windows.
+
+pub use notch_tail_core::utils::palette::Theme;
 
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -9,23 +11,15 @@ use crate::settings::Color;
 /// Aksen bawaan Windows.
 const ACCENT: Color = Color(0, 120, 212);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Theme {
-    pub dark: bool,
-    pub accent: Color,
-}
-
-impl Theme {
-    pub fn read() -> Self {
-        let light = number(
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("AppsUseLightTheme"),
-        );
-        let accent = number(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor"));
-        Self {
-            dark: light == Some(0),
-            accent: accent.map_or(ACCENT, color),
-        }
+pub fn read() -> Theme {
+    let light = number(
+        w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+        w!("AppsUseLightTheme"),
+    );
+    let accent = number(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor"));
+    Theme {
+        dark: light == Some(0),
+        accent: accent.map_or(ACCENT, color),
     }
 }
 

@@ -34,7 +34,6 @@ pub const ENGLISH: Strings = Strings {
         restart: "Reopen with the New Version",
         failed: "Update failed",
     },
-    quit: "Quit",
     close_app: "Close Notch Tail",
 
     settings_title: "Notch Tail Settings",

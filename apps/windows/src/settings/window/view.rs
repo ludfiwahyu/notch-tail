@@ -3,21 +3,22 @@
 
 use std::time::{Duration, Instant};
 
+use notch_tail_core::components::picker::{self, Outcome, Picker};
 use notch_tail_core::notch::geometry::{Point, Rect, Size};
 use notch_tail_core::strings::Strings;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::core::Result;
 
-use super::form::{Control, Page, Set, TEXT, Tools, Touch, slider_value, snapped};
+use super::form::{Control, Page, TEXT, Tools, Touch, slider_value, snapped};
 use super::list::{List, Released};
-use super::palette::Palette;
 use super::sections::{self, Facts, Section};
 use crate::components::button::icons;
-use crate::settings::{Color, Preview, Settings};
+use crate::components::{card, key};
+use crate::settings::{Preview, Settings};
 use crate::utils::animation::{Animated, Curve};
 use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
-use crate::utils::theme::Theme;
+use crate::utils::palette::{Palette, Theme};
 
 const MARGIN: f64 = 24.0;
 const SIDEBAR_WIDTH: f64 = 180.0;
@@ -33,6 +34,9 @@ const CLOSE_RED: Paint = Paint::new([0.77, 0.17, 0.11], 1.0);
 /// Tempat batang gulir di tepi kanan, dan tebal batangnya.
 const SCROLLER: f64 = 12.0;
 const SCROLLER_THICKNESS: f64 = 5.0;
+/// Jarak pemilih warna dari kontrolnya, dan dari tepi jendela.
+const POPUP_GAP: f64 = 6.0;
+const POPUP_MARGIN: f64 = 8.0;
 /// Jarak gulir untuk satu panah keyboard.
 const LINE: f64 = 40.0;
 
@@ -47,8 +51,6 @@ pub enum Request {
     Change(Box<dyn FnOnce(&mut Settings)>),
     /// Membuka aplikasi saat login.
     Login(bool),
-    /// Memilih warna, mulai dari warna sekarang.
-    Color(Color, Set<Color>),
     Visit(&'static str),
     Close,
 }
@@ -69,6 +71,20 @@ enum Focus {
     Control(usize),
 }
 
+/// Pemilih warna yang sedang terbuka.
+struct Palettes {
+    /// Baris pemilik warnanya.
+    row: usize,
+    picker: Picker,
+    area: Rect,
+}
+
+impl Palettes {
+    fn local(&self, point: Point) -> Point {
+        Point::new(point.x - self.area.x, point.y - self.area.y)
+    }
+}
+
 pub struct View {
     writer: Writer,
     palette: Palette,
@@ -87,6 +103,7 @@ pub struct View {
     /// Fokusnya hanya terlihat selama pengguna memakai keyboard.
     shows_focus: bool,
     list: Option<List>,
+    colors: Option<Palettes>,
     /// Saklar yang baru diubah, dan letak kenopnya.
     sliding: Option<(usize, Animated<f64>)>,
     preview: Option<Preview>,
@@ -109,6 +126,7 @@ impl View {
             focus: Focus::Sidebar,
             shows_focus: false,
             list: None,
+            colors: None,
             sliding: None,
             preview: None,
         })
@@ -123,7 +141,7 @@ impl View {
             return Ok(());
         }
         (self.size, self.pixels) = (size, pixels);
-        self.list = None;
+        self.close_popups();
         self.arrange(now)
     }
 
@@ -148,9 +166,20 @@ impl View {
 
     /// Jendelanya kehilangan mouse dan keyboard.
     pub fn release_all(&mut self) {
-        self.list = None;
+        self.close_popups();
         self.held = None;
         self.mouse = None;
+    }
+
+    fn close_popups(&mut self) {
+        self.list = None;
+        self.colors = None;
+    }
+
+    /// Daerah daftar pilihan atau pemilih warna yang sedang terbuka.
+    fn popup_area(&self) -> Option<Rect> {
+        let list = self.list.as_ref().map(|list| list.area);
+        list.or_else(|| self.colors.as_ref().map(|colors| colors.area))
     }
 
     /// Menyamakan isinya dengan pengaturan.
@@ -301,16 +330,15 @@ impl View {
 
     /// Menyeret titik ini memindahkan jendelanya.
     pub fn is_title_bar(&self, point: Point, now: Instant) -> bool {
-        let covered = self.list.as_ref();
         point.y < TITLE_BAR
             && self.target_at(point, now).is_none()
-            && !covered.is_some_and(|list| list.area.contains(point))
+            && !self.popup_area().is_some_and(|area| area.contains(point))
     }
 
     /// Kursor berada di atas tautan.
     pub fn is_over_link(&self, now: Instant) -> bool {
         let target = self.mouse.and_then(|mouse| self.target_at(mouse, now));
-        let Some(Target::Control(index)) = target.filter(|_| self.list.is_none()) else {
+        let Some(Target::Control(index)) = target.filter(|_| self.popup_area().is_none()) else {
             return false;
         };
         matches!(self.page.rows[index].row.control, Control::Link(_))
@@ -321,12 +349,12 @@ impl View {
     pub fn press(&mut self, point: Point, now: Instant) -> Result<Option<Request>> {
         self.mouse = Some(point);
         self.shows_focus = false;
-        if let Some(list) = &self.list {
-            // Klik di luar daftarnya hanya menutupnya.
-            if !list.area.contains(point) {
-                self.list = None;
+        if let Some(area) = self.popup_area() {
+            // Klik di luar daftar atau pemilihnya hanya menutupnya.
+            if !area.contains(point) {
+                self.close_popups();
             }
-            return Ok(None);
+            return Ok(self.pick_color(|picker, local| picker.press(local), point));
         }
         self.held = self.target_at(point, now);
         match self.held {
@@ -352,7 +380,22 @@ impl View {
             list.moved(point);
             return None;
         }
+        if self.colors.is_some() {
+            return self.pick_color(Picker::moved, point);
+        }
         self.drag(point, now)
+    }
+
+    /// Mouse di pemilih warna.
+    fn pick_color(
+        &mut self,
+        act: impl FnOnce(&mut Picker, Point) -> Outcome,
+        point: Point,
+    ) -> Option<Request> {
+        let colors = self.colors.as_mut()?;
+        let local = colors.local(point);
+        let outcome = act(&mut colors.picker, local);
+        self.change_color(outcome)
     }
 
     pub fn left(&mut self) {
@@ -370,6 +413,10 @@ impl View {
                 }
                 Released::Chooses(index) => self.choose(row, index),
             };
+        }
+        if let Some(colors) = &mut self.colors {
+            colors.picker.release();
+            return None;
         }
         let held = self.held.take()?;
         if self.target_at(point, now) != Some(held) {
@@ -413,6 +460,9 @@ impl View {
             }
             return;
         }
+        if self.colors.is_some() {
+            return;
+        }
         // Trackpad mengirim banyak geseran kecil, yang sudah halus dengan sendirinya.
         let curve = SCROLLING.when(change.abs() >= LINE);
         self.scroll_to(self.scroll.target() + change, curve, now);
@@ -428,6 +478,10 @@ impl View {
     // Keyboard.
 
     pub fn key(&mut self, key: VIRTUAL_KEY, shift: bool, now: Instant) -> Result<Option<Request>> {
+        if let Some(colors) = &mut self.colors {
+            let outcome = self::key(key, shift).map(|key| colors.picker.key(key));
+            return Ok(outcome.and_then(|outcome| self.change_color(outcome)));
+        }
         if let Some(list) = &mut self.list {
             match key {
                 VK_UP => list.step(-1),
@@ -469,14 +523,24 @@ impl View {
         Ok(None)
     }
 
-    /// Huruf yang diketik saat daftar pilihan terbuka.
-    pub fn letter(&mut self, letter: char, now: Instant) {
+    /// Huruf yang diketik saat daftar pilihan atau pemilih warna terbuka.
+    pub fn letter(&mut self, letter: char, now: Instant) -> Option<Request> {
+        if self.colors.is_some() {
+            return self.write(letter.encode_utf8(&mut [0; 4]));
+        }
         if let Some(list) = self.list.as_mut().filter(|_| !letter.is_control()) {
             // Di luar sebuah nama, spasi sudah memilih lewat `key`.
             if letter != ' ' || list.is_typing(now) {
                 list.find(letter, now);
             }
         }
+        None
+    }
+
+    /// Kode warna yang diketik atau ditempel.
+    pub fn write(&mut self, text: &str) -> Option<Request> {
+        let outcome = self.colors.as_mut()?.picker.write(text);
+        self.change_color(outcome)
     }
 
     fn sidebar_key(&mut self, key: VIRTUAL_KEY, now: Instant) -> Result<Option<Request>> {
@@ -575,6 +639,55 @@ impl View {
         self.list = Some(List::new(index, choices, control, self.size, pressed_at));
     }
 
+    /// Di bawah kontrolnya, atau di atasnya bila tidak muat.
+    fn open_colors(&mut self, row: usize, now: Instant) {
+        let placed = &self.page.rows[row];
+        let Control::Color(color, _) = placed.row.control else {
+            return;
+        };
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = placed.control;
+        let y = y + self.page_top(now);
+        let lowest = self.size.height - POPUP_MARGIN - picker::SIZE.height;
+        let below = y + height + POPUP_GAP;
+        let top = if below <= lowest {
+            below
+        } else {
+            y - POPUP_GAP - picker::SIZE.height
+        };
+        let area = Rect::new(
+            x + width - picker::SIZE.width,
+            top.clamp(POPUP_MARGIN, lowest),
+            picker::SIZE.width,
+            picker::SIZE.height,
+        );
+        self.colors = Some(Palettes {
+            row,
+            picker: Picker::new(color),
+            area,
+        });
+    }
+
+    fn change_color(&mut self, outcome: Outcome) -> Option<Request> {
+        let row = self.colors.as_ref()?.row;
+        if outcome.closes {
+            self.colors = None;
+        }
+        let color = outcome.color?;
+        let Control::Color(_, set) = &self.page.rows.get(row)?.row.control else {
+            return None;
+        };
+        let set = set.clone();
+        self.show_result(row);
+        Some(Request::Change(Box::new(move |settings| {
+            set(settings, color);
+        })))
+    }
+
     /// Memilih satu isi popup di baris itu.
     fn choose(&mut self, row: usize, index: usize) -> Option<Request> {
         self.list = None;
@@ -609,10 +722,14 @@ impl View {
                 Request::Change(Box::new(move |settings| set(settings, on)))
             }
             Control::Login(on) => Request::Login(!on),
-            Control::Color(color, set) => Request::Color(*color, set.clone()),
             Control::Link(address) => Request::Visit(address),
             Control::Popup { .. } => {
                 self.open_list(index, None, now);
+                return None;
+            }
+            Control::Color(..) => {
+                self.open_colors(index, now);
+                self.show_result(index);
                 return None;
             }
             Control::Slider { .. } | Control::Fact(_) | Control::Hint | Control::Icon => {
@@ -656,7 +773,7 @@ impl View {
         canvas.write(&title, Point::new(SIDEBAR_WIDTH + MARGIN, y), palette.label);
 
         let target = self.mouse.and_then(|mouse| self.target_at(mouse, now));
-        let target = target.filter(|_| self.list.is_none());
+        let target = target.filter(|_| self.popup_area().is_none());
         let viewport = self.viewport();
         canvas.within(viewport, |canvas| {
             let origin = Point::new(0.0, self.page_top(now));
@@ -709,6 +826,11 @@ impl View {
         if let Some(list) = &self.list {
             list.draw(tools)?;
         }
+        if let Some(Palettes { picker, area, .. }) = &self.colors {
+            card::shadow(canvas, *area, 1.0)?;
+            card::fill(canvas, palette, *area);
+            picker.draw(&tools.brush(), palette, Point::new(area.x, area.y));
+        }
         Ok(())
     }
 
@@ -740,7 +862,7 @@ impl View {
                 canvas.rounded(row, radius, palette.accent);
                 palette.on_accent
             } else {
-                if hovered == Some(Target::Section(section)) && self.list.is_none() {
+                if hovered == Some(Target::Section(section)) && self.popup_area().is_none() {
                     canvas.rounded(row, radius, palette.hovered);
                 }
                 palette.label
@@ -770,6 +892,10 @@ impl View {
 impl View {
     pub fn section(&self) -> Section {
         self.section
+    }
+
+    pub fn colors_area(&self) -> Option<Rect> {
+        self.colors.as_ref().map(|colors| colors.area)
     }
 
     pub fn know(&mut self, facts: Facts) {

@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use notch_tail_core::notch::geometry::{Point, Rect, Size};
 use windows::core::Result;
 
-use super::form::{CORNER_RADIUS, Item, TEXT_SIZE, Tools};
+use super::form::{Item, TEXT_SIZE, Tools};
 use crate::components::button::icons;
-use crate::utils::drawing::{BLACK, Font};
+use crate::components::card::{self, CORNER_RADIUS};
+use crate::utils::drawing::Font;
 
 const ROW: f64 = 26.0;
 const HEADING: f64 = 24.0;
@@ -19,7 +20,6 @@ const CHECK_WIDTH: f64 = 24.0;
 /// Jarak paling dekat ke tepi jendela.
 const MARGIN: f64 = 8.0;
 const HEADING_FONT: Font = Font::Bold(11.0);
-const SHADOW_RADIUS: f64 = 8.0;
 /// Kursor yang bergeser lebih dekat dari ini dianggap diam.
 const STILL: f64 = 4.0;
 /// Huruf yang diketik setelah diam selama ini memulai pencarian baru.
@@ -189,12 +189,8 @@ impl List {
             ..
         } = tools;
         let area = self.area;
-        let shadow = canvas.blurred(BLACK.faded(0.45), SHADOW_RADIUS, |canvas| {
-            canvas.rounded(area, CORNER_RADIUS, BLACK);
-        })?;
-        canvas.image(&shadow);
-        canvas.rounded(area, CORNER_RADIUS, palette.list);
-        canvas.bordered(area, CORNER_RADIUS, 1.0, palette.line);
+        card::shadow(canvas, area, 1.0)?;
+        card::fill(canvas, palette, area);
         let inside = Rect::new(area.x, area.y + 1.0, area.width, area.height - 2.0);
         canvas.within(inside, |canvas| {
             for (index, (item, top)) in self.items.iter().zip(&self.tops).enumerate() {

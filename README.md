@@ -31,7 +31,7 @@ Setiap perubahan kode di branch `main` menjadi release baru. Aplikasi mengecekny
 2. Aplikasi dibuka ulang setelah satu menit tanpa lagu, tanpa notch yang terbuka, dan tanpa jendela pengaturan.
 3. Setelah versi baru berjalan, versi lama di komputer dihapus.
 
-Matikan di **Pengaturan > Tentang**. Di Windows bisa juga lewat **Perbarui Otomatis** di menu tray. **Cek Pembaruan** di menu tetap bisa dipakai. Di GitHub hanya release terbaru yang disimpan. Tag setiap versi tetap ada, jadi versi lama bisa dibangun ulang dari kodenya.
+Matikan di **Pengaturan > Tentang**, atau lewat **Perbarui Otomatis** di menu. **Cek Pembaruan** di menu tetap bisa dipakai. Di GitHub hanya release terbaru yang disimpan. Tag setiap versi tetap ada, jadi versi lama bisa dibangun ulang dari kodenya.
 
 ## Windows
 
@@ -39,7 +39,7 @@ Aplikasi tidak muncul di taskbar. Kendalinya ada di notch dan di ikon tray.
 
 - **Notch tertutup** menampilkan sampul, visualizer, dan lirik selama lagu diputar. Semuanya hilang setelah lagu dijeda 3 detik.
 - **Notch terbuka** setelah kursor didiamkan 0,3 detik di notch, atau setelah diklik.
-- **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan.
+- **Menu** terbuka dari ikon tray atau klik kanan di notch: lirik, pinyin, offset, ambil ulang lirik, bahasa, buka saat login, dan pembaruan. Bisa juga dipakai dengan tombol panah, Enter, dan Esc.
 - **Tutup Notch Tail** di baris terakhir menu itu menutup aplikasinya.
 - **Ikon tray** awalnya disembunyikan Windows di balik panah **^** di taskbar. Seret ikonnya ke taskbar supaya selalu tampil.
 - **Pengaturan** terbuka dari tombol gerigi di notch yang terbuka, atau dari menu.
@@ -89,8 +89,9 @@ Aplikasi tidak muncul di Dock. Kendalinya ada di notch dan di ikon daftar lagu d
 - **Lirik di Notch Tertutup**, **Lirik Melayang**, dan **Pinyin** untuk menyalakan atau mematikannya.
 - **Offset Lirik** bila lirik terlambat atau terlalu cepat.
 - **Edit Lirik…** dan **Ambil Ulang Lirik** untuk lagu yang sedang diputar. Keduanya juga ada di menu klik kanan notch.
-- **Cek Pembaruan**, hanya di aplikasi yang diunduh dari release.
-- **Pengaturan…** untuk semua yang lain.
+- **Pengaturan…**, **Bahasa aplikasi**, dan **Buka Saat Login**.
+- **Perbarui Otomatis** dan **Cek Pembaruan**. Cek Pembaruan hanya aktif di aplikasi yang diunduh dari release.
+- **Tutup Notch Tail** di baris terakhir.
 
 Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tampil di layar utama. Layar lain bisa dipilih di Pengaturan. Selama pemutar musiknya memenuhi layar, notch hanya sebesar notch aslinya. Gerakan berpegas mati selama **Reduce Motion** di System Settings menyala.
 
@@ -185,7 +186,7 @@ Hasilnya `target/release/notch-tail.exe`.
 apps/macos/package/bundle.sh
 ```
 
-Hasilnya `target/Notch Tail.app`. Tutup dulu aplikasi yang masih berjalan lewat menu **Keluar** sebelum membuka hasil build yang baru.
+Hasilnya `target/Notch Tail.app`. Tutup dulu aplikasi yang masih berjalan lewat menu **Tutup Notch Tail** sebelum membuka hasil build yang baru.
 
 Build lokal tidak punya nomor release, jadi tidak pernah memperbarui dirinya.
 
@@ -196,7 +197,7 @@ cargo test -p notch-tail-core -p notch-tail-windows
 cargo clippy -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
 ```
 
-Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Dua di antaranya, `save_pictures` dan `save_window`, menyimpan gambar notch dan jendela pengaturan Windows tanpa menampilkannya di layar.
+Tes yang membutuhkan pemutar musik, internet, atau keadaan lain di komputer tidak ikut dijalankan. Jalankan dengan menambahkan `-- --ignored --nocapture`. Tiga di antaranya, `save_pictures`, `save_popups`, dan `save_window`, menyimpan gambar notch, popup, dan jendela pengaturan Windows tanpa menampilkannya di layar.
 
 ## Struktur kode
 
@@ -211,19 +212,19 @@ Folder di dalam `src/` memakai nama yang sama di ketiganya. Kode lirik di Window
 
 | Folder | Di `crates/core/src/` | Di `apps/<platform>/src/` |
 | --- | --- | --- |
-| `app/` | | pengendali, menu atau tray |
+| `app/` | isi menu | pengendali, menu atau tray |
 | `notch/` | hitungan ukuran dan letak | jendela notch, gerakan, dan isinya |
 | `features/music/` | sinkronisasi lagu, YouTube Music | pembaca lagu, sampul, tampilan pemutar |
 | `features/lyrics/` | pencarian, LRC, pinyin, susunan baris | tampilan lirik |
 | `features/update/` | mengecek, mengunduh, menukar versi | memasang dan membuka ulang |
 | `settings/` | pengaturan semua platform | pengaturan khusus platform itu, dan jendelanya di `window/` |
 | `strings/` | teks Indonesia dan Inggris | |
-| `components/` | | tombol, slider, dan komponen lain |
-| `utils/` | alat bantu tanpa API platform | animasi dan alat gambar |
+| `components/` | lembar menu, pemilih warna, sakelar | tombol, slider, dan alat gambar untuk komponen `core` |
+| `utils/` | palet warna, animasi, tipe gambar | alat bantu dengan API platform |
 
 Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris pertama setiap file menjelaskan isinya.
 
-**Batasnya.** `core` tidak memakai `cfg(target_os)`, `objc2`, atau `windows`. Yang berbeda antar platform masuk sebagai trait: `Platform` dan `Player` untuk membaca lagu, serta `Installer` untuk memasang pembaruan.
+**Batasnya.** `core` tidak memakai `cfg(target_os)`, `objc2`, atau `windows`. Yang berbeda antar platform masuk sebagai trait: `Platform` dan `Player` untuk membaca lagu, `Installer` untuk memasang pembaruan, serta `Ruler` dan `Painter` untuk mengukur dan menggambar komponen bersama.
 
 **Alur kerjanya.** `features/music/sync.rs` di `core` berjalan di thread sendiri: membaca pemutar, lalu memuat sampul, lirik, dan artinya ke satu `State`. Setiap 50 milidetik pengendali di `app/mod.rs` membaca `State` itu bersama pengaturan, lalu meminta notch menyamakan tampilannya. Klik berjalan ke arah sebaliknya: tombol mengirim action ke pengendali, yang mengubah pengaturan atau mengirim perintah ke pemutar.
 
@@ -233,6 +234,7 @@ Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris
 | --- | --- |
 | Menambah pengaturan | `settings/mod.rs` di `core`, atau di aplikasinya bila hanya untuk satu platform. Dilanjutkan ke `settings/window/sections.rs` di setiap aplikasi, dan di macOS juga ke `settings/options.rs` |
 | Mengubah teks atau menambah bahasa | `crates/core/src/strings/`. Teks yang belum ada di salah satu bahasa membuat build gagal |
+| Menambah baris menu | `crates/core/src/app/menu.rs`, lalu kerjakan pilihannya di `app/mod.rs` setiap aplikasi |
 | Menambah sumber musik | Satu file di `features/music/sources/` |
 | Menambah layanan lirik | Satu file di `crates/core/src/features/lyrics/search/`, lalu daftarkan di `mod.rs`-nya |
 | Mengubah ukuran atau letak isi notch | `crates/core/src/notch/geometry/`, beserta tesnya di `tests.rs` |

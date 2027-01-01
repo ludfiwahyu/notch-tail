@@ -3,7 +3,7 @@
 use notch_tail_core::notch::geometry::Rect;
 use windows::core::Result;
 
-use crate::utils::drawing::{Canvas, Font, Paint, WHITE, Writer};
+use crate::utils::drawing::{Canvas, Paint, WHITE, Writer};
 
 pub const ICON_SIZE: f64 = 14.0;
 
@@ -74,7 +74,7 @@ impl<Action> Button<Action> {
             let radius = self.rect.height / 2.0;
             canvas.rounded(self.rect, radius, Paint::gray(0.7, 0.2));
         }
-        let icon = writer.line(self.icon.encode_utf8(&mut [0; 4]), Font::Icon(self.size))?;
+        let icon = writer.icon(self.icon, self.size)?;
         canvas.write_centered(&icon, self.rect, self.ink.paint());
         Ok(())
     }

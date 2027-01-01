@@ -6,7 +6,7 @@
 use std::mem::ManuallyDrop;
 
 use notch_tail_core::notch::geometry::{Point, Rect, Segment, Size};
-use notch_tail_core::settings::Color;
+pub use notch_tail_core::utils::drawing::{BLACK, Font, Limit, Paint, WHITE};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
@@ -24,96 +24,10 @@ const ICON_FAMILIES: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 /// Huruf yang ada di font Mandarin. Font Jepang dan Korea hanya punya bentuk tradisionalnya.
 const HAN: [char; 2] = ['们', '这'];
 
-/// Perbedaan terang yang membuat saklar, slider, dan tulisan terlihat di latarnya, menurut WCAG.
-const VISIBLE: f64 = 4.0;
-/// Banyaknya campuran yang dicoba untuk mencapainya.
-const MIXES: u32 = 20;
-
 /// Gamma dan kontras huruf. Lebih terang dari bawaan Windows, yang membuat goresan tipis di latar hitam
 /// hampir hilang.
 const GAMMA: f32 = 1.4;
 const CONTRAST: f32 = 1.0;
-
-/// Warna merah, hijau, biru, masing-masing 0 sampai 1, dan kepekatannya.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Paint {
-    pub color: [f64; 3],
-    pub alpha: f64,
-}
-
-pub const BLACK: Paint = Paint::gray(0.0, 1.0);
-pub const WHITE: Paint = Paint::gray(1.0, 1.0);
-
-impl Paint {
-    pub const fn gray(white: f64, alpha: f64) -> Self {
-        Self::new([white; 3], alpha)
-    }
-
-    pub const fn new(color: [f64; 3], alpha: f64) -> Self {
-        Self { color, alpha }
-    }
-
-    pub fn faded(self, opacity: f64) -> Self {
-        Self {
-            alpha: self.alpha * opacity,
-            ..self
-        }
-    }
-
-    /// Warna yang sama, dicampur putih atau hitam seperlunya sampai terlihat di `background`.
-    pub fn visible_on(self, background: Self) -> Self {
-        let back = background.luminance();
-        let contrast = |paint: Self| {
-            let light = paint.luminance();
-            (light.max(back) + 0.05) / (light.min(back) + 0.05)
-        };
-        // Di luminans ini kontrasnya sama terhadap putih dan hitam.
-        let end = if back < 0.18 { 1.0 } else { 0.0 };
-        let mixed = |step| {
-            let part = f64::from(step) / f64::from(MIXES);
-            let color = self.color.map(|value| value + (end - value) * part);
-            Self { color, ..self }
-        };
-        let mut mixes = (0..MIXES).map(mixed);
-        let found = mixes.find(|paint| contrast(*paint) >= VISIBLE);
-        found.unwrap_or_else(|| mixed(MIXES))
-    }
-
-    /// Terangnya bagi mata: 0 untuk hitam, 1 untuk putih.
-    fn luminance(self) -> f64 {
-        let [red, green, blue] = self.color.map(|value| {
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        0.2126 * red + 0.7152 * green + 0.0722 * blue
-    }
-
-    fn native(self) -> D2D1_COLOR_F {
-        let [r, g, b] = self.color.map(|value| value as f32);
-        let a = self.alpha as f32;
-        D2D1_COLOR_F { r, g, b, a }
-    }
-}
-
-impl From<Color> for Paint {
-    fn from(Color(red, green, blue): Color) -> Self {
-        Self::new(
-            [red, green, blue].map(|value| f64::from(value) / 255.0),
-            1.0,
-        )
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Font {
-    Regular(f64),
-    Bold(f64),
-    /// Isinya satu karakter dari font ikon.
-    Icon(f64),
-}
 
 /// Font yang terpasang di komputer ini.
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +73,15 @@ impl Writer {
     /// Teks yang dilipat bila lebih lebar dari `width`.
     pub fn wrapped(&self, text: &str, font: Font, width: f64) -> Result<Text> {
         self.compose(text, self.look(font), Limit::Wrap(width))
+    }
+
+    pub fn limited(&self, text: &str, font: Font, limit: Limit) -> Result<Text> {
+        self.compose(text, self.look(font), limit)
+    }
+
+    /// Satu karakter dari font ikon.
+    pub fn icon(&self, icon: char, size: f64) -> Result<Text> {
+        self.line(icon.encode_utf8(&mut [0; 4]), Font::Icon(size))
     }
 
     /// Satu baris dengan huruf pilihan pengguna.
@@ -269,14 +192,6 @@ struct Look {
     size: f64,
 }
 
-/// Yang dilakukan pada teks yang terlalu lebar.
-#[derive(Clone, Copy)]
-enum Limit {
-    Nothing,
-    Cut(f64),
-    Wrap(f64),
-}
-
 fn typed(typeface: &Typeface, size: f64) -> Look {
     Look {
         family: typeface.family.as_deref().unwrap_or(TEXT_FAMILY).into(),
@@ -361,7 +276,7 @@ impl Canvas {
             // ClearType butuh latar yang tidak tembus pandang.
             context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             context.SetTextRenderingParams(&smooth_text()?);
-            let brush = context.CreateSolidColorBrush(&BLACK.native(), None)?;
+            let brush = context.CreateSolidColorBrush(&native(BLACK), None)?;
             Ok(Self {
                 factory,
                 context,
@@ -407,7 +322,7 @@ impl Canvas {
 
     fn ink(&self, paint: Paint) -> &ID2D1SolidColorBrush {
         // SAFETY: kuasnya milik konteks ini.
-        unsafe { self.brush.SetColor(&paint.native()) };
+        unsafe { self.brush.SetColor(&native(paint)) };
         &self.brush
     }
 
@@ -649,18 +564,54 @@ impl Canvas {
         fades: (f64, f64),
         draw: impl FnOnce(&Self) -> Result<()>,
     ) -> Result<()> {
-        let stop = |position: f64, alpha| D2D1_GRADIENT_STOP {
-            position: position as f32,
-            color: BLACK.faded(alpha).native(),
+        let brush = self.line_of(
+            (start, end),
+            &[
+                (0.0, BLACK.faded(0.0)),
+                (fades.0, BLACK),
+                (1.0 - fades.1, BLACK),
+                (1.0, BLACK.faded(0.0)),
+            ],
+        )?;
+        self.layer(None, Some(brush.cast()?), 1.0, draw)
+    }
+
+    /// Persegi yang warnanya berubah dari `start` ke `end`, dengan jarak yang sama antar warna.
+    pub fn gradient(
+        &self,
+        rect: Rect,
+        radius: f64,
+        ends: (Point, Point),
+        paints: &[Paint],
+    ) -> Result<()> {
+        let last = paints.len().saturating_sub(1).max(1) as f64;
+        let stops: Vec<_> = paints
+            .iter()
+            .enumerate()
+            .map(|(index, paint)| (index as f64 / last, *paint))
+            .collect();
+        let brush = self.line_of(ends, &stops)?;
+        // SAFETY: kuasnya baru dibuat oleh konteks ini.
+        unsafe {
+            self.context
+                .FillRoundedRectangle(&corners(rect, radius), &brush);
+        }
+        Ok(())
+    }
+
+    /// Kuas yang berubah warna sepanjang garis `start` ke `end`. Letak setiap warnanya dari 0 sampai 1.
+    fn line_of(
+        &self,
+        (start, end): (Point, Point),
+        stops: &[(f64, Paint)],
+    ) -> Result<ID2D1LinearGradientBrush> {
+        let stop = |(position, paint): &(f64, Paint)| D2D1_GRADIENT_STOP {
+            position: *position as f32,
+            color: native(*paint),
         };
-        let stops = [
-            stop(0.0, 0.0),
-            stop(fades.0, 1.0),
-            stop(1.0 - fades.1, 1.0),
-            stop(1.0, 0.0),
-        ];
+        let stops: Vec<_> = stops.iter().map(stop).collect();
         // SAFETY: semua objeknya milik konteks ini.
-        let brush = unsafe {
+        unsafe {
             let context: &ID2D1RenderTarget = &self.context;
             let stops = context.CreateGradientStopCollection(
                 &stops,
@@ -671,9 +622,8 @@ impl Canvas {
                 startPoint: vector(start),
                 endPoint: vector(end),
             };
-            context.CreateLinearGradientBrush(&line, None, &stops)?
-        };
-        self.layer(None, Some(brush.cast()?), 1.0, draw)
+            context.CreateLinearGradientBrush(&line, None, &stops)
+        }
     }
 
     fn layer(
@@ -749,6 +699,12 @@ fn smooth_text() -> Result<IDWriteRenderingParams3> {
     }
 }
 
+fn native(paint: Paint) -> D2D1_COLOR_F {
+    let [r, g, b] = paint.color.map(|value| value as f32);
+    let a = paint.alpha as f32;
+    D2D1_COLOR_F { r, g, b, a }
+}
+
 fn base(origin: i32, pixels: f64) -> Matrix3x2 {
     let scale = pixels as f32;
     Matrix3x2::scale(scale, scale) * Matrix3x2::translation(origin as f32, 0.0)
@@ -785,24 +741,6 @@ mod tests {
     use crate::utils::surface::{Extent, Surface};
     use crate::utils::window::Window;
     use windows::Win32::UI::WindowsAndMessaging::{WS_EX_NOREDIRECTIONBITMAP, WS_POPUP};
-
-    #[test]
-    fn colors_change_only_when_they_would_be_hard_to_see() {
-        let brown = Paint::from(Color(79, 59, 53));
-        let [red, green, blue] = brown.visible_on(BLACK).color;
-        assert!(red > green && green > blue && blue > 0.3, "tetap cokelat");
-        assert_eq!(brown.visible_on(WHITE), brown);
-
-        let yellow = Paint::from(Color(255, 210, 60));
-        assert_eq!(yellow.visible_on(BLACK), yellow);
-        assert!(yellow.visible_on(WHITE).color[0] < 0.7);
-
-        // Warna yang sama dengan latarnya pun menjadi terlihat.
-        for background in [BLACK, WHITE] {
-            let [value, ..] = background.visible_on(background).color;
-            assert!((value - background.color[0]).abs() > 0.4);
-        }
-    }
 
     #[test]
     fn only_moving_text_stops_between_pixels() {

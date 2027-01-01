@@ -3,28 +3,29 @@
 
 use std::rc::Rc;
 
+use notch_tail_core::components::switch::{self, KNOB, knob};
 use notch_tail_core::notch::geometry::{Point, Rect};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::core::Result;
 
-use super::palette::Palette;
+use crate::components::brush::Brush;
 use crate::components::button::icons;
+use crate::components::card::CORNER_RADIUS;
 use crate::settings::{Color, Preview, Range, Settings, Typeface};
-use crate::utils::drawing::{Canvas, Font, Paint, Text, WHITE, Writer};
+use crate::utils::drawing::{Canvas, Font, Paint, Text, Writer};
+use crate::utils::palette::Palette;
 
 /// Lebar popup.
 pub const CONTROL_WIDTH: f64 = 200.0;
 const COLOR_WIDTH: f64 = 44.0;
 const SLIDER_WIDTH: f64 = 150.0;
 const VALUE_WIDTH: f64 = 44.0;
-const SWITCH: (f64, f64) = (36.0, 20.0);
 const ROW_HEIGHT: f64 = 36.0;
 pub const CONTROL_HEIGHT: f64 = 24.0;
 /// Jarak isi baris dari tepi kartunya, ke samping dan ke atas.
 const PADDING: (f64, f64) = (12.0, 8.0);
 const TITLE_GAP: f64 = 6.0;
 const GROUP_GAP: f64 = 20.0;
-pub const CORNER_RADIUS: f64 = 8.0;
 const CONTROL_RADIUS: f64 = 6.0;
 const APP_ICON: f64 = 72.0;
 
@@ -86,7 +87,7 @@ pub enum Control {
 impl Control {
     fn size(&self, text: Option<&Text>) -> (f64, f64) {
         match self {
-            Self::Switch(..) | Self::Login(_) => SWITCH,
+            Self::Switch(..) | Self::Login(_) => (switch::SIZE.width, switch::SIZE.height),
             Self::Popup { .. } => (CONTROL_WIDTH, CONTROL_HEIGHT),
             Self::Slider { .. } => (SLIDER_WIDTH + PADDING.1 + VALUE_WIDTH, CONTROL_HEIGHT),
             Self::Color(..) => (COLOR_WIDTH, CONTROL_HEIGHT),
@@ -309,8 +310,7 @@ impl Page {
     }
 }
 
-/// Garis tengah kenop slider dan saklar.
-const KNOB: f64 = 16.0;
+/// Tebal garis slider.
 const TRACK: f64 = 4.0;
 
 impl Placed {
@@ -332,15 +332,9 @@ impl Placed {
         let hovered = touch.hovered == Some(index);
         match &self.row.control {
             Control::Switch(on, _) | Control::Login(on) => {
-                let rest = if *on { 1.0 } else { 0.0 };
                 let sliding = touch.sliding.filter(|(moving, _)| *moving == index);
-                let position = sliding.map_or(rest, |(_, position)| position);
-                let radius = area.height / 2.0;
-                canvas.rounded(area, radius, palette.control);
-                canvas.rounded(area, radius, palette.accent.faded(position));
-                let gap = (area.height - KNOB) / 2.0;
-                let x = area.x + gap + position * (area.width - KNOB - 2.0 * gap);
-                knob(canvas, Point::new(x, area.y + gap));
+                let position = sliding.map_or(switch::rest(*on), |(_, position)| position);
+                switch::draw(&tools.brush(), palette, area, position);
             }
             Control::Popup {
                 items, selected, ..
@@ -370,7 +364,8 @@ impl Placed {
                     ..track
                 };
                 canvas.rounded(filled, TRACK / 2.0, palette.accent);
-                knob(canvas, Point::new(area.x + x, middle - KNOB / 2.0));
+                let at = Point::new(area.x + x, middle - KNOB / 2.0);
+                knob(&tools.brush(), at);
                 if let Some(text) = &self.value {
                     let x = area.x + area.width - text.size.width;
                     let y = middle - text.size.height / 2.0;
@@ -411,14 +406,6 @@ impl Placed {
     }
 }
 
-/// Kenop putih, dengan tepi gelap supaya terlihat di latar terang.
-fn knob(canvas: &Canvas, Point { x, y }: Point) {
-    let radius = KNOB / 2.0;
-    let edge = Rect::new(x - 0.5, y, KNOB + 1.0, KNOB + 1.0);
-    canvas.rounded(edge, radius + 0.5, Paint::gray(0.0, 0.18));
-    canvas.rounded(Rect::new(x, y, KNOB, KNOB), radius, WHITE);
-}
-
 /// Yang dipakai untuk menggambar seluruh jendela.
 #[derive(Clone, Copy)]
 pub struct Tools<'a> {
@@ -429,11 +416,16 @@ pub struct Tools<'a> {
 }
 
 impl Tools<'_> {
+    pub fn brush(&self) -> Brush<'_> {
+        Brush {
+            canvas: self.canvas,
+            writer: self.writer,
+        }
+    }
+
     /// Ikon setinggi `size` di tengah `area`.
     pub fn icon(&self, icon: char, size: f64, area: Rect, paint: Paint) -> Result<()> {
-        let icon = self
-            .writer
-            .line(icon.encode_utf8(&mut [0; 4]), Font::Icon(size))?;
+        let icon = self.writer.icon(icon, size)?;
         self.canvas.write_centered(&icon, area, paint);
         Ok(())
     }

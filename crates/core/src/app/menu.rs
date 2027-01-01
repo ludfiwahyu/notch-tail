@@ -1,0 +1,299 @@
+//! Isi menu di tray Windows dan di menu bar macOS, serta pertanyaan sebelum lirik hasil edit dibuang.
+//! Windows menggambarnya sendiri, macOS mengubahnya menjadi menu AppKit.
+
+use crate::components::painter::Icon;
+use crate::components::sheet;
+use crate::features::update::{self, Status};
+use crate::settings::{Language, Settings};
+use crate::strings::{LANGUAGE_NAMES, Strings};
+
+/// Yang dipilih pengguna.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    ClosedLyrics,
+    Overlay,
+    Pinyin,
+    Sooner,
+    Later,
+    Edit,
+    Refetch,
+    /// Lirik hasil edit boleh dibuang.
+    Discard,
+    Settings,
+    Language(Language),
+    OpenAtLogin,
+    AutoUpdate,
+    CheckUpdate,
+    Reopen,
+    Quit,
+}
+
+pub type Item = sheet::Item<Choice>;
+
+/// Keadaan yang menentukan isi menu.
+pub struct Facts<'a> {
+    pub settings: &'a Settings,
+    /// Lagu yang sedang diputar serta keadaan liriknya.
+    pub status: Vec<String>,
+    pub has_song: bool,
+    /// Lirik sedang melayang. `None` bila platformnya belum punya lirik yang melayang.
+    pub overlay: Option<bool>,
+    /// Platformnya punya editor lirik.
+    pub editable: bool,
+    pub opens_at_login: bool,
+    pub update: &'a Status,
+    /// `false` untuk build lokal, yang tidak pernah memperbarui dirinya.
+    pub updatable: bool,
+}
+
+pub fn items(facts: Facts) -> Vec<Item> {
+    let settings = facts.settings;
+    let text = settings.language.strings();
+    let entry = |icon, title, choice| Item::Entry {
+        icon,
+        title,
+        choice,
+        enabled: true,
+        closes: true,
+    };
+    let switch = |icon, title, choice, on| Item::Switch {
+        icon,
+        title,
+        choice,
+        on,
+    };
+
+    let mut status = facts.status.into_iter();
+    let mut items = vec![
+        Item::Heading {
+            icon: Icon::Music,
+            title: status.next().unwrap_or_default(),
+            details: status.collect(),
+        },
+        Item::Line,
+        switch(
+            Icon::Lyrics,
+            text.closed_lyrics,
+            Choice::ClosedLyrics,
+            settings.closed_lyrics,
+        ),
+    ];
+    items.extend(
+        facts
+            .overlay
+            .map(|on| switch(Icon::Overlay, text.overlay, Choice::Overlay, on)),
+    );
+    items.extend([
+        switch(Icon::Pinyin, "Pinyin", Choice::Pinyin, settings.pinyin),
+        Item::Stepper {
+            icon: Icon::Clock,
+            title: text.offset,
+            value: match settings.offset_ms {
+                0 => "0 ms".into(),
+                offset => format!("{offset:+} ms"),
+            },
+            choices: [Choice::Later, Choice::Sooner],
+        },
+    ]);
+    if facts.has_song {
+        if facts.editable {
+            items.push(entry(Icon::Edit, text.edit_lyrics, Choice::Edit));
+        }
+        items.push(entry(Icon::Refresh, text.refetch_lyrics, Choice::Refetch));
+    }
+
+    let languages = Language::ALL.into_iter().zip(LANGUAGE_NAMES);
+    let is_used = |language: &Language| *language == settings.language;
+    items.extend([
+        Item::Line,
+        entry(Icon::Settings, text.settings, Choice::Settings),
+        Item::Options {
+            icon: Icon::Globe,
+            title: text.language,
+            options: languages
+                .map(|(language, name)| (name, Choice::Language(language)))
+                .collect(),
+            selected: Language::ALL.iter().position(is_used).unwrap_or(0),
+        },
+        switch(
+            Icon::Power,
+            text.open_at_login,
+            Choice::OpenAtLogin,
+            facts.opens_at_login,
+        ),
+        switch(
+            Icon::Sync,
+            text.update.automatic,
+            Choice::AutoUpdate,
+            settings.auto_update,
+        ),
+        update_entry(text, facts.update, facts.updatable),
+    ]);
+    let version = format!("{} {}", text.version, update::version_name());
+    items.push(Item::Note(match facts.update.note(text) {
+        Some(note) => format!("{version} · {note}"),
+        None => version,
+    }));
+    items.extend([Item::Line, entry(Icon::Close, text.close_app, Choice::Quit)]);
+    items
+}
+
+fn update_entry(text: &Strings, update: &Status, updatable: bool) -> Item {
+    if matches!(update, Status::Ready(_)) {
+        return Item::Entry {
+            icon: Icon::Restart,
+            title: text.update.restart,
+            choice: Choice::Reopen,
+            enabled: true,
+            closes: true,
+        };
+    }
+    let busy = matches!(update, Status::Checking | Status::Downloading(_));
+    Item::Entry {
+        icon: Icon::Download,
+        title: text.update.check,
+        choice: Choice::CheckUpdate,
+        enabled: updatable && !busy,
+        // Hasilnya langsung terlihat di bawahnya.
+        closes: false,
+    }
+}
+
+/// Lirik lagu ini pernah diedit, dan akan hilang bila diambil ulang.
+pub fn discard_question(text: &Strings) -> Vec<Item> {
+    vec![
+        Item::Heading {
+            icon: Icon::Warning,
+            title: text.refetch_title.into(),
+            details: vec![text.refetch_warning.into()],
+        },
+        Item::Buttons(vec![
+            (text.fetch_again, Some(Choice::Discard)),
+            (text.cancel, None),
+        ]),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::update::Version;
+
+    fn menu(update: &Status, has_song: bool, updatable: bool) -> Vec<Item> {
+        items(Facts {
+            settings: &Settings::default(),
+            status: vec!["Lagu".into(), "Lirik".into()],
+            has_song,
+            overlay: Some(false),
+            editable: true,
+            opens_at_login: false,
+            update,
+            updatable,
+        })
+    }
+
+    /// Semua pilihan, dan apakah bisa dipilih sekarang.
+    fn choices(items: &[Item]) -> Vec<(Choice, bool)> {
+        let choices = items.iter().flat_map(|item| match item {
+            Item::Entry {
+                choice, enabled, ..
+            } => vec![(*choice, *enabled)],
+            Item::Switch { choice, .. } => vec![(*choice, true)],
+            Item::Stepper { choices, .. } => choices.map(|choice| (choice, true)).into(),
+            Item::Options { options, .. } => {
+                options.iter().map(|(_, choice)| (*choice, true)).collect()
+            }
+            Item::Buttons(buttons) => buttons
+                .iter()
+                .filter_map(|(_, choice)| Some(((*choice)?, true)))
+                .collect(),
+            Item::Heading { .. } | Item::Line | Item::Note(_) => Vec::new(),
+        });
+        choices.collect()
+    }
+
+    #[test]
+    fn every_choice_is_offered_once() {
+        let found = choices(&menu(&Status::Idle, true, true));
+        for (index, choice) in found.iter().enumerate() {
+            assert!(!found[..index].contains(choice), "{choice:?} dua kali");
+        }
+        assert_eq!(found.len(), 14, "{found:?}");
+    }
+
+    #[test]
+    fn the_app_can_always_be_closed_from_the_last_entry() {
+        for (status, has_song) in [(Status::Idle, false), (Status::Checking, true)] {
+            let items = menu(&status, has_song, false);
+            let Some(Item::Entry {
+                title,
+                choice: Choice::Quit,
+                enabled: true,
+                closes: true,
+                ..
+            }) = items.last()
+            else {
+                panic!("{:?}", items.last());
+            };
+            assert_eq!(*title, "Tutup Notch Tail");
+        }
+    }
+
+    #[test]
+    fn lyrics_can_only_be_changed_during_a_song() {
+        for has_song in [true, false] {
+            let found = choices(&menu(&Status::Idle, has_song, true));
+            for choice in [Choice::Edit, Choice::Refetch] {
+                assert_eq!(found.contains(&(choice, true)), has_song, "{choice:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_update_entry_follows_the_update() {
+        let version = Version(0, 2, 0);
+        let entry = |status: Status, updatable| {
+            let found = choices(&menu(&status, false, updatable));
+            let mut found = found
+                .into_iter()
+                .filter(|(choice, _)| matches!(choice, Choice::CheckUpdate | Choice::Reopen));
+            let entry = found.next().unwrap();
+            assert_eq!(found.next(), None);
+            entry
+        };
+        assert_eq!(entry(Status::Idle, true), (Choice::CheckUpdate, true));
+        assert_eq!(entry(Status::Idle, false), (Choice::CheckUpdate, false));
+        assert_eq!(
+            entry(Status::Downloading(version), true),
+            (Choice::CheckUpdate, false)
+        );
+        assert_eq!(entry(Status::Ready(version), true), (Choice::Reopen, true));
+    }
+
+    #[test]
+    fn the_offset_is_written_with_its_sign() {
+        let value = |offset_ms| {
+            let settings = Settings {
+                offset_ms,
+                ..Settings::default()
+            };
+            let items = items(Facts {
+                settings: &settings,
+                status: Vec::new(),
+                has_song: false,
+                overlay: None,
+                editable: false,
+                opens_at_login: false,
+                update: &Status::Idle,
+                updatable: false,
+            });
+            items.into_iter().find_map(|item| match item {
+                Item::Stepper { value, .. } => Some(value),
+                _ => None,
+            })
+        };
+        assert_eq!(value(0).as_deref(), Some("0 ms"));
+        assert_eq!(value(300).as_deref(), Some("+300 ms"));
+        assert_eq!(value(-100).as_deref(), Some("-100 ms"));
+    }
+}

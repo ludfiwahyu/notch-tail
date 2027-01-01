@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::sections::Section;
 use super::*;
 use crate::notch::pictures::{bmp, folder};
-use crate::settings::{Language, MAX_NEXT_LINES};
+use crate::settings::{Color, Language, MAX_NEXT_LINES};
 use crate::utils::drawing::Writer;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::core::init_mta;
@@ -182,6 +182,42 @@ fn a_popup_can_be_used_with_the_mouse() {
 }
 
 #[test]
+fn a_color_changes_while_it_is_being_picked() {
+    let mut desk = Desk::new(DARK, SMALLEST, Settings::default());
+    desk.show(Section::Lyrics);
+    let text = Language::Indonesian.strings();
+    desk.view.wheel(1_000.0, desk.now);
+    desk.now += Duration::from_secs(1);
+    let first = desk.settings.pinyin_color;
+    let swatch = desk.control(text.pinyin_color);
+    assert!(!desk.click(swatch), "pemilihnya baru terbuka");
+    let area = desk.view.colors_area().expect("pemilihnya terbuka");
+    assert!(area.y >= 0.0 && area.y + area.height <= SMALLEST.height);
+
+    assert!(desk.press(Point::new(area.x + 30.0, area.y + 30.0)));
+    let request = desk
+        .view
+        .moved(Point::new(area.x + 90.0, area.y + 60.0), desk.now);
+    assert!(desk.grant(request), "ikut berubah selama digeser");
+    desk.release(Point::new(area.x + 90.0, area.y + 60.0));
+    assert_ne!(desk.settings.pinyin_color, first);
+
+    let request = desk.view.write("#123ABC");
+    assert!(desk.grant(request));
+    assert_eq!(desk.settings.pinyin_color, Color(0x12, 0x3a, 0xbc));
+    desk.key(VK_ESCAPE);
+    assert_eq!(desk.settings.pinyin_color, first, "dibatalkan");
+    assert!(desk.view.colors_area().is_none());
+
+    desk.click(swatch);
+    assert!(
+        !desk.click(Point::new(300.0, 10.0)),
+        "klik di luar menutupnya"
+    );
+    assert!(desk.view.colors_area().is_none());
+}
+
+#[test]
 fn everything_can_be_reached_with_the_keyboard() {
     let mut desk = Desk::new(DARK, SMALLEST, Settings::default());
     for _ in 0..4 {
@@ -230,6 +266,10 @@ fn save_window() {
                 desk.view.wheel(1_000.0, desk.now);
                 desk.now += Duration::from_secs(1);
                 desk.save(&format!("pengaturan-bawah-{name}"), pixels);
+                let color = desk.control(Language::Indonesian.strings().pinyin_color);
+                desk.click(color);
+                desk.save(&format!("pengaturan-warna-{name}"), pixels);
+                desk.key(VK_ESCAPE);
                 let font = desk.control("Jenis font");
                 desk.click(font);
                 desk.save(&format!("pengaturan-font-{name}"), pixels);

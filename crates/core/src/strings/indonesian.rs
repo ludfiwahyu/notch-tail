@@ -34,7 +34,6 @@ pub const INDONESIAN: Strings = Strings {
         restart: "Buka Ulang dengan Versi Baru",
         failed: "Pembaruan gagal",
     },
-    quit: "Keluar",
     close_app: "Tutup Notch Tail",
 
     settings_title: "Pengaturan Notch Tail",

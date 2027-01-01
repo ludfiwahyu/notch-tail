@@ -34,9 +34,9 @@ use crate::notch::open::{Home, tallest_lyrics};
 use crate::notch::panel::Panel;
 use crate::settings::{Control, FONT_SIZES, Preview, Settings};
 use crate::utils::animation::{Curve, RESIZING, reduce_motion};
-use crate::utils::drawing::{BLACK, Canvas, Font, Paint, WHITE};
+use crate::utils::drawing::{BLACK, Canvas, Paint, WHITE};
 use crate::utils::surface::Surface;
-use crate::utils::theme::Theme;
+use crate::utils::theme;
 use crate::utils::{drawing, spaces};
 
 const SHADOW_RADIUS: f64 = 6.0;
@@ -218,7 +218,8 @@ impl Notch {
             ] {
                 lyrics.skip_roll();
             }
-            if open {
+            // Popup yang sedang terbuka tetap di atasnya.
+            if open && !self.menu_open {
                 self.panel.raise();
             }
         }
@@ -352,7 +353,9 @@ impl Notch {
         let passing = !self.hover.open && !clicked && pressed;
         let layout = self.scene.as_ref().map(|scene| scene.look.layout);
         let area = layout.map(Layout::hover_area);
-        let inside = !passing && area.is_some_and(|area| area.contains(mouse));
+        // Kursor di popup yang menutupi notch juga tidak membukanya.
+        let covered = self.menu_open && !self.hover.open;
+        let inside = !passing && !covered && area.is_some_and(|area| area.contains(mouse));
         let dragging = self.dragged.is_some();
         self.hover.update(
             Pointer {
@@ -522,9 +525,7 @@ impl Notch {
             return canvas.picture(picture, area, radius, opacity);
         }
         canvas.rounded(area, radius, Paint::gray(0.18, opacity));
-        let mut icon = [0; 4];
-        let icon = icons::MUSIC.encode_utf8(&mut icon);
-        let icon = self.writer.line(icon, Font::Icon(0.48 * area.width))?;
+        let icon = self.writer.icon(icons::MUSIC, 0.48 * area.width)?;
         canvas.write_centered(&icon, area, Paint::gray(1.0, 0.6 * opacity));
         Ok(())
     }
@@ -532,7 +533,7 @@ impl Notch {
 
 /// Warna aksen Windows, yang terlihat di latar notch.
 fn accent() -> Paint {
-    Paint::from(Theme::read().accent).visible_on(BLACK)
+    Paint::from(theme::read().accent).visible_on(BLACK)
 }
 
 fn cursor() -> POINT {
