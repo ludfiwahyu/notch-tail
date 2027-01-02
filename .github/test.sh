@@ -15,7 +15,8 @@ awk '
         if (name != "") print "::error title=" name "::" text
         name = text = ""
     }
-    { gsub(/\r/, ""); gsub(/%/, "%25"); last[NR % 13] = $0 }
+    # Cargo menulisnya dengan warna.
+    { gsub(/\r|\033\[[0-9;]*m/, ""); gsub(/%/, "%25"); last[NR % 13] = $0 }
     /^---- .* stdout ----$/ { finish(); name = $2; next }
     /^failures:$/ { finish(); next }
     # Kalau programnya berhenti mendadak, tidak ada daftar tes yang gagal: hanya pesan terakhirnya.

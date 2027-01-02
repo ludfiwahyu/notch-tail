@@ -49,6 +49,8 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
       - run: cargo clippy --locked -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
+      # Windows Server hanya menampilkan ikon, sedangkan tes rak memeriksa gambar isi filenya.
+      - run: reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v IconsOnly /t REG_DWORD /d 0 /f
       - run: .github/test.sh -p notch-tail-core -p notch-tail-windows
         shell: bash
       - run: apps/windows/package/bundle.sh
