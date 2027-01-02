@@ -302,7 +302,7 @@ pub enum Tab {
 }
 
 /// Ukuran yang cukup untuk notch terbuka dengan lirik setinggi `lyrics`, dan untuk notch tertutup
-/// dengan lirik di sampingnya.
+/// dengan lirik di sampingnya. Lebarnya genap, supaya pembulatan jendela tidak melebihi isinya.
 pub fn largest_size(notch: Size, lyrics: f64) -> Size {
     let open = Layout::open(
         notch,
@@ -316,7 +316,8 @@ pub fn largest_size(notch: Size, lyrics: f64) -> Size {
         song: true,
     };
     let closed = Layout::closed(notch, Sides::Lyrics(lane), Below::Nothing);
-    Size::new(open.width.max(closed.width), open.height)
+    let half = open.width.max(closed.width) / 2.0;
+    Size::new(2.0 * half.ceil(), open.height)
 }
 
 /// Ukuran yang cukup untuk notch paling besar itu dan bayangannya, kecuali di atasnya.

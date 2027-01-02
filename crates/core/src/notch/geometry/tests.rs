@@ -749,6 +749,15 @@ fn window_fits_the_open_notch() {
     assert!(window.width > layout.width && window.height > layout.height);
 }
 
+/// Jendela yang setengahnya bukan angka bulat dilebarkan saat dibulatkan, sedangkan isinya tidak.
+#[test]
+fn the_window_has_whole_points_on_both_sides_of_the_middle() {
+    for width in [185.0, 200.0, 201.5] {
+        let window = window_size(Size::new(width, 32.0), 120.0);
+        assert_eq!((window.width / 2.0).fract(), 0.0, "{width}");
+    }
+}
+
 /// Layar 2560 × 1440 dengan taskbar setinggi 48 di bawahnya.
 const SCREEN: Size = Size::new(2560.0, 1440.0);
 const FREE: Rect = Rect::new(-1280.0, 0.0, 2560.0, 1392.0);
