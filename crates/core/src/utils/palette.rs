@@ -34,11 +34,6 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Tulisannya lebih terang daripada latarnya.
-    pub fn is_dark(&self) -> bool {
-        self.page.color[0] < self.label.color[0]
-    }
-
     pub fn new(theme: Theme) -> Self {
         // Semua garis dan isian memakai satu warna dasar yang tembus pandang.
         let (ink, [sidebar, page, list, field]) = if theme.dark {

@@ -6,7 +6,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBox, NSBoxType, NSButton, NSColor, NSColorSpace, NSColorWell,
+    NSAccessibility, NSApplication, NSBox, NSBoxType, NSButton, NSColor, NSColorWell,
     NSColorWellStyle, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn,
     NSFont, NSFontAttributeName, NSFontWeightSemibold, NSImageScaling, NSImageView,
     NSLayoutAttribute, NSLayoutConstraintOrientation, NSMenuItem, NSPopUpButton, NSSlider,
@@ -18,8 +18,8 @@ use objc2_foundation::{NSAttributedString, NSDictionary, NSRect, NSSize, NSStrin
 use super::board::Pad;
 use crate::settings::page::{Control, Form, Item, Request, Row};
 use crate::settings::shortcuts::{Recorded, Recorder};
-use crate::settings::{Color, Number, WithAlpha};
-use crate::utils::drawing::font;
+use crate::settings::{Number, WithAlpha};
+use crate::utils::drawing::{font, rgb};
 use notch_tail_core::strings::Strings;
 
 /// Lebar popup dan tombol perekam pintasan.
@@ -478,18 +478,6 @@ fn start_card(mtm: MainThreadMarker, groups: &NSStackView, title: &str) -> Retai
     stretch(groups, &card, 0.0);
     groups.setCustomSpacing_afterView(GROUP_GAP, &card);
     rows
-}
-
-/// Merah, hijau, dan birunya.
-pub fn rgb(color: &NSColor) -> Color {
-    let (mut red, mut green, mut blue, mut alpha) = (0.0, 0.0, 0.0, 0.0);
-    let color = color
-        .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
-        .expect("warna dari color well dan warna aksen bisa diubah ke sRGB");
-    // SAFETY: keempat pointer menunjuk variabel lokal.
-    unsafe { color.getRed_green_blue_alpha(&mut red, &mut green, &mut blue, &mut alpha) };
-    let [red, green, blue] = [red, green, blue].map(|value| (value * 255.0).round() as u8);
-    Color(red, green, blue)
 }
 
 fn state(on: bool) -> isize {

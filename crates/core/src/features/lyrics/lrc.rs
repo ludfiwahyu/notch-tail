@@ -153,50 +153,33 @@ fn without_word_times(text: &str) -> String {
     output.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Isi editor lirik: satu waktu di setiap baris, dan baris yang belum punya waktu tetap ada.
-pub fn editable(lrc: &str) -> String {
-    let mut lines = split(lrc);
+/// Baris untuk editor: satu waktu di setiap baris, dan yang belum punya waktu tetap ada.
+pub fn rows(lrc: &str) -> Vec<(Option<i64>, String)> {
+    let mut rows = split(lrc);
     // Baris yang diulang harus pindah ke tempatnya masing-masing.
-    let timed = lines.iter().filter(|(time, _)| time.is_some()).count();
+    let timed = rows.iter().filter(|(time, _)| time.is_some()).count();
     if timed > lrc.lines().filter(|line| time_of(line).is_some()).count() {
-        lines.sort_by_key(|(time, _)| time.unwrap_or(i64::MAX));
+        rows.sort_by_key(|(time, _)| time.unwrap_or(i64::MAX));
     }
-    let lines: Vec<_> = lines
-        .into_iter()
-        .map(|(time, text)| match time {
-            Some(time) => format_time(time) + &text,
-            None => text,
-        })
-        .collect();
-    lines.join("\n").trim().to_string()
+    rows.retain(is_filled);
+    rows
+}
+
+/// Kebalikan dari `rows`.
+pub fn written<'a>(rows: impl IntoIterator<Item = (Option<i64>, &'a str)>) -> String {
+    let rows = rows.into_iter().filter(is_filled);
+    let lines = rows.map(|(time, text)| time.map_or_else(String::new, format_time) + text);
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Baris tanpa waktu dan tanpa teks tidak ada gunanya.
+fn is_filled(row: &(Option<i64>, impl AsRef<str>)) -> bool {
+    row.0.is_some() || !row.1.as_ref().is_empty()
 }
 
 /// Waktu di awal sebuah baris.
-pub fn time_of(line: &str) -> Option<i64> {
+fn time_of(line: &str) -> Option<i64> {
     split(line).first()?.0
-}
-
-/// Memberi baris ini waktu baru.
-pub fn stamp(line: &str, time_ms: i64) -> String {
-    let text = split(line).into_iter().next().map(|(_, text)| text);
-    format_time(time_ms) + &text.unwrap_or_default()
-}
-
-/// Menggeser semua waktu. Nilai negatif membuat lirik muncul lebih cepat.
-pub fn shift(text: &str, change_ms: i64) -> String {
-    let shifted = text.split('\n').map(|line| match time_of(line) {
-        Some(time) => stamp(line, time + change_ms),
-        None => line.to_string(),
-    });
-    shifted.collect::<Vec<_>>().join("\n")
-}
-
-/// Jumlah baris yang berisi teks, dan yang belum punya waktu.
-pub fn count(text: &str) -> (usize, usize) {
-    let lines = split(text);
-    let filled = || lines.iter().filter(|(_, text)| !text.is_empty());
-    let untimed = filled().filter(|(time, _)| time.is_none()).count();
-    (filled().count(), untimed)
 }
 
 fn format_time(time_ms: i64) -> String {
@@ -334,9 +317,7 @@ mod tests {
                 (30_000, "a <3 b <c> <1:2:3>"),
             ])
         );
-        let first = editable(lrc);
-        let first = first.lines().next().unwrap();
-        assert_eq!(first, "[00:00.28]词 Lyrics：祝");
+        assert_eq!(rows(lrc)[0], (Some(280), "词 Lyrics：祝".into()));
     }
 
     #[test]
@@ -425,27 +406,24 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_shows_one_timestamp_per_line() {
+    fn the_editor_gets_one_row_per_timestamp() {
+        let repeated = rows("[ar:A]\n[offset:500]\n[00:10.5][00:30]reff\n[00:20]bait\nbaru\n");
         assert_eq!(
-            editable("[ar:A]\n[offset:500]\n[00:10.5][00:30]reff\n[00:20]bait\nbaru\n"),
+            written(repeated.iter().map(|(time, text)| (*time, text.as_str()))),
             "[00:10.00]reff\n[00:19.50]bait\n[00:29.50]reff\nbaru"
         );
-        let unfinished = "[00:10.00]satu\ndua\n[Reff]\n\n[00:20.00]tiga";
-        assert_eq!(editable(unfinished), unfinished);
-        assert_eq!(count(unfinished), (4, 2));
-        assert_eq!(count(""), (0, 0));
-    }
-
-    #[test]
-    fn stamps_and_shifts_lines() {
-        assert_eq!(stamp("satu", 61_234), "[01:01.23]satu");
-        assert_eq!(stamp("[00:10.00]satu", 9_996), "[00:10.00]satu");
-        assert_eq!(stamp("", 5_000), "[00:05.00]");
-        assert_eq!(time_of("[00:10.50]satu"), Some(10_500));
-        assert_eq!(time_of("satu"), None);
+        let unfinished = rows("\n[00:20.00]satu\ndua\n[Reff]\n\n[00:10.00]\n\n");
+        let expected = [
+            (Some(20_000), "satu"),
+            (None, "dua"),
+            (None, "[Reff]"),
+            (Some(10_000), ""),
+        ];
+        let expected = expected.map(|(time, text)| (time, text.to_string()));
+        assert_eq!(unfinished, expected, "urutannya tetap, tanpa baris kosong");
         assert_eq!(
-            shift("[00:00.20]a\nb\n[00:10.00]c\n", -500),
-            "[00:00.00]a\nb\n[00:09.50]c\n"
+            written([(None, ""), (Some(-5), "a"), (None, "b")]),
+            "[00:00.00]a\nb"
         );
     }
 }

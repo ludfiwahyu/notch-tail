@@ -45,6 +45,7 @@ fn glyph(icon: Icon) -> char {
         Icon::Play => '\u{e768}',
         Icon::Power => '\u{e7e8}',
         Icon::Quality => '\u{e9e9}',
+        Icon::Redo => '\u{e7a6}',
         Icon::Refresh => '\u{e72c}',
         Icon::Rename => '\u{e8ac}',
         Icon::Resize => '\u{e740}',
@@ -52,6 +53,7 @@ fn glyph(icon: Icon) -> char {
         Icon::Settings => '\u{e713}',
         Icon::Share => '\u{e72d}',
         Icon::Sync => '\u{e895}',
+        Icon::Undo => '\u{e7a7}',
         Icon::Warning => '\u{e7ba}',
     }
 }

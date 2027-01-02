@@ -185,6 +185,16 @@ impl Frame {
         f64::from(unsafe { GetDpiForWindow(self.handle()) }) / USUAL_DPI
     }
 
+    /// Titik di jendela dari letak di layar, misalnya dari pesan roda mouse.
+    pub fn point_on_screen(&self, lparam: LPARAM) -> Point {
+        let (x, y) = corner(lparam);
+        let mut point = POINT { x, y };
+        // SAFETY: jendelanya milik struct ini, dan `point` hidup selama ditulis.
+        let _ = unsafe { ScreenToClient(self.handle(), &mut point) };
+        let pixels = self.pixels();
+        Point::new(f64::from(point.x) / pixels, f64::from(point.y) / pixels)
+    }
+
     /// Titik di jendela dari sebuah pesan mouse.
     pub fn point(&self, lparam: LPARAM) -> Point {
         let (x, y) = corner(lparam);
@@ -255,18 +265,12 @@ impl Frame {
         lparam: LPARAM,
         is_title_bar: impl FnOnce(Point) -> Option<bool>,
     ) -> Option<LRESULT> {
-        let (x, y) = corner(lparam);
-        let mut point = POINT { x, y };
-        // SAFETY: jendelanya milik struct ini, dan `point` hidup selama ditulis.
-        unsafe {
-            let usual = DefWindowProcW(self.handle(), WM_NCHITTEST, WPARAM(0), lparam);
-            if usual.0 != HTCLIENT as isize {
-                return Some(usual);
-            }
-            let _ = ScreenToClient(self.handle(), &mut point);
+        // SAFETY: jendelanya milik struct ini.
+        let usual = unsafe { DefWindowProcW(self.handle(), WM_NCHITTEST, WPARAM(0), lparam) };
+        if usual.0 != HTCLIENT as isize {
+            return Some(usual);
         }
-        let pixels = self.pixels();
-        let point = Point::new(f64::from(point.x) / pixels, f64::from(point.y) / pixels);
+        let point = self.point_on_screen(lparam);
         let is_title_bar = is_title_bar(point)?;
         let part = if point.y < TOP_EDGE {
             HTTOP

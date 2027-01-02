@@ -80,7 +80,7 @@ pub struct Ivars {
     preferences: OnceCell<Preferences>,
     /// Font yang terpasang, dibaca saat jendela pengaturan pertama kali dibuka.
     families: OnceCell<Rc<[Family]>>,
-    editor: RefCell<Option<Retained<Editor>>>,
+    editor: RefCell<Option<Rc<Editor>>>,
     /// Lirik yang dilepas dari notch.
     overlay: Overlay,
     status_item: Retained<NSStatusItem>,
@@ -163,7 +163,9 @@ define_class!(
                 overlay.make_way(window, now);
                 overlay.update(&state, &settings, looks, reachable);
             }
-            self.follow_editor();
+            if let Some(editor) = self.editor() {
+                editor.follow(ivars.settings.borrow().offset_ms);
+            }
             self.follow_update(now);
             if keys_changed || lists_changed || tabs_changed {
                 self.refill_preferences();
@@ -418,17 +420,19 @@ define_class!(
             let ivars = self.ivars();
             if self.editor().is_none() {
                 // Dibuat lagi setiap kali dibuka, supaya bahasanya sesuai pengaturan.
-                ivars.editor.replace(Some(Editor::new(
+                let editor = Editor::new(
                     self.mtm(),
                     ProtocolObject::from_ref(self),
                     ivars.settings.borrow().language.strings(),
                     Arc::clone(&ivars.sync),
                     ivars.commands.clone(),
                     ivars.cache_dir.clone(),
-                )));
+                );
+                ivars.editor.replace(Some(Rc::new(editor)));
             }
             let editor = ivars.editor.borrow().clone();
             if let Some(editor) = editor {
+                editor.follow(ivars.settings.borrow().offset_ms);
                 editor.open(self.first_notch().lowest());
             }
         }
@@ -535,8 +539,15 @@ define_class!(
         }
 
         #[unsafe(method(windowWillClose:))]
-        fn window_will_close(&self, _notification: &NSNotification) {
+        fn window_will_close(&self, notification: &NSNotification) {
+            let window = notification.object();
+            let window = window.and_then(|window| window.downcast::<NSWindow>().ok());
             // Jendela yang sedang ditutup masih terhitung terbuka.
+            if let Some(editor) = self.editor()
+                && window.is_some_and(|window| editor.owns(&window))
+            {
+                editor.did_close();
+            }
             let settings = self.ivars().preferences.get();
             let both = settings.is_some_and(Preferences::is_open) && self.editor().is_some();
             window::did_close(self.mtm(), !both);
@@ -771,22 +782,10 @@ impl Controller {
         }
     }
 
-    /// Jendela lirik, bila sedang terbuka.
-    fn editor(&self) -> Option<Retained<Editor>> {
+    /// Editor lirik, bila sedang terbuka.
+    fn editor(&self) -> Option<Rc<Editor>> {
         let editor = self.ivars().editor.borrow().clone();
         editor.filter(|editor| editor.is_open())
-    }
-
-    fn follow_editor(&self) {
-        let Some(editor) = self.editor() else {
-            return;
-        };
-        let (playback, lyrics) = {
-            let state = self.ivars().sync.lock().unwrap();
-            (state.playback().cloned(), state.lyrics)
-        };
-        let offset_ms = self.ivars().settings.borrow().offset_ms;
-        editor.follow(playback.as_ref(), lyrics, offset_ms);
     }
 
     /// Membuka versi yang baru dipasang saat tidak ada lagu dan aplikasinya tidak dipakai.

@@ -206,14 +206,24 @@ Browser hanya memberi tahu judul video dan nama kanalnya. Notch Tail mencari nam
 Lirik dicari di LRCLIB, NetEase, QQ Music, dan Kugou. Yang dipakai hanya lirik sinkron dengan judul yang sama dan durasi yang selisihnya paling banyak 3 detik. Lagu yang liriknya telanjur salah bisa diperbaiki dengan dua cara:
 
 - **Ambil Ulang Lirik** menghapus lirik yang tersimpan, lalu mencarinya lagi.
-- **Edit Lirik…** membuka jendela untuk memilih atau mengedit sendiri:
-  - Cari dengan judul dan artis lain, lalu klik salah satu hasil untuk memakai liriknya. Hasil bertanda **Tanpa waktu** hanya berisi teks.
-  - **Tandai Waktu** (⌘↩, atau Ctrl+Enter di Windows) memberi baris di kursor waktu lagu saat ini, lalu pindah ke baris berikutnya.
-  - **Putar dari Baris Ini** memutar lagu dari waktu baris itu, untuk mengecek ketepatannya.
-  - **Lebih cepat** dan **Lebih lambat** menggeser semua baris sekaligus.
-  - **Simpan** (⌘S, atau Ctrl+S) langsung memakainya di notch. Teks kosong yang disimpan berarti lagunya tanpa lirik.
+- **Edit Lirik…** membuka editor untuk memilih lirik lain atau mengeditnya sendiri.
 
-Setiap baris ditulis sebagai `[menit:detik.perseratus]teks`. Baris yang belum punya waktu tetap tersimpan, tetapi tidak tampil di notch.
+### Editor lirik
+
+Setiap perubahan langsung terlihat di notch, tetapi baru tersimpan setelah **Simpan** ditekan (Ctrl+S, atau ⌘S di macOS). Bila jendelanya ditutup tanpa menyimpan, notch kembali ke lirik yang tersimpan.
+
+**Memilih lirik lain.** Cari dengan judul dan artis, lalu klik salah satu hasilnya. Baris **Di editor** di atas lirik menyebut lirik mana yang sedang dibuka, misalnya yang tersimpan atau hasil dari QQ Music, dan apakah sudah disimpan. Hasil yang dipakai bertanda **Sedang dibuka**. **Kembalikan** membuka lagi lirik yang tersimpan. Hasil bertanda **Tanpa waktu** hanya berisi teks.
+
+**Menggeser waktu.** Ada dua tempat, supaya jelas yang mana yang bergeser:
+
+- **Semua baris**, di atas lirik, menggeser seluruh liriknya.
+- **Baris ini**, di bawah baris yang dipilih, hanya menggeser baris itu. Di sebelahnya, **Putar** memutar lagu dari waktu baris itu, dan **Tandai Waktu** (Ctrl+Enter, atau ⌘↩) memberinya waktu lagu saat ini, lalu pindah ke baris berikutnya.
+
+**Mengedit teks.** Klik barisnya, lalu ketik. Pinyin lagu Mandarin tampil di bawah setiap baris dan langsung mengikuti. Enter memecah baris di kursor, dan Backspace di awal baris menyambungnya ke baris di atasnya. Ctrl+Z dan Ctrl+Y (⌘Z dan ⇧⌘Z) membatalkan dan mengulangi.
+
+**Menempel lirik.** **Tempel** mengganti semuanya dengan isi papan klip, dan **Salin** menyalin semuanya. Bentuknya LRC: `[menit:detik.perseratus]teks` di setiap baris. Teks biasa juga bisa ditempel, lalu waktunya ditandai sambil mendengarkan lagunya. Baris yang belum punya waktu tetap tersimpan, tetapi tidak tampil di notch. Lirik kosong yang disimpan berarti lagunya tanpa lirik.
+
+Daftarnya bergulir mengikuti lagu. Di jendela yang sempit, pencarian dan liriknya menjadi dua tab.
 
 ## Data
 
@@ -302,7 +312,7 @@ Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris
 | Mengubah ukuran atau letak isi notch | `crates/core/src/notch/geometry/`, beserta tesnya di `tests.rs` |
 | Mengubah tempat notch di layar | `crates/core/src/notch/geometry/spot.rs`, lalu `notch/displays.rs` di setiap platform |
 | Mengubah tampilan baris lirik | `features/lyrics/layout.rs` di `core` untuk susunannya, `features/lyrics/view.rs` di setiap aplikasi untuk gambarnya |
-| Mengubah editor lirik | `features/lyrics/editor/` di `core`: `mod.rs` untuk pencarian dan penyimpanannya, `page.rs` untuk tampilannya di Windows. Tampilannya di macOS ada di `apps/macos/src/features/lyrics/editor.rs` |
+| Mengubah editor lirik | `features/lyrics/editor/` di `core`: `sheet.rs` untuk barisnya, `mod.rs` untuk pencarian dan penyimpanannya, `page/` untuk tampilannya, dan `host.rs` untuk mouse serta keyboard-nya. Jendela dan kotak teksnya ada di `features/lyrics/editor.rs` setiap aplikasi |
 | Menambah platform | Folder baru di `apps/` dengan nama folder yang sama seperti di atas |
 
 **Menaruh kode baru.** Yang hanya dipakai satu fitur tinggal di folder fitur itu. Pindahkan ke `components/` atau `utils/` setelah dipakai lebih dari satu tempat. Keduanya tidak boleh memakai kode dari `features/`, `notch/`, atau `app/`.

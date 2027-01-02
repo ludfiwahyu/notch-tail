@@ -6,13 +6,14 @@ use std::cell::Cell;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSBezierPath, NSColor, NSControl, NSEvent, NSView};
+use objc2_app_kit::{NSColor, NSControl, NSEvent, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
-use super::form::rgb;
+use crate::components::brush::Brush;
 use crate::notch::geometry::{Point, Rect, Sizes};
-use crate::settings::board::{Board, Grip, Part, Shape};
-use crate::utils::drawing::rounded_fill;
+use crate::settings::board::{Board, Grip, Part};
+use crate::utils::drawing::rgb;
+use notch_tail_core::components::painter::Painter;
 use notch_tail_core::utils::drawing::Paint;
 
 pub struct PadState {
@@ -133,33 +134,11 @@ impl Pad {
         let accent = Paint::from(rgb(&NSColor::controlAccentColor()));
         let strength = if self.isEnabled() { 1.0 } else { 0.4 };
         for shape in self.board().shapes(accent, active) {
-            fill(shape, strength);
+            let paint = shape.paint.faded(strength);
+            match shape.border {
+                Some(width) => Brush.bordered(shape.area, shape.radius, width, paint),
+                None => Brush.rounded(shape.area, shape.radius, paint),
+            }
         }
     }
-}
-
-fn fill(shape: Shape, strength: f64) {
-    let Shape {
-        area,
-        radius,
-        paint,
-        border,
-    } = shape;
-    let inset = border.unwrap_or_default() / 2.0;
-    let area = NSRect::new(
-        NSPoint::new(area.x + inset, area.y + inset),
-        NSSize::new(area.width - 2.0 * inset, area.height - 2.0 * inset),
-    );
-    let [red, green, blue] = paint.color;
-    let alpha = paint.alpha * strength;
-    let color = NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha);
-    let Some(width) = border else {
-        rounded_fill(area, radius, &color);
-        return;
-    };
-    color.setStroke();
-    let radius = radius - inset;
-    let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(area, radius, radius);
-    path.setLineWidth(width);
-    path.stroke();
 }

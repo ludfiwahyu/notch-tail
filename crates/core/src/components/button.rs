@@ -10,6 +10,9 @@ const TEXT: Font = Font::Regular(13.0);
 /// Pintasan keyboard di samping tulisannya, dan jaraknya.
 const HINT: Font = Font::Regular(11.0);
 const HINT_GAP: f64 = 8.0;
+/// Ikon di depan tulisannya, dan jaraknya.
+const ICON: f64 = 11.0;
+const ICON_GAP: f64 = 6.0;
 /// Jarak tulisan dari tepi tombol.
 const INSET: f64 = 12.0;
 
@@ -17,17 +20,20 @@ const INSET: f64 = 12.0;
 pub enum Face<'a> {
     /// Tulisan, dan pintasan keyboard-nya bila ada.
     Title(&'a str, &'a str),
+    /// Ikon kecil di depan tulisannya.
+    Named(Icon, &'a str),
     /// Ikon dan tingginya.
     Icon(Icon, f64),
 }
 
 impl Face<'_> {
     /// Lebar tombol yang membuat tulisannya tidak terpotong.
-    pub fn width(self, ruler: &impl Ruler) -> f64 {
+    pub fn width(self, ruler: &(impl Ruler + ?Sized)) -> f64 {
         let wide = |text, font| ruler.measure(text, font, Limit::Nothing).width.ceil();
         let inside = match self {
             Self::Title(title, "") => wide(title, TEXT),
             Self::Title(title, hint) => wide(title, TEXT) + HINT_GAP + wide(hint, HINT),
+            Self::Named(_, title) => ICON + ICON_GAP + wide(title, TEXT),
             Self::Icon(_, size) => size,
         };
         inside + 2.0 * INSET
@@ -72,6 +78,15 @@ pub fn draw(painter: &impl Painter, palette: &Palette, area: Rect, face: Face, l
             let x = x + named.width + HINT_GAP;
             let faint = paint.faded(0.65);
             painter.write(hint, HINT, Limit::Nothing, at(x, hinted.height), faint);
+        }
+        Face::Named(icon, title) => {
+            let named = painter.measure(title, TEXT, Limit::Nothing);
+            let x = area.x + (area.width - ICON - ICON_GAP - named.width) / 2.0;
+            let mark = Rect::new(x, area.y, ICON, area.height);
+            painter.icon(icon, ICON, mark, paint);
+            let y = area.y + (area.height - named.height) / 2.0;
+            let at = Point::new(x + ICON + ICON_GAP, y);
+            painter.write(title, TEXT, Limit::Nothing, at, paint);
         }
         Face::Icon(icon, size) => painter.icon(icon, size, area, paint),
     }

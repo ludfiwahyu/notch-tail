@@ -51,6 +51,7 @@ use crate::features::shelf::strip::{
 use crate::features::shelf::{self, Item, Selection, TRACKER, archive_path, file_url};
 use crate::notch::geometry::{self, InWindow, Size};
 use crate::utils::animation::change;
+use crate::utils::clipboard;
 use crate::utils::drawing::medium;
 use crate::utils::drawing::{draw_text, image, rounded, symbol, text_size};
 use notch_tail_core::strings::Strings;
@@ -224,11 +225,7 @@ define_class!(
             self.with_shelf(|shelf| {
                 let paths = shelf.selected_paths();
                 let paths: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
-                let pasteboard = NSPasteboard::generalPasteboard();
-                pasteboard.clearContents();
-                // SAFETY: konstanta AppKit.
-                let kind = unsafe { NSPasteboardTypeString };
-                pasteboard.setString_forType(&NSString::from_str(&paths.join("\n")), kind);
+                clipboard::write(&paths.join("\n"));
             });
         }
 

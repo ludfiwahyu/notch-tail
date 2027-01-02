@@ -42,6 +42,7 @@ pub enum Icon {
     Power,
     /// Mutu gambar.
     Quality,
+    Redo,
     Refresh,
     Rename,
     Resize,
@@ -49,6 +50,7 @@ pub enum Icon {
     Settings,
     Share,
     Sync,
+    Undo,
     Warning,
 }
 

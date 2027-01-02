@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -86,6 +87,10 @@ pub struct State {
     /// Lagu pemilik `lines`.
     track_id: String,
     lines: Vec<(i64, Line)>,
+    /// Yang tersimpan, selama `lines` berisi lirik yang sedang diedit.
+    saved: Option<(Lyrics, Vec<(i64, Line)>)>,
+    /// Bertambah setiap kali `lines` dimuat.
+    revision: u64,
     /// Bahasa arti yang sedang atau sudah diisi ke `lines`.
     translated_to: Option<&'static str>,
     /// Bertambah setiap kali terjemahan yang sedang berjalan tidak dibutuhkan lagi.
@@ -179,15 +184,94 @@ impl State {
     /// Mencari lagi lirik lagu yang sedang diputar, di pembacaan status berikutnya.
     pub fn reload(&mut self) {
         self.track_id.clear();
-        self.lines.clear();
-        self.lyrics = Lyrics::Searching;
+        self.fill(Lyrics::Searching, Vec::new());
+    }
+
+    /// Memasang lirik yang baru dimuat.
+    fn fill(&mut self, lyrics: Lyrics, lines: Vec<(i64, Line)>) {
         self.cancel_translation();
+        (self.lyrics, self.lines) = (lyrics, lines);
+        self.saved = None;
+        self.revision += 1;
+    }
+
+    /// Berganti setiap kali lirik yang tersimpan dimuat, yang juga mengakhiri `preview`.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Menampilkan lirik lagu itu yang sedang diedit, sebelum disimpan. Baris yang teksnya tidak
+    /// berubah tetap memakai artinya.
+    pub fn preview(&mut self, track_id: &str, mut lines: Vec<(i64, Line)>) {
+        if self.track_id != track_id {
+            return;
+        }
+        keep_meanings(&mut lines, &self.lines);
+        if let Some((_, saved)) = &self.saved {
+            keep_meanings(&mut lines, saved);
+        }
+        let lyrics = if lines.is_empty() {
+            Lyrics::NotFound
+        } else {
+            Lyrics::Found(None)
+        };
+        let before = (
+            mem::replace(&mut self.lyrics, lyrics),
+            mem::replace(&mut self.lines, lines),
+        );
+        self.saved.get_or_insert(before);
+    }
+
+    /// Kembali ke lirik yang tersimpan.
+    pub fn end_preview(&mut self) {
+        let Some((lyrics, mut lines)) = self.saved.take() else {
+            return;
+        };
+        keep_meanings(&mut lines, &self.lines);
+        (self.lyrics, self.lines) = (lyrics, lines);
+        // Yang sudah diterjemahkan diambil lagi dari cache.
+        let is_missing = |line: &Line| !line.text.is_empty() && line.meaning.is_none();
+        if self.lines.iter().any(|(_, line)| is_missing(line)) {
+            self.cancel_translation();
+        }
+    }
+
+    /// Keadaan lirik yang tersimpan, juga selama yang tampil adalah yang sedang diedit.
+    pub fn saved_lyrics(&self) -> Lyrics {
+        self.saved
+            .as_ref()
+            .map_or(self.lyrics, |(lyrics, _)| *lyrics)
+    }
+
+    fn set_lyrics(&mut self, lyrics: Lyrics) {
+        let saved = self.saved.as_mut().map(|(lyrics, _)| lyrics);
+        *saved.unwrap_or(&mut self.lyrics) = lyrics;
     }
 
     fn cancel_translation(&mut self) {
         self.translation_id += 1;
         self.translation = Translation::Idle;
         self.translated_to = None;
+    }
+}
+
+#[cfg(test)]
+impl State {
+    /// Untuk tes di modul lain: memutar lagu itu tanpa pemutar, dengan lirik yang belum dimuat.
+    pub fn play(&mut self, playback: Playback) {
+        if playback.track.id != self.track_id {
+            self.reload();
+            self.track_id.clone_from(&playback.track.id);
+        }
+        self.playback = Some(playback);
+    }
+}
+
+/// Mengisi arti yang belum ada dari baris yang teksnya sama.
+fn keep_meanings(lines: &mut [(i64, Line)], from: &[(i64, Line)]) {
+    for (_, line) in lines.iter_mut().filter(|(_, line)| line.meaning.is_none()) {
+        let mut same = from.iter().filter(|(_, other)| other.text == line.text);
+        line.meaning = same.find_map(|(_, other)| other.meaning.clone());
     }
 }
 
@@ -385,7 +469,7 @@ fn load_lyrics(track: &Track, shared: &Mutex<State>, cache_dir: &Path) {
             if state.track_id != track.id {
                 return;
             }
-            state.lyrics = Lyrics::Offline;
+            state.set_lyrics(Lyrics::Offline);
         }
         thread::sleep(RETRY);
     };
@@ -409,13 +493,12 @@ fn show_lyrics(track_id: &str, lrc: &str, shared: &Mutex<State>) {
     let lines = pinyin::annotate(lrc::parse(lrc));
     let mut state = shared.lock().unwrap();
     if state.track_id == track_id {
-        state.cancel_translation();
-        state.lyrics = if lines.is_empty() {
+        let lyrics = if lines.is_empty() {
             Lyrics::NotFound
         } else {
             Lyrics::Found(lrc::origin(lrc))
         };
-        state.lines = lines;
+        state.fill(lyrics, lines);
     }
 }
 
@@ -426,7 +509,9 @@ fn translate(shared: &Arc<Mutex<State>>, platform: &dyn Platform, cache_dir: &Pa
         return;
     }
     state.cancel_translation();
-    for (_, line) in &mut state.lines {
+    let State { lines, saved, .. } = &mut *state;
+    let saved = saved.iter_mut().flat_map(|(_, lines)| lines);
+    for (_, line) in lines.iter_mut().chain(saved) {
         line.meaning = None;
     }
     let Some(target) = state.meaning else {
@@ -646,6 +731,114 @@ mod tests {
         assert_eq!(state.translated_to, None, "diterjemahkan lagi");
         state.reload();
         assert_eq!(text(&state, 0), None);
+    }
+
+    /// Lagu yang liriknya sudah dimuat, dan sudah ada artinya.
+    fn translated() -> State {
+        let mut state = state(false, 10_000);
+        state.track_id = "a".into();
+        state.lyrics = Lyrics::Found(Some(Service::NetEase));
+        (state.meaning, state.translated_to) = (Some("id"), Some("id"));
+        for (_, line) in &mut state.lines {
+            line.meaning = Some(format!("arti {}", line.text));
+        }
+        state
+    }
+
+    #[test]
+    fn lyrics_being_edited_are_shown_before_they_are_saved() {
+        let mut state = translated();
+        let edited = vec![(10_000, line("baru")), (30_000, line("b"))];
+        state.preview("lagu lain", edited.clone());
+        assert_eq!(text(&state, 0).as_deref(), Some("a"));
+        state.preview("a", edited);
+        assert_eq!(text(&state, 0).as_deref(), Some("baru"));
+        let meanings = state.lines.iter().map(|(_, line)| line.meaning.as_deref());
+        assert_eq!(meanings.collect::<Vec<_>>(), [None, Some("arti b")]);
+        assert_eq!(state.translated_to, Some("id"), "tidak diterjemahkan lagi");
+
+        state.preview("a", vec![(9_000, line("lain lagi"))]);
+        assert_eq!(text(&state, 0).as_deref(), Some("lain lagi"));
+        for _ in 0..2 {
+            state.end_preview();
+            assert_eq!(text(&state, 0).as_deref(), Some("a"), "yang tersimpan");
+            assert_eq!(state.lines[0].1.meaning.as_deref(), Some("arti a"));
+            assert_eq!(state.lyrics, Lyrics::Found(Some(Service::NetEase)));
+        }
+    }
+
+    /// Notch yang terbuka hanya menampilkan lirik yang ditemukan.
+    #[test]
+    fn a_song_without_lyrics_shows_the_ones_being_written() {
+        let mut state = translated();
+        (state.lyrics, state.lines) = (Lyrics::NotFound, Vec::new());
+        state.preview("a", vec![(1_000, line("baru"))]);
+        assert_eq!(state.lyrics, Lyrics::Found(None));
+        state.preview("a", Vec::new());
+        assert_eq!(state.lyrics, Lyrics::NotFound);
+        state.end_preview();
+        assert_eq!((state.lyrics, state.lines.len()), (Lyrics::NotFound, 0));
+    }
+
+    #[test]
+    fn a_lost_connection_leaves_the_lyrics_being_written() {
+        let mut state = translated();
+        (state.lyrics, state.lines) = (Lyrics::Searching, Vec::new());
+        state.preview("a", vec![(1_000, line("baru"))]);
+        assert_eq!(state.saved_lyrics(), Lyrics::Searching);
+        state.set_lyrics(Lyrics::Offline);
+        assert_eq!(state.lyrics, Lyrics::Found(None));
+        assert_eq!(state.saved_lyrics(), Lyrics::Offline);
+        state.end_preview();
+        assert_eq!(state.lyrics, Lyrics::Offline);
+        state.set_lyrics(Lyrics::NotFound);
+        assert_eq!(state.saved_lyrics(), Lyrics::NotFound);
+    }
+
+    #[test]
+    fn newly_loaded_lyrics_end_the_preview() {
+        let mut state = translated();
+        state.preview("a", vec![(9_000, line("baru"))]);
+        let before = state.revision();
+        let shared = Mutex::new(state);
+        show_lyrics("a", "[00:10.00]dimuat", &shared);
+        let mut state = shared.into_inner().unwrap();
+        assert_ne!(state.revision(), before);
+        state.end_preview();
+        assert_eq!(text(&state, 0).as_deref(), Some("dimuat"));
+
+        state.preview("a", vec![(9_000, line("baru"))]);
+        let before = state.revision();
+        state.reload();
+        assert_ne!(state.revision(), before);
+        state.end_preview();
+        assert_eq!(text(&state, 0), None, "sedang dicari lagi");
+    }
+
+    #[test]
+    fn meanings_found_during_a_preview_are_kept() {
+        let mut state = translated();
+        for (_, line) in &mut state.lines {
+            line.meaning = None;
+        }
+        state.preview("a", vec![(9_000, line("baru")), (30_000, line("b"))]);
+        state.lines[1].1.meaning = Some("arti b".into());
+        state.end_preview();
+        assert_eq!(state.lines[2].1.meaning.as_deref(), Some("arti b"));
+    }
+
+    #[test]
+    fn another_language_during_a_preview_replaces_all_meanings() {
+        let mut state = translated();
+        state.preview("a", vec![(10_000, line("baru"))]);
+        state.meaning = Some("en");
+        let shared = Arc::new(Mutex::new(state));
+        translate(&shared, &FakePlatform, Path::new(""));
+        let mut state = shared.lock().unwrap();
+        state.end_preview();
+        assert_eq!(text(&state, 0).as_deref(), Some("a"));
+        assert_eq!(state.lines[0].1.meaning, None, "bahasa yang lama");
+        assert_eq!(state.translated_to, None, "diterjemahkan lagi");
     }
 
     #[test]

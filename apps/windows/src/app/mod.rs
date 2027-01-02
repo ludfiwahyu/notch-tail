@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use notch_tail_core::app::menu::{self, Choice};
+use notch_tail_core::features::lyrics::editor::host::Host as _;
 use notch_tail_core::features::lyrics::editor::page::Action as EditorAction;
 use notch_tail_core::features::lyrics::lrc;
 use notch_tail_core::features::music::sync;
@@ -23,7 +24,6 @@ use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Owned, Result, init_sta, w};
 
@@ -295,7 +295,7 @@ impl App {
                     if message.message == WM_QUIT {
                         return Ok(());
                     }
-                    if message.message == WM_KEYDOWN && self.takes_key(&message) {
+                    if self.editor_takes(&message) {
                         continue;
                     }
                     // Membuat WM_CHAR untuk huruf yang diketik.
@@ -304,21 +304,10 @@ impl App {
                 }
             }
             let started = Instant::now();
-            let preferences = self.moving_preferences(started);
-            if let Some(preferences) = preferences {
-                preferences.draw(started);
-            }
-            let popup = self.popup.get();
-            let popup = popup.filter(|popup| popup.is_moving(started));
-            if let Some(popup) = popup {
-                popup.draw(started);
-            }
-            let next = self.next_frame(started);
-            let wait = match next {
-                _ if (preferences.is_some() || popup.is_some()) && next != Some(Duration::ZERO) => {
-                    Some(1)
-                }
+            let is_moving = self.draw_windows(started);
+            let wait = match self.next_frame(started) {
                 Some(Duration::ZERO) => None,
+                _ if is_moving => Some(1),
                 Some(wait) => Some(wait.as_millis() as u32 + 1),
                 None => Some(INFINITE),
             };
@@ -360,10 +349,22 @@ impl App {
         }
     }
 
-    /// Jendela pengaturan, bila ada isinya yang sedang bergerak.
-    fn moving_preferences(&self, now: Instant) -> Option<&Preferences> {
-        let preferences = self.preferences.get()?;
-        (preferences.is_open() && preferences.is_moving(now)).then_some(preferences)
+    /// Menggambar jendela lain yang isinya sedang bergerak. `true` bila ada.
+    fn draw_windows(&self, now: Instant) -> bool {
+        let preferences = self.preferences.get();
+        let preferences = preferences.filter(|window| window.is_open() && window.is_moving(now));
+        if let Some(preferences) = preferences {
+            preferences.draw(now);
+        }
+        let popup = self.popup.get().filter(|popup| popup.is_moving(now));
+        if let Some(popup) = popup {
+            popup.draw(now);
+        }
+        let editor = self.editor().filter(|editor| editor.is_moving());
+        if let Some(editor) = &editor {
+            editor.draw(now);
+        }
+        preferences.is_some() || popup.is_some() || editor.is_some()
     }
 
     /// Pesan untuk jendela notch ke-`index`. `None` berarti pesannya diteruskan ke Windows.
@@ -581,7 +582,7 @@ impl App {
         };
         let lowest = self.with_notch(|notch| notch.lowest());
         // Liriknya sudah ada saat jendelanya muncul.
-        self.follow_editor(&editor);
+        editor.follow(self.settings.borrow().offset_ms);
         editor.open(lowest);
         self.tick();
     }
@@ -625,13 +626,15 @@ impl App {
         result
     }
 
-    /// Tombol untuk editor lirik, sebelum sampai ke kotak teksnya.
-    fn takes_key(&self, message: &MSG) -> bool {
+    /// Tombol dan roda mouse untuk editor lirik, sebelum sampai ke kotak teksnya.
+    fn editor_takes(&self, message: &MSG) -> bool {
+        if !matches!(message.message, WM_KEYDOWN | WM_MOUSEWHEEL) {
+            return false;
+        }
         let Some(editor) = self.editor() else {
             return false;
         };
-        let key = VIRTUAL_KEY(message.wParam.0 as u16);
-        let (taken, action) = editor.key(message.hwnd, key);
+        let (taken, action) = editor.intercept(message);
         if let Some(action) = action {
             self.grant_editor(action);
         }
@@ -642,25 +645,10 @@ impl App {
     fn grant_editor(&self, action: EditorAction) {
         match action {
             EditorAction::Close => self.leave(Leaving::Editor),
-            EditorAction::PlayPause => self.control(Control::PlayPause),
             EditorAction::Refetch => self.refetch(),
             // Sudah dikerjakan editornya.
-            EditorAction::Search
-            | EditorAction::Choose(_)
-            | EditorAction::PlayLine
-            | EditorAction::Stamp
-            | EditorAction::Shift(_)
-            | EditorAction::Save => {}
+            _ => {}
         }
-    }
-
-    fn follow_editor(&self, editor: &Editor) {
-        let (playback, lyrics) = {
-            let state = self.sync.lock().unwrap();
-            (state.playback().cloned(), state.lyrics)
-        };
-        let offset_ms = self.settings.borrow().offset_ms;
-        editor.follow(playback.as_ref(), lyrics, offset_ms);
     }
 
     fn has_changes(&self) -> bool {
@@ -753,7 +741,7 @@ impl App {
             popup.watch();
         }
         if let Some(editor) = self.editor() {
-            self.follow_editor(&editor);
+            editor.follow(self.settings.borrow().offset_ms);
         }
         self.follow_tabs();
         let popup = self.open_popup_now();
@@ -823,9 +811,7 @@ impl App {
         drop(notches);
         if self.waiting.get() {
             self.draw_notches(now);
-            if let Some(preferences) = self.moving_preferences(now) {
-                preferences.draw(now);
-            }
+            self.draw_windows(now);
         }
         let automatic = settings.auto_update;
         drop(settings);

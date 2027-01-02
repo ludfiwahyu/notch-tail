@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
-use notch_tail_core::features::lyrics::lrc;
+use notch_tail_core::features::lyrics::{Line, lrc};
 use notch_tail_core::features::mirror::Failure;
 use notch_tail_core::features::music::sync::{self, Lyrics, State};
 use notch_tail_core::features::music::{Command, Error, Platform, Playback, Player, Repeat, Track};
@@ -499,6 +499,35 @@ fn a_playing_song_shows_its_cover_and_lyrics() {
     let [blue, _, red, alpha] = picture.at(art.x + art.width / 2.0, art.y + art.height / 2.0);
     assert!(red > blue && alpha == 255, "sampulnya oranye");
     assert!(picture.has_ink(layout.lyrics), "liriknya tertulis");
+}
+
+/// Baris yang sedang tampil ikut berubah selama diedit, tanpa menunggu baris berikutnya.
+#[test]
+fn a_line_changes_in_the_notch_while_it_is_edited() {
+    let mut scenery = Scenery::new(Some(song(false)), 96);
+    let settings = Settings::default();
+    let mut picture = |edited: Option<&str>| {
+        {
+            let mut state = scenery.state.lock().unwrap();
+            let line = |text: &str| Line {
+                text: text.into(),
+                pinyin: None,
+                meaning: None,
+            };
+            match edited {
+                Some(text) => state.preview("song:tes", vec![(0, line(text))]),
+                None => state.end_preview(),
+            }
+        }
+        // Notch yang tertutup kosong selama lagunya dijeda.
+        scenery.picture(&settings, true, AWAY).pixels
+    };
+    let saved = picture(None);
+    assert!(picture(None) == saved, "lagunya dijeda");
+    let first = picture(Some("Sedang diedit"));
+    assert!(first != saved);
+    assert!(picture(Some("Sedang diedit lagi")) != first);
+    assert!(picture(None) == saved);
 }
 
 #[test]

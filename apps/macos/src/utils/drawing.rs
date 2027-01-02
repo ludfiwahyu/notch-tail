@@ -7,11 +7,11 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
-    NSBezierPath, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSFont, NSFontAttributeName,
-    NSFontCharacterSetAttribute, NSFontDescriptor, NSFontFamilyAttribute, NSFontManager,
-    NSFontTraitMask, NSFontWeight, NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular,
-    NSFontWeightSemibold, NSForegroundColorAttributeName, NSGraphicsContext, NSImage,
-    NSImageSymbolConfiguration, NSLineBreakMode, NSMutableParagraphStyle,
+    NSBezierPath, NSBitmapImageRep, NSColor, NSColorSpace, NSDeviceRGBColorSpace, NSFont,
+    NSFontAttributeName, NSFontCharacterSetAttribute, NSFontDescriptor, NSFontFamilyAttribute,
+    NSFontManager, NSFontTraitMask, NSFontWeight, NSFontWeightLight, NSFontWeightMedium,
+    NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSGraphicsContext,
+    NSImage, NSImageSymbolConfiguration, NSLineBreakMode, NSMutableParagraphStyle,
     NSParagraphStyleAttributeName, NSStringDrawing, NSStringDrawingOptions,
     NSStringNSExtendedStringDrawing, NSTextAlignment,
 };
@@ -21,8 +21,10 @@ use objc2_foundation::{
     NSArray, NSCharacterSet, NSDictionary, NSPoint, NSRect, NSSet, NSSize, NSString,
 };
 
+use crate::notch::geometry::Rect;
 use crate::settings::page::{Family, HAN};
-use crate::settings::{Typeface, Weight};
+use crate::settings::{Color, Typeface, Weight};
+use notch_tail_core::utils::drawing::Paint;
 
 /// Font untuk menulis lirik. Font yang sudah dihapus diganti dengan font bawaan sistem.
 pub fn font(typeface: &Typeface, size: f64) -> Retained<NSFont> {
@@ -82,6 +84,32 @@ pub fn families(mtm: MainThreadMarker) -> Vec<Family> {
         .collect();
     families.sort_by_key(|family| family.name.to_lowercase());
     families
+}
+
+/// Merah, hijau, dan birunya.
+pub fn rgb(color: &NSColor) -> Color {
+    let (mut red, mut green, mut blue, mut alpha) = (0.0, 0.0, 0.0, 0.0);
+    let color = color
+        .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+        .expect("warna dari color well dan warna aksen bisa diubah ke sRGB");
+    // SAFETY: keempat pointer menunjuk variabel lokal.
+    unsafe { color.getRed_green_blue_alpha(&mut red, &mut green, &mut blue, &mut alpha) };
+    let [red, green, blue] = [red, green, blue].map(|value| (value * 255.0).round() as u8);
+    Color(red, green, blue)
+}
+
+/// Warna dari `core`.
+pub fn color(Paint { color, alpha }: Paint) -> Retained<NSColor> {
+    let [red, green, blue] = color;
+    NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, alpha)
+}
+
+/// Letak dari `core`, untuk view yang koordinatnya dimulai dari kiri atas.
+pub fn native(area: Rect) -> NSRect {
+    NSRect::new(
+        NSPoint::new(area.x, area.y),
+        NSSize::new(area.width, area.height),
+    )
 }
 
 /// Persegi bersudut bulat.

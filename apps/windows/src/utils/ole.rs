@@ -99,7 +99,7 @@ pub fn encode(text: &str) -> Vec<u8> {
 }
 
 /// Memori bersama yang berisi `bytes`.
-fn allocate(bytes: &[u8]) -> Result<HGLOBAL> {
+pub fn allocate(bytes: &[u8]) -> Result<HGLOBAL> {
     // SAFETY: yang ditulis sebanyak yang diminta, selama memorinya terkunci.
     unsafe {
         let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;

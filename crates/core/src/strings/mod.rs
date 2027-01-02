@@ -109,6 +109,8 @@ pub struct Strings {
 
     // Editor lirik.
     pub editor_title: &'static str,
+    /// Nama kolom pencarian di jendela yang sempit.
+    pub find_lyrics: &'static str,
     pub song_title: &'static str,
     pub artist: &'static str,
     pub search: &'static str,
@@ -126,14 +128,43 @@ pub struct Strings {
     pub no_lyrics_here: &'static str,
     pub fetch_failed: &'static str,
     pub same_lyrics: &'static str,
-    pub save_to_use: &'static str,
+    pub save_to_keep: &'static str,
+    /// Untuk hasil yang liriknya ada di editor.
+    pub opened: &'static str,
+    /// Lirik mana yang ada di editor. Tiga yang berakhir dengan "dari" diikuti nama layanannya.
+    pub in_editor: &'static str,
+    pub fetching_from: &'static str,
+    pub result_from: &'static str,
+    pub saved_from: &'static str,
+    pub saved_edit: &'static str,
+    pub saved_lyrics: &'static str,
+    pub pasted_lyrics: &'static str,
+    /// Yang ditulis untuk lagu yang belum punya lirik.
+    pub new_lyrics: &'static str,
+    pub no_lyrics_yet: &'static str,
+    /// Keterangan di belakangnya.
+    pub not_saved: &'static str,
+    pub changed: &'static str,
+    /// Yang waktunya digeser tombol di sampingnya.
+    pub all_lines: &'static str,
+    pub this_line: &'static str,
+    /// Satuan detik, dan tanda desimalnya.
+    pub seconds: &'static str,
+    pub decimal: &'static str,
     pub play_line: &'static str,
     pub stamp_line: &'static str,
     pub line_without_time: &'static str,
-    pub appear_sooner: &'static str,
-    pub appear_later: &'static str,
-    /// Geseran besar dan kecil.
-    pub seconds: [&'static str; 2],
+    /// Baris yang tidak ada teksnya.
+    pub gap: &'static str,
+    /// Tombol yang muncul saat baris yang sedang dinyanyikan tidak terlihat.
+    pub current_line: &'static str,
+    pub empty_editor: &'static str,
+    pub write_lyrics: &'static str,
+    pub revert: &'static str,
+    pub paste: &'static str,
+    pub nothing_to_paste: &'static str,
+    pub copy: &'static str,
+    pub copied: &'static str,
     pub fetch_again: &'static str,
     pub save: &'static str,
     pub do_not_save: &'static str,
