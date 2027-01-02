@@ -49,7 +49,8 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
       - run: cargo clippy --locked -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
-      - run: cargo test --locked -p notch-tail-core -p notch-tail-windows
+      - run: .github/test.sh -p notch-tail-core -p notch-tail-windows
+        shell: bash
       - run: apps/windows/package/bundle.sh
         shell: bash
       - uses: actions/upload-artifact@v7
@@ -70,7 +71,7 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
       - run: cargo clippy --locked -p notch-tail-core -p notch-tail-macos --all-targets -- -D warnings
-      - run: cargo test --locked -p notch-tail-core -p notch-tail-macos
+      - run: .github/test.sh -p notch-tail-core -p notch-tail-macos
       - run: apps/macos/package/bundle.sh
       - run: apps/macos/package/dmg.sh "target/Notch Tail.app" target/notch-tail-macos-arm64.dmg
       - uses: actions/upload-artifact@v7
