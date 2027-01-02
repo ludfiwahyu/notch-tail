@@ -1,0 +1,20 @@
+[package]
+name = "notch-tail-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Logika Notch Tail yang dipakai di semua platform"
+
+[dependencies]
+base64 = "0.22.1"
+ferrous-opencc = "0.4.0"
+flate2 = "1.2.0"
+jieba-rs = "0.12.1"
+pinyin_pro = "3.29.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10.9"
+tempfile = "3.23.0"
+toml = "1.2.3"
+ureq = { version = "3.6.1", features = ["json"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }

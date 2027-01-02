@@ -1,0 +1,113 @@
+# Menguji dan membangun aplikasi di kedua platform. Setiap push ke main juga menjadi release baru,
+# yang dipasang sendiri oleh aplikasi pengguna. Aturan branch-nya ada di CONTRIBUTING.md.
+name: Release
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+
+permissions:
+  contents: read
+
+# Release di main terbit satu per satu, supaya versi yang lebih lama tidak terbit belakangan.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      # Kosong di luar main. Build tanpa nomor release tidak pernah memperbarui dirinya.
+      number: ${{ steps.number.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: number
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          RUN: ${{ github.run_number }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([0-9]*\.[0-9]*\)\..*"$/\1/p' Cargo.toml)
+          test -n "$version"
+          echo "number=$version.$RUN" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      NOTCH_TAIL_VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy --locked -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
+      # Windows Server hanya menampilkan ikon, sedangkan tes rak memeriksa gambar isi filenya.
+      - run: reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v IconsOnly /t REG_DWORD /d 0 /f
+      - run: .github/test.sh -p notch-tail-core -p notch-tail-windows
+        shell: bash
+      - run: apps/windows/package/bundle.sh
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: target/notch-tail-windows-x64-*
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      NOTCH_TAIL_VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy --locked -p notch-tail-core -p notch-tail-macos --all-targets -- -D warnings
+      - run: .github/test.sh -p notch-tail-core -p notch-tail-macos
+      - run: apps/macos/package/bundle.sh
+      - run: apps/macos/package/dmg.sh "target/Notch Tail.app" target/notch-tail-macos-arm64.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: target/notch-tail-macos-arm64.dmg
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, macos]
+    if: needs.version.outputs.number != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      # gh baru menerbitkan release-nya setelah semua filenya terunggah.
+      - run: |
+          gh release create "$TAG" notch-tail-* \
+            --target "$GITHUB_SHA" --title "Notch Tail ${TAG#v}" --generate-notes --latest
+      # Halaman dan tag-nya tetap ada, supaya perubahan dan commit setiap versi bisa dicari.
+      - name: Hapus file versi lama
+        shell: bash
+        run: |
+          files=$(gh release view "$TAG" --json isDraft,assets --jq 'select(.isDraft | not) | .assets | length')
+          test "$files" = 3
+          gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | select(.tag_name != env.TAG) | .assets[].url' |
+            while read -r file; do
+              gh api --method DELETE "$file"
+            done

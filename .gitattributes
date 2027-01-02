@@ -1,0 +1,2 @@
+# Skrip shell harus memakai LF, juga saat repo ini dibuka di Windows.
+*.sh text eol=lf

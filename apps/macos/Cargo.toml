@@ -1,0 +1,281 @@
+[package]
+name = "notch-tail-macos"
+version.workspace = true
+edition.workspace = true
+description = "Notch macOS untuk Spotify, lengkap dengan lirik, pinyin, dan artinya"
+license.workspace = true
+
+[[bin]]
+name = "notch-tail"
+path = "src/main.rs"
+
+[dependencies]
+notch-tail-core = { path = "../../crates/core" }
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+    "NSApplication",
+    "NSAttributedString",
+    "NSAccessibility",
+    "NSAccessibilityConstants",
+    "NSAccessibilityProtocols",
+    "NSAnimation",
+    "NSAnimationContext",
+    "NSAppearance",
+    "NSBezierPath",
+    "NSBox",
+    "NSButtonCell",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSCell",
+    "NSColor",
+    "NSColorPanel",
+    "NSColorSpace",
+    "NSColorWell",
+    "NSClipView",
+    "NSControl",
+    "NSDragging",
+    "NSDraggingItem",
+    "NSDraggingSession",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSFontManager",
+    "NSGradient",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSGridView",
+    "NSImage",
+    "NSImageView",
+    "NSImageRep",
+    "NSLayoutAnchor",
+    "NSLayoutConstraint",
+    "NSMenu",
+    "NSMenuItem",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSPopover",
+    "NSParagraphStyle",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSPopUpButton",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSSavePanel",
+    "NSScreen",
+    "NSScrollView",
+    "NSShadow",
+    "NSSharingService",
+    "NSStackView",
+    "NSUserInterfaceLayout",
+    "NSSlider",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSStringDrawing",
+    "NSSwitch",
+    "NSText",
+    "NSTextField",
+    "NSTextInputClient",
+    "NSTextView",
+    "NSTrackingArea",
+    "NSView",
+    "NSViewController",
+    "NSVisualEffectView",
+    "NSWindow",
+    "NSWorkspace",
+    "NSHapticFeedback",
+    "NSSound",
+    "NSAlert",
+    "block2",
+    "objc2-uniform-type-identifiers",
+] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-quartz-core",
+    "AVAnimation",
+    "AVCaptureDevice",
+    "AVCaptureInput",
+    "AVCaptureSession",
+    "AVCaptureVideoPreviewLayer",
+    "AVMediaFormat",
+] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "AudioHardware",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFCGTypes",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "CFData",
+    "CFMachPort",
+    "CFRunLoop",
+    "CFUUID",
+    "CFURL",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGContext",
+    "CGImage",
+    "CGColor",
+    "CGPath",
+    "CGDirectDisplay",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+    "CGColorSpace",
+    "libc",
+] }
+objc2-core-image = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-video",
+    "CIContext",
+    "CIImage",
+] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+] }
+objc2-event-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "EKCalendar",
+    "EKCalendarItem",
+    "EKEvent",
+    "EKEventStore",
+    "EKObject",
+    "EKReminder",
+    "EKSource",
+    "EKTypes",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "libc",
+    "objc2-core-foundation",
+    "objc2-core-services",
+    "NSAppleEventDescriptor",
+    "NSArray",
+    "NSBundle",
+    "NSCalendar",
+    "NSCharacterSet",
+    "NSData",
+    "NSDate",
+    "NSDateFormatter",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSError",
+    "NSGeometry",
+    "NSKeyValueCoding",
+    "NSLocale",
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
+    "NSPredicate",
+    "NSProcessInfo",
+    "NSRange",
+    "NSRunLoop",
+    "NSSet",
+    "NSString",
+    "NSTimer",
+    "NSTimeZone",
+    "NSURL",
+    "NSUndoManager",
+    "NSValue",
+    "NSDistributedNotificationCenter",
+    "NSIndexSet",
+    "NSUserDefaults",
+] }
+objc2-image-io = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-graphics",
+    "CGImageDestination",
+    "CGImageProperties",
+    "CGImageSource",
+] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "libc",
+    "ps",
+] }
+objc2-pdf-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-app-kit",
+    "PDFDocument",
+    "PDFPage",
+] }
+objc2-quick-look-thumbnailing = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "QLThumbnailGenerationRequest",
+    "QLThumbnailGenerator",
+    "QLThumbnailRepresentation",
+] }
+objc2-quick-look-ui = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-app-kit",
+    "QLPreviewItem",
+    "QLPreviewPanel",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "CAAnimation",
+    "CABase",
+    "CAFrameRateRange",
+    "CAGradientLayer",
+    "CALayer",
+    "CAMediaTiming",
+    "CAMediaTimingFunction",
+    "CAShapeLayer",
+    "CATransaction",
+    "CATransform3D",
+] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2",
+    "objc2-foundation",
+    "SMAppService",
+] }
+objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "UTCoreTypes",
+    "UTType",
+] }
+objc2-vision = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-video",
+    "VNGenerateForegroundInstanceMaskRequest",
+    "VNObservation",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNTypes",
+] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+ureq = { version = "3.6.1", features = ["json"] }
+toml = "1.2.3"
