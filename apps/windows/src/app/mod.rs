@@ -770,12 +770,25 @@ impl App {
         } else {
             preferences.and_then(Preferences::preview)
         };
-        let unlocked = shortcuts::is_held(&settings.unlock);
-        let in_use = preferences.and_then(Preferences::in_use);
-        let in_use = in_use.or_else(|| self.editor().and_then(|editor| editor.in_use()));
+        // Selama jendela pengaturan terlihat, yang diatur juga terlihat, dan bisa diraih tanpa menahan
+        // tombol.
+        let shown = preferences.and_then(Preferences::shown);
+        let unlocked = shown.is_some() || shortcuts::is_held(&settings.unlock);
+        // Popup yang sedang terbuka dipakai bersama jendelanya, dan tetap di atas semuanya.
+        if popup.is_none() {
+            let editor = self.editor().and_then(|editor| editor.in_use());
+            if let Some(preferences) = preferences {
+                preferences.make_way(editor);
+            }
+            let window = editor.or(shown);
+            for notch in &mut *notches {
+                notch.make_way(window, now);
+            }
+            self.overlay.borrow_mut().make_way(window, now);
+        }
         let updated = notches.iter_mut().try_for_each(|notch| {
             notch.unlocked = unlocked;
-            notch.in_use = in_use;
+            notch.configuring = shown.is_some();
             notch.menu_open = popup.is_some();
             notch.preview = preview;
             notch.update(&self.sync.lock().unwrap(), &settings, now)
@@ -784,6 +797,7 @@ impl App {
             let (mut overlay, state) = (self.overlay.borrow_mut(), self.sync.lock().unwrap());
             let was_shown = overlay.is_shown();
             overlay.unlocked = unlocked;
+            overlay.configuring = shown.is_some();
             let updated = overlay.update(&state, &settings, shows_lyrics, now);
             // Liriknya bisa muncul karena pilihan di menu, dan tidak boleh menutupi menu itu.
             if let Some(popup) = popup.filter(|_| overlay.is_shown() && !was_shown) {
@@ -1041,6 +1055,13 @@ impl App {
         let now = Instant::now();
         for notch in &*self.notches.borrow() {
             notch.show_change(now);
+        }
+        if self
+            .preferences
+            .get()
+            .is_some_and(Preferences::shows_lyrics)
+        {
+            self.overlay.borrow().show_change(now);
         }
         match new.sample_since(&old) {
             Some(Sample::Title) => self.with_notch(|notch| notch.show_title(now)),

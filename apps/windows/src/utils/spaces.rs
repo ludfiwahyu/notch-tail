@@ -72,8 +72,10 @@ impl Cover {
     #[cfg(test)]
     pub fn over(front: Front) -> Self {
         Self {
+            window: Some(HWND::default()),
             front,
-            ..Self::default()
+            // Selalu dianggap baru saja diperiksa.
+            checked_at: Some(Instant::now() + Duration::from_secs(60 * 60)),
         }
     }
 }

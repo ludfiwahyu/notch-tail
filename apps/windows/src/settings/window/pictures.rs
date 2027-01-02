@@ -131,6 +131,14 @@ impl Desk {
 }
 
 #[test]
+fn the_window_is_always_on_top() {
+    let preferences = Preferences::new(Box::new(|_, _, _| None)).unwrap();
+    // SAFETY: fungsinya hanya membaca gaya jendelanya.
+    let style = unsafe { GetWindowLongPtrW(preferences.handle(), GWL_EXSTYLE) };
+    assert_ne!(style & WS_EX_TOPMOST.0 as isize, 0);
+}
+
+#[test]
 fn rows_never_run_into_their_controls() {
     for language in Language::ALL {
         for size in [SMALLEST, WINDOW] {

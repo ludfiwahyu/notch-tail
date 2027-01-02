@@ -72,13 +72,15 @@ Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.t
 
 Susunannya seperti di macOS: **Umum**, **Notch** (Tampilan, Letak & Ukuran, Perilaku, Game & Layar Penuh), **Musik** (Pemutar, Lirik, Lirik Melayang), **Fitur lain** (HUD, Baterai, Rak File, Cermin), dan **Tentang**. Jendelanya mengikuti mode gelap dan warna aksen Windows. Setiap perubahan langsung terlihat di notch, dengan lirik contoh bila tidak ada lagu.
 
+Jendela pengaturan selalu berada di atas aplikasi lain. Selama jendela itu terbuka, notch dan lirik yang melayang juga tetap terlihat di atas game atau film, dan bisa dipakai dengan mouse tanpa menahan **F10+F11**.
+
 Di **Pemutar**, **Tampilkan pemutar** menyembunyikan sampul, visualizer, dan tombolnya, jadi hanya liriknya yang tampil. **Tema pemutar** memilih isi notch yang terbuka: **Lengkap**, **Hanya tombol**, atau **Mengapit lirik**, dengan sampul di kiri, tombol di kanan, dan lirik di antaranya.
 
 Ukuran sampul dan pemutar yang lengkap diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama cermin tampil, pemutarnya setinggi cerminnya.
 
 Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
 
-Di **Letak & Ukuran > Letak notch**, dua slider memindahkan notch ke mana saja di layar: **Dari kiri ke kanan** dan **Dari atas ke bawah**. Tempat biasanya 50% dan 0%, menempel di tengah atas layar. Di tempat lain notch melayang dengan keempat sudut membulat. Di dekat tepi layar, notch terbuka ke arah yang masih muat, misalnya ke atas bila berada di bawah. Notch tidak pernah menutupi taskbar. Selama jendela pengaturan atau editor lirik dipakai, notch yang melayang berada di belakang jendela itu, dan muncul sebentar di depan setiap kali pengaturannya diubah.
+Di **Letak & Ukuran > Letak notch**, dua slider memindahkan notch ke mana saja di layar: **Dari kiri ke kanan** dan **Dari atas ke bawah**. Tempat biasanya 50% dan 0%, menempel di tengah atas layar. Di tempat lain notch melayang dengan keempat sudut membulat. Di dekat tepi layar, notch terbuka ke arah yang masih muat, misalnya ke atas bila berada di bawah. Notch tidak pernah menutupi taskbar. Selama jendela pengaturan terbuka atau editor lirik dipakai, notch yang melayang berada di belakang jendela itu, dan muncul sebentar di depan setiap kali pengaturannya diubah.
 
 Pilihan di **Lirik**:
 
@@ -128,13 +130,15 @@ Notch dipasang di layar yang punya notch asli. Jika tidak ada, notch tiruan tamp
 
 Bagiannya dikelompokkan di sidebar: **Umum**, **Notch** (Tampilan, Letak & Ukuran, Perilaku, Game & Layar Penuh), **Musik** (Pemutar, Lirik, Lirik Melayang), **Fitur lain** (HUD, Baterai, Rak File, Kalender, Cermin), dan **Tentang**. Bahasanya Indonesia atau Inggris, dipilih di **Umum**. Setiap perubahan langsung terlihat di notch. Pengaturan yang redup sedang tidak ada pengaruhnya, misalnya ukuran lirik di notch selama liriknya melayang.
 
+Jendela pengaturan selalu berada di atas aplikasi lain, di semua space. Selama jendela itu terbuka, notch dan lirik yang melayang juga tetap terlihat di atas aplikasi layar penuh, dan bisa dipakai dengan mouse tanpa menahan ⌃⌥.
+
 Di **Pemutar**, **Tampilkan pemutar** menyembunyikan sampul, visualizer, dan tombolnya, jadi hanya liriknya yang tampil. **Tema pemutar** memilih isi notch yang terbuka: **Lengkap**, **Hanya tombol**, atau **Mengapit lirik**, dengan sampul di kiri, tombol di kanan, dan lirik di antaranya.
 
 Ukuran sampul dan pemutar yang lengkap diatur sendiri-sendiri di sebuah kisi. Seret sudut sampulnya, atau sudut judul dan tombolnya. Satu langkahnya 1 poin. Slider di bawahnya untuk angka yang tepat: **Ukuran sampul** 32 sampai 128, **Tinggi pemutar** 54 sampai 138, dan **Lebar pemutar** 430 sampai 578. Semakin kecil sampul dan pemutarnya, semakin tinggi letak liriknya. Selama kalender atau cermin tampil, pemutarnya setinggi keduanya.
 
 Di **Tampilan**, **Latar notch** punya tiga tema: **Hitam**, **Tembus pandang**, dan **Hanya di belakang objek**. Di tema terakhir, latarnya hanya ada di belakang sampul, visualizer, dan tombol, sedangkan bagian tengah notch kosong. Tema itu cocok untuk game yang skornya berada di tengah atas layar. **Kepekatan latar** mengatur dua tema terakhir, dari 0% sampai 100%.
 
-Di **Letak & Ukuran > Letak notch**, dua slider memindahkan notch ke mana saja di layar: **Dari kiri ke kanan** dan **Dari atas ke bawah**. Tempat biasanya 50% dan 0%, menempel di tengah atas layar. Di tempat lain notch melayang dengan keempat sudut membulat. Di dekat tepi layar, notch terbuka ke arah yang masih muat, misalnya ke atas bila berada di bawah. Notch tidak pernah menutupi Dock. Notch yang dipindahkan tidak lagi menutupi notch asli. Selama jendela pengaturan atau editor lirik dipakai, notch yang melayang berada di belakang jendela itu, dan muncul sebentar di depan setiap kali pengaturannya diubah.
+Di **Letak & Ukuran > Letak notch**, dua slider memindahkan notch ke mana saja di layar: **Dari kiri ke kanan** dan **Dari atas ke bawah**. Tempat biasanya 50% dan 0%, menempel di tengah atas layar. Di tempat lain notch melayang dengan keempat sudut membulat. Di dekat tepi layar, notch terbuka ke arah yang masih muat, misalnya ke atas bila berada di bawah. Notch tidak pernah menutupi Dock. Notch yang dipindahkan tidak lagi menutupi notch asli. Selama jendela pengaturan terbuka atau editor lirik dipakai, notch yang melayang berada di belakang jendela itu, dan muncul sebentar di depan setiap kali pengaturannya diubah.
 
 Pilihan di **Lirik**:
 

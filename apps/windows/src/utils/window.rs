@@ -112,6 +112,14 @@ pub fn has_cursor(area: RECT) -> bool {
     (area.left..area.right).contains(&x) && (area.top..area.bottom).contains(&y)
 }
 
+/// Meletakkan `window` tepat di belakang `other`, atau di atas semua jendela lain dengan
+/// `HWND_TOPMOST`. Letak, ukuran, dan fokusnya tidak berubah.
+pub fn put_after(window: HWND, other: HWND) {
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    // SAFETY: handle yang sudah tidak berlaku hanya membuat fungsinya gagal, jadi urutannya tetap.
+    let _ = unsafe { SetWindowPos(window, Some(other), 0, 0, 0, 0, flags) };
+}
+
 /// Daerah jendela itu dalam piksel layar. Kosong bila jendelanya sudah tidak ada.
 pub fn area(window: HWND) -> RECT {
     let mut area = RECT::default();

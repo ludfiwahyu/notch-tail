@@ -26,7 +26,7 @@ use windows::core::Result;
 
 use crate::components;
 use crate::components::brush::Brush;
-use crate::components::frame::{Frame, Sizes};
+use crate::components::frame::{Frame, Kind};
 use crate::components::text_box::TextBox;
 use crate::features::music::{Command, Playback};
 use crate::utils::drawing::Writer;
@@ -67,11 +67,13 @@ impl Editor {
         cache_dir: PathBuf,
         handler: Handler,
     ) -> Result<Self> {
-        let sizes = Sizes {
+        let kind = Kind {
             usual: WINDOW,
             smallest: SMALLEST,
+            has_children: true,
+            on_top: false,
         };
-        let frame = Frame::new(sizes, true, handler)?;
+        let frame = Frame::new(kind, handler)?;
         frame.set_title(text.editor_title);
         let theme = theme::read();
         frame.color(theme);

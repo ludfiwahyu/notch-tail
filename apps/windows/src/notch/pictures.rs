@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PW_CLIENTONLY, PrintWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, PW_RENDERFULLCONTENT, WINDOW_EX_STYLE, WS_POPUP,
+    GetClientRect, PW_RENDERFULLCONTENT, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{init_mta, w};
 
@@ -29,7 +29,8 @@ use super::*;
 use crate::features::battery::Battery;
 use crate::features::{music, shelf};
 use crate::settings::{
-    self, Color, Lock, LyricPlace, MAX_NEXT_LINES, PeekStyle, PlayerStyle, Roll, Source, Weight,
+    self, Color, Front, Fullscreen, Lock, LyricPlace, MAX_NEXT_LINES, PeekStyle, PlayerStyle, Roll,
+    Source, Weight,
 };
 use crate::utils::window::{Handler, Window};
 
@@ -707,7 +708,7 @@ fn a_notch_opened_by_its_shortcut_can_be_used_in_a_game() {
 }
 
 #[test]
-fn a_floating_notch_makes_way_for_the_window_in_use() {
+fn a_floating_notch_makes_way_for_the_settings_window() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
     let middle = Settings {
         notch_x: 50.0,
@@ -715,25 +716,56 @@ fn a_floating_notch_makes_way_for_the_window_in_use() {
         ..settings::defaults()
     };
     let handler: Handler = Box::new(|_, _, _| None);
-    let used = Window::new(w!("Tes"), WS_POPUP, WINDOW_EX_STYLE::default(), handler).unwrap();
-    let used = Some(used.handle);
+    let window = Window::new(w!("Tes"), WS_POPUP, WS_EX_TOPMOST, handler).unwrap();
+    let window = Some(window.handle);
     let (now, later) = (Instant::now(), Instant::now() + Duration::from_secs(5));
-    let behind = |scenery: &mut Scenery, in_use, now| {
-        let Scenery { notch, place, .. } = scenery;
-        notch.in_use = in_use;
-        notch.make_way(place, now);
-        notch.panel.behind()
+    let behind = |scenery: &mut Scenery, window, now| {
+        scenery.notch.make_way(window, now);
+        scenery.notch.panel.behind()
     };
-    assert_eq!(behind(&mut scenery, used, now), None, "di tempat biasa");
+    assert_eq!(behind(&mut scenery, window, now), None, "di tempat biasa");
     scenery.move_to(&middle);
-    assert_eq!(behind(&mut scenery, used, now), used);
+    assert_eq!(behind(&mut scenery, window, now), window);
     scenery.notch.show_change(now);
-    assert_eq!(behind(&mut scenery, used, now), None, "baru diatur");
-    assert_eq!(behind(&mut scenery, used, later), used);
-    scenery.notch.menu_open = true;
-    assert_eq!(behind(&mut scenery, None, later), used, "popupnya terbuka");
-    scenery.notch.menu_open = false;
-    assert_eq!(behind(&mut scenery, None, later), None);
+    assert_eq!(behind(&mut scenery, window, now), None, "baru diatur");
+    assert_eq!(behind(&mut scenery, window, later), window);
+    assert_eq!(behind(&mut scenery, None, later), None, "ditutup");
+}
+
+/// Kebalikannya, notch di tempat biasanya selalu ada di depan jendela pengaturan.
+#[test]
+fn a_notch_at_its_usual_place_stays_in_front_of_the_settings_window() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let handler: Handler = Box::new(|_, _, _| None);
+    let settings = Window::new(w!("Tes"), WS_POPUP, WS_EX_TOPMOST, handler).unwrap();
+    let notch = &mut scenery.notch;
+    // Jendela yang dibuat belakangan ada di depan, sama seperti jendela yang baru diklik.
+    assert!(!notch.panel.is_in_front_of(settings.handle));
+    notch.make_way(Some(settings.handle), Instant::now());
+    assert!(notch.panel.is_in_front_of(settings.handle));
+    assert!(!notch.yields);
+}
+
+#[test]
+fn a_fullscreen_app_does_not_hide_a_notch_that_is_being_set_up() {
+    let mut scenery = Scenery::new(Some(song(true)), 96);
+    let settings = Settings {
+        fullscreen: Fullscreen::Always,
+        ..settings::defaults()
+    };
+    let state = Arc::clone(&scenery.state);
+    let notch = &mut scenery.notch;
+    notch.cover = Cover::over(FILM);
+    for (configuring, hidden) in [(false, true), (true, false), (false, true)] {
+        notch.configuring = configuring;
+        let state = state.lock().unwrap();
+        notch.update(&state, &settings, Instant::now()).unwrap();
+        assert_eq!(
+            notch.is_hidden(),
+            hidden,
+            "pengaturan terbuka: {configuring}"
+        );
+    }
 }
 
 #[test]
@@ -766,9 +798,9 @@ fn an_open_notch_closes_when_a_game_starts() {
     assert!(!notch.hover.open);
 }
 
-/// Jendela pengaturan yang masih terbuka di belakang permainan meminta notch diperlihatkan terbuka.
+/// Jendela pengaturan selalu di atas, jadi yang sedang diatur juga terlihat selama main game.
 #[test]
-fn a_notch_shown_for_the_settings_window_does_not_catch_clicks_in_a_game() {
+fn the_settings_window_opens_the_notch_over_a_game() {
     let mut scenery = Scenery::new(Some(song(true)), 96);
     let settings = settings::defaults();
     scenery.picture(&settings, false, AWAY);
@@ -776,10 +808,9 @@ fn a_notch_shown_for_the_settings_window_does_not_catch_clicks_in_a_game() {
     notch.cover = Cover::over(GAME);
     notch.preview = Some(Preview::Open);
     for _ in 0..3 {
-        notch.follow_mouse(Point::new(0.0, 5.0), &settings, false, Instant::now());
+        notch.follow_mouse(AWAY, &settings, false, Instant::now());
     }
-    assert!(!notch.panel.is_clickable());
-    assert!(!notch.hover.open, "tidak menutupi permainannya");
+    assert!(notch.hover.open);
 }
 
 #[test]

@@ -351,6 +351,12 @@ impl Editor {
         self.ivars().window.isVisible()
     }
 
+    /// Jendelanya, selama dipakai.
+    pub fn in_use(&self) -> Option<&NSWindow> {
+        let window = &*self.ivars().window;
+        window.isMainWindow().then_some(window)
+    }
+
     pub fn owns(&self, window: &NSWindow) -> bool {
         *self.ivars().window == *window
     }

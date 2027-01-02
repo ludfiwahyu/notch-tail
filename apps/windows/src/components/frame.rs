@@ -5,7 +5,9 @@ use std::cell::{Cell, RefCell};
 
 use notch_tail_core::notch::geometry::{Point, Size};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmGetWindowAttribute, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
     InvalidateRect, MONITOR_DEFAULTTOPRIMARY, MonitorFromRect, ScreenToClient,
 };
@@ -25,33 +27,45 @@ pub const STYLE: WINDOW_STYLE =
     WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0 | WS_THICKFRAME.0);
 pub const EXTRA: WINDOW_EX_STYLE = WS_EX_NOREDIRECTIONBITMAP;
 
-/// Ukuran isi jendelanya, dalam poin.
+/// Sifat jendelanya, yang tetap sama selama jendelanya ada.
 #[derive(Clone, Copy)]
-pub struct Sizes {
+pub struct Kind {
+    /// Ukuran isinya, dalam poin.
     pub usual: Size,
     pub smallest: Size,
+    /// Ada jendela lain di dalamnya, misalnya kotak teks, yang tidak boleh tertutup gambarnya.
+    pub has_children: bool,
+    /// Selalu di atas jendela aplikasi lain, walaupun yang dipakai aplikasi lain itu.
+    pub on_top: bool,
 }
 
 pub struct Frame {
     window: Window,
-    sizes: Sizes,
-    /// Ada jendela lain di dalamnya, misalnya kotak teks, yang tidak boleh tertutup gambarnya.
-    has_children: bool,
+    kind: Kind,
     /// Permukaan dan ukurannya. `None` bila harus dibuat ulang.
     surface: RefCell<Option<(Surface, Extent)>>,
     /// Windows akan memberi tahu saat mouse keluar dari jendelanya.
     tracking: Cell<bool>,
+    /// Jendela yang sedang diberi jalan oleh jendela yang selalu di atas.
+    behind: Cell<Option<HWND>>,
 }
 
 impl Frame {
     /// Jendelanya belum tampil.
-    pub fn new(sizes: Sizes, has_children: bool, handler: Handler) -> Result<Self> {
+    pub fn new(kind: Kind, handler: Handler) -> Result<Self> {
+        // Diminta setelah jendelanya ada, WS_EX_TOPMOST diabaikan Windows selama yang dipakai aplikasi
+        // lain.
+        let extra = if kind.on_top {
+            EXTRA | WS_EX_TOPMOST
+        } else {
+            EXTRA
+        };
         Ok(Self {
-            window: Window::new(w!("Notch Tail"), STYLE, EXTRA, handler)?,
-            sizes,
-            has_children,
+            window: Window::new(w!("Notch Tail"), STYLE, extra, handler)?,
+            kind,
             surface: RefCell::default(),
             tracking: Cell::default(),
+            behind: Cell::default(),
         })
     }
 
@@ -71,6 +85,32 @@ impl Frame {
         Some(self.handle()).filter(|handle| *handle == front)
     }
 
+    /// Jendela yang selalu di atas mengalah pada jendela itu: letaknya tepat di belakangnya. Tanpa
+    /// jendela, letaknya kembali di atas.
+    pub fn stay_behind(&self, window: Option<HWND>) {
+        if self.behind.replace(window) != window {
+            window::put_after(self.handle(), window.unwrap_or(HWND_TOPMOST));
+        }
+    }
+
+    /// Jendelanya, selama terlihat: sudah dibuka, tidak diperkecil, dan tidak berada di desktop
+    /// virtual lain.
+    pub fn shown(&self) -> Option<HWND> {
+        let (handle, mut cloaked) = (self.handle(), 0_u32);
+        // SAFETY: jendelanya milik struct ini, dan ukuran `cloaked` ikut dikirim. Bila gagal,
+        // desktopnya dianggap sama.
+        let visible = unsafe {
+            let _ = DwmGetWindowAttribute(
+                handle,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            );
+            IsWindowVisible(handle).as_bool() && !IsIconic(handle).as_bool()
+        };
+        (visible && cloaked == 0).then_some(handle)
+    }
+
     pub fn set_title(&self, title: &str) {
         let title = HSTRING::from(title);
         // SAFETY: jendelanya milik struct ini, dan judulnya disalin.
@@ -86,8 +126,8 @@ impl Frame {
         let Ok((work, dpi)) = window::workspace(monitor) else {
             return;
         };
-        let usual = outer(self.sizes.usual, dpi);
-        let (_, shortest) = outer(self.sizes.smallest, dpi);
+        let usual = outer(self.kind.usual, dpi);
+        let (_, shortest) = outer(self.kind.smallest, dpi);
         let area = fit(work, lowest, usual, shortest);
         self.move_to(area, SWP_FRAMECHANGED);
     }
@@ -179,7 +219,7 @@ impl Frame {
             WM_GETMINMAXINFO => {
                 // SAFETY: jendelanya milik struct ini.
                 let dpi = unsafe { GetDpiForWindow(self.handle()) };
-                let (x, y) = outer(self.sizes.smallest, dpi);
+                let (x, y) = outer(self.kind.smallest, dpi);
                 // SAFETY: untuk pesan ini, `lparam` adalah alamat MINMAXINFO.
                 let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
                 info.ptMinTrackSize = POINT { x, y };
@@ -285,7 +325,7 @@ impl Frame {
             }
             return surface.draw(draw);
         }
-        let surface = if self.has_children {
+        let surface = if self.kind.has_children {
             Surface::behind_children(self.handle(), &extent)?
         } else {
             Surface::new(self.handle(), &extent)?
@@ -333,6 +373,61 @@ fn fit(work: RECT, top: i32, (width, height): (i32, i32), shortest: i32) -> RECT
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::panel::is_above;
+
+    fn frame(on_top: bool) -> Frame {
+        let size = Size::new(300.0, 200.0);
+        let kind = Kind {
+            usual: size,
+            smallest: size,
+            has_children: false,
+            on_top,
+        };
+        Frame::new(kind, Box::new(|_, _, _| None)).unwrap()
+    }
+
+    fn is_on_top(window: HWND) -> bool {
+        // SAFETY: fungsinya hanya membaca gaya jendelanya.
+        let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
+        style & WS_EX_TOPMOST.0 as isize != 0
+    }
+
+    #[test]
+    fn only_a_window_that_asks_for_it_is_always_on_top() {
+        for on_top in [true, false] {
+            assert_eq!(is_on_top(frame(on_top).handle()), on_top);
+        }
+    }
+
+    /// Editor lirik yang baru dibuka tidak tertutup jendela pengaturan yang selalu di atas.
+    #[test]
+    fn a_window_on_top_makes_way_for_the_editor_in_use() {
+        let [settings, editor] = [true, false].map(frame);
+        assert!(is_above(settings.handle(), editor.handle()));
+        for _ in 0..2 {
+            settings.stay_behind(Some(editor.handle()));
+            assert!(is_above(editor.handle(), settings.handle()));
+        }
+        settings.stay_behind(None);
+        assert!(is_above(settings.handle(), editor.handle()));
+        assert!(is_on_top(settings.handle()));
+    }
+
+    #[test]
+    fn a_window_is_shown_until_it_is_hidden_or_minimized() {
+        let frame = frame(false);
+        let show = |command| {
+            // SAFETY: jendelanya milik tes ini, dan ukurannya nol sehingga tidak terlihat.
+            let _ = unsafe { ShowWindow(frame.handle(), command) };
+            frame.shown()
+        };
+        assert_eq!(frame.shown(), None, "belum dibuka");
+        assert_eq!(show(SW_SHOWNOACTIVATE), Some(frame.handle()));
+        assert_eq!(show(SW_SHOWMINNOACTIVE), None);
+        assert!(frame.is_open(), "diperkecil bukan ditutup");
+        assert_eq!(show(SW_SHOWNOACTIVATE), Some(frame.handle()));
+        assert_eq!(show(SW_HIDE), None);
+    }
 
     const WORK: RECT = RECT {
         left: -1920,

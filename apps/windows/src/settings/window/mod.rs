@@ -24,7 +24,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
 
-use crate::components::frame::{Frame, Sizes};
+use crate::components::frame::{Frame, Kind};
 use crate::features::music::Tab;
 use crate::features::music::artwork::Picture;
 use crate::settings::page::{Facts, Request, Section};
@@ -51,12 +51,15 @@ impl Preferences {
     /// Jendelanya belum tampil.
     pub fn new(handler: Handler) -> Result<Self> {
         let theme = theme::read();
-        let sizes = Sizes {
+        // Dibuka dari notch di atas permainan atau film, jendelanya tidak boleh hilang di belakangnya.
+        let kind = Kind {
             usual: WINDOW,
             smallest: SMALLEST,
+            has_children: false,
+            on_top: true,
         };
         let preferences = Self {
-            frame: Frame::new(sizes, false, handler)?,
+            frame: Frame::new(kind, handler)?,
             view: RefCell::new(View::new(theme, WINDOW, Instant::now())?),
             icon: app_icon(256).ok(),
             picture: RefCell::default(),
@@ -73,21 +76,26 @@ impl Preferences {
         self.frame.is_open()
     }
 
-    /// Jendelanya, selama dipakai.
-    pub fn in_use(&self) -> Option<HWND> {
-        self.frame.in_use()
+    /// Jendelanya, selama terlihat.
+    pub fn shown(&self) -> Option<HWND> {
+        self.frame.shown()
+    }
+
+    /// Mengalah pada editor lirik selama editornya dipakai.
+    pub fn make_way(&self, editor: Option<HWND>) {
+        self.frame.stay_behind(editor);
     }
 
     /// Keadaan notch yang harus diperlihatkan sekarang.
     pub fn preview(&self) -> Option<Preview> {
         let preview = self.view.borrow().preview();
-        preview.filter(|_| self.is_open())
+        preview.filter(|_| self.shown().is_some())
     }
 
     /// Bagian yang sedang tampil mengatur lirik.
     pub fn shows_lyrics(&self) -> bool {
         let section = self.view.borrow().section();
-        self.is_open() && matches!(section, Section::Lyrics | Section::Overlay)
+        self.shown().is_some() && matches!(section, Section::Lyrics | Section::Overlay)
     }
 
     /// Kombinasi tombol berikutnya menjadi pintasan.

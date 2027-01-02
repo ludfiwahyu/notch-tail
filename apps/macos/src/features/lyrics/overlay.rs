@@ -1,17 +1,17 @@
 //! Lirik yang dilepas dari notch dan melayang di atas aplikasi lain.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSColor, NSEvent, NSMenu, NSPanel, NSScreen, NSView};
+use objc2_app_kit::{NSApplication, NSColor, NSEvent, NSMenu, NSPanel, NSScreen, NSView, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 
 use crate::components::container::{Fader, host};
-use crate::components::panel::{floating_panel, hide_in_recordings};
+use crate::components::panel::{Order, floating_panel, hide_in_recordings};
 use crate::features::lyrics;
 use crate::features::lyrics::view::LyricView;
 use crate::notch::displays;
@@ -96,6 +96,9 @@ impl OverlayView {
 
 pub struct Overlay {
     panel: Retained<NSPanel>,
+    order: Order,
+    /// Kursor berada di atas jendela aplikasi ini yang ada di depan liriknya.
+    yields: Cell<bool>,
     view: Retained<OverlayView>,
     fader: Fader,
     backdrop: Retained<CALayer>,
@@ -124,6 +127,8 @@ impl Overlay {
         Self {
             lyrics: LyricView::new(&words),
             panel,
+            order: Order::above_menu_bar(LEVEL),
+            yields: Cell::default(),
             view,
             fader,
             backdrop,
@@ -142,6 +147,20 @@ impl Overlay {
         });
     }
 
+    /// Mengalah pada jendela aplikasi ini yang sedang terlihat, kecuali selama liriknya diseret.
+    pub fn make_way(&self, window: Option<&NSWindow>, now: Instant) {
+        let held = self.floating.borrow().is_dragged() || self.view.ivars().press.is_held();
+        let yields = self
+            .order
+            .make_way(&self.panel, window.filter(|_| !held), now);
+        self.yields.set(yields);
+    }
+
+    /// Pengaturannya baru saja diubah, dan hasilnya terlihat di liriknya.
+    pub fn show_change(&self, now: Instant) {
+        self.order.show_change(now);
+    }
+
     /// Dipanggil tiap tick. Isi `looks` menampilkannya walaupun tidak ada lagu, dan menyembunyikannya di
     /// layar penuh. `reachable` berarti bisa diklik dan digeser.
     pub fn update(&self, state: &State, settings: &Settings, looks: (bool, bool), reachable: bool) {
@@ -157,7 +176,7 @@ impl Overlay {
         let near = |point| nearest(self.panel.mtm(), point);
         if *visible {
             if !self.panel.isVisible() {
-                self.panel.orderFrontRegardless();
+                self.order.show(&self.panel);
             }
             if self.fader.view.isHidden() {
                 self.lyrics.skip_roll();
@@ -181,6 +200,7 @@ impl Overlay {
         }
         let mouse = flipped(NSEvent::mouseLocation());
         // Klik tembus ke aplikasi di belakangnya, kecuali diminta atau selama diseret dari notch.
+        let reachable = reachable && !self.yields.get();
         let covers = reachable && *visible && floating.frame(1.0).contains(mouse);
         let clickable = covers || floating.is_dragged();
         self.panel.setIgnoresMouseEvents(!clickable);

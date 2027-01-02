@@ -53,7 +53,7 @@ use crate::notch::motion::{Look, Motion};
 use crate::notch::notice::Notice;
 use crate::notch::open::Home;
 pub use crate::notch::open::tallest_lyrics;
-use crate::settings::{Backdrop, Control, FONT_SIZES, Front, Preview, Settings};
+use crate::settings::{Backdrop, Control, FONT_SIZES, Preview, Settings};
 use crate::utils::animation::{Animated, Curve, RESIZING, reduce_motion};
 use crate::utils::drawing::{BLACK, Canvas, Paint, WHITE};
 use crate::utils::spaces::Cover;
@@ -70,8 +70,6 @@ const GLOW_RADIUS: f64 = 32.0;
 const NO_TINT: [f64; 3] = [0.65; 3];
 /// Notch yang dibuka lewat pintasan menutup lagi setelah ini, kecuali kursor ada di atasnya.
 const SHORTCUT_DURATION: Duration = Duration::from_secs(3);
-/// Setelah pengaturannya diubah, notch tetap di depan jendela pengaturan selama ini.
-const CHANGE_DURATION: Duration = Duration::from_secs(1);
 /// Jarak gulir satu gerigi roda mouse untuk membuka dan menutup notch, dalam poin.
 const WHEEL_STEP: f64 = 100.0;
 /// Sisi ikon aplikasi pemutar dalam piksel, cukup untuk skala 200%.
@@ -208,13 +206,10 @@ pub struct Notch {
     pub unlocked: bool,
     /// Menunya sedang terbuka, jadi notch yang terbuka tidak ditutup.
     pub menu_open: bool,
-    /// Jendela pengaturan atau editor lirik yang sedang dipakai. Notch yang melayang mengalah
-    /// padanya.
-    pub in_use: Option<HWND>,
-    /// Kursor berada di atas jendela itu.
+    /// Jendela pengaturan sedang terlihat. Selama itu notch-nya juga selalu terlihat.
+    pub configuring: bool,
+    /// Kursor berada di atas jendela aplikasi ini yang ada di depan notch.
     yields: bool,
-    /// Pengaturannya baru saja diubah, jadi hasilnya harus terlihat.
-    changed: Brief,
     /// Yang diperlihatkan selama jendela pengaturan terbuka.
     pub preview: Option<Preview>,
     playing: Linger,
@@ -277,9 +272,8 @@ impl Notch {
             summoned: false,
             unlocked: false,
             menu_open: false,
-            in_use: None,
+            configuring: false,
             yields: false,
-            changed: Brief::default(),
             preview: None,
             playing: Linger::default(),
             singing: Linger::default(),
@@ -482,32 +476,21 @@ impl Notch {
         self.yields || !self.summoned && settings.is_locked(self.cover.front(), self.unlocked)
     }
 
-    /// Notch yang melayang mengalah pada jendela yang sedang dipakai, supaya semua isi jendela itu
-    /// bisa dilihat dan diklik. Setelah pengaturannya diubah, notch-nya sebentar di depan.
-    fn make_way(&mut self, place: &Place, now: Instant) {
-        // Popup yang sedang terbuka dipakai bersama jendelanya, dan tetap di atas notch.
-        if self.menu_open {
-            return;
+    /// Mengatur urutannya terhadap jendela aplikasi ini yang sedang terlihat. Notch yang melayang
+    /// mengalah, supaya semua isi jendela itu bisa dilihat dan diklik. Di tempat biasanya, notch tetap
+    /// di depan.
+    pub fn make_way(&mut self, window: Option<HWND>, now: Instant) {
+        let place = self.place.as_ref();
+        let floats = place.is_some_and(|place| place.spot.floats());
+        self.yields = self.panel.make_way(window.filter(|_| floats), now);
+        if let Some(window) = window.filter(|_| !floats) {
+            self.panel.stay_in_front(window);
         }
-        if self.changed.is_active(now) && window::is_pressed() {
-            self.changed.start(CHANGE_DURATION, now);
-        }
-        let window = self.in_use.filter(|_| place.spot.floats());
-        self.yields = window.is_some_and(|window| window::has_cursor(window::area(window)));
-        let window = window.filter(|_| !self.changed.is_active(now));
-        self.panel.stay_behind(window);
     }
 
-    /// Pengaturannya baru saja diubah.
+    /// Pengaturannya baru saja diubah, dan hasilnya terlihat di notch.
     pub fn show_change(&self, now: Instant) {
-        self.changed.start(CHANGE_DURATION, now);
-    }
-
-    /// Jendela pengaturan yang tertinggal di belakang permainan atau film tidak membuka notch di
-    /// atasnya.
-    fn shown_preview(&self) -> Option<Preview> {
-        let Front { covers, game } = self.cover.front();
-        self.preview.filter(|_| !covers && !game)
+        self.panel.show_change(now);
     }
 
     /// Memperlihatkan judul lagu dari awal, setelah tampilannya diatur.
@@ -586,7 +569,8 @@ impl Notch {
         };
         let app = state.playback().map(|song| song.app.as_str());
         let (window, choice) = (self.panel.window, settings.fullscreen);
-        let hidden = self.cover.hides(place.screen, window, choice, app, now);
+        let covered = self.cover.hides(place.screen, window, choice, app, now);
+        let hidden = covered && !self.configuring;
         self.hidden = hidden;
         self.panel.show(!hidden);
         if hidden {
@@ -605,7 +589,6 @@ impl Notch {
         let was_open = self.hover.open;
         let reduce_motion = reduce_motion();
         self.landing.enabled.set(settings.shelf);
-        self.make_way(&place, now);
         self.follow_mouse(mouse, settings, !reduce_motion, now);
         let open = self.hover.open;
         if !settings.shelf {
@@ -637,7 +620,7 @@ impl Notch {
             state,
             settings,
             place: &place,
-            preview: self.shown_preview(),
+            preview: self.preview,
             reduce_motion,
             now,
         };
@@ -871,7 +854,7 @@ impl Notch {
             Pointer {
                 inside,
                 clicked,
-                hold: self.shown_preview() == Some(Preview::Open)
+                hold: self.preview == Some(Preview::Open)
                     || self.held.is_active(now)
                     || (dragging || self.menu_open) && self.hover.open,
                 delay: (settings.open_on_hover && !busy)

@@ -125,9 +125,19 @@ define_class!(
                 tabs_changed =
                     preferences.is_some_and(|preferences| preferences.has_old_tabs(&state.tabs));
                 let settings = ivars.settings.borrow();
-                let unlocked = shortcuts::is_held(&settings.unlock);
-                // Hanya jendela pengaturan dan editor lirik yang bisa menjadi jendela utama.
-                let in_use = NSApplication::sharedApplication(self.mtm()).mainWindow();
+                // Selama jendela pengaturan terlihat, yang diatur juga terlihat, dan bisa diraih tanpa
+                // menahan tombol.
+                let editor = self.editor();
+                let editor = editor.as_deref().and_then(Editor::in_use);
+                if let Some(preferences) = preferences {
+                    preferences.make_way(editor);
+                }
+                let shown = preferences.and_then(Preferences::shown);
+                let window = editor.or(shown);
+                let unlocked = shown.is_some() || shortcuts::is_held(&settings.unlock);
+                let is_hidden = |display: &str| {
+                    shown.is_none() && self.is_hidden(display, &state, &settings)
+                };
                 for (index, notch) in notches.iter().enumerate() {
                     let display = notch.display().unwrap_or_default();
                     // Lirik yang melayang tidak ada di notch, jadi notch-nya tidak perlu terbuka.
@@ -138,19 +148,20 @@ define_class!(
                     };
                     let around = Around {
                         preview: preview.filter(|_| index == 0),
-                        hidden: self.is_hidden(&display, &state, &settings),
+                        hidden: is_hidden(&display),
                         front: self.front(&display),
                         unlocked,
-                        in_use: in_use.as_deref(),
+                        window,
                     };
                     notch.update(&state, &settings, around, icon);
                     lists_changed |= settings.calendar && notch.calendar.follow();
                 }
                 let overlay = &ivars.overlay;
                 let display = overlay.display().unwrap_or_default();
-                let hidden = self.is_hidden(&display, &state, &settings);
+                let looks = (shows_lyrics, is_hidden(&display));
                 let reachable = settings.reaches_overlay(self.front(&display), unlocked);
-                overlay.update(&state, &settings, (shows_lyrics, hidden), reachable);
+                overlay.make_way(window, now);
+                overlay.update(&state, &settings, looks, reachable);
             }
             self.follow_editor();
             self.follow_update(now);
@@ -692,8 +703,13 @@ impl Controller {
             (old, settings.clone())
         };
         self.apply_settings();
+        let now = Instant::now();
         for notch in &*ivars.notches.borrow() {
-            notch.show_change();
+            notch.show_change(now);
+        }
+        let preferences = ivars.preferences.get();
+        if preferences.is_some_and(Preferences::shows_lyrics) {
+            ivars.overlay.show_change(now);
         }
         // Notch memperlihatkan contoh untuk pengaturan yang hasilnya tidak selalu tampil.
         match new.sample_since(&old) {

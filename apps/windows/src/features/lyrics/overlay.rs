@@ -9,7 +9,7 @@ use notch_tail_core::features::lyrics::overlay::{
 };
 use notch_tail_core::features::music::sync::State;
 use notch_tail_core::notch::geometry::{Point, Rect};
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::core::Result;
@@ -34,8 +34,12 @@ pub struct Overlay {
     /// Ada dari tombol mouse ditekan di atasnya sampai dilepas.
     press: Press,
     cover: Cover,
-    /// Tombol untuk meraih yang terkunci sedang ditahan.
+    /// Mouse boleh meraihnya walaupun terkunci.
     pub unlocked: bool,
+    /// Jendela pengaturan sedang terlihat. Selama itu liriknya tidak disembunyikan layar penuh.
+    pub configuring: bool,
+    /// Kursor berada di atas jendela aplikasi ini yang ada di depan liriknya.
+    yields: bool,
     backdrop: Animated<Rect>,
     /// Kepekatan latarnya, menurut pilihan pengguna.
     darkness: f64,
@@ -58,6 +62,8 @@ impl Overlay {
             press: Press::default(),
             cover: Cover::default(),
             unlocked: false,
+            configuring: false,
+            yields: false,
             backdrop: Animated::new(Rect::default(), now),
             darkness: 0.0,
             opacity: Animated::new(0.0, now),
@@ -73,6 +79,17 @@ impl Overlay {
         self.dirty = true;
     }
 
+    /// Mengalah pada jendela aplikasi ini yang sedang terlihat, kecuali selama liriknya diseret.
+    pub fn make_way(&mut self, window: Option<HWND>, now: Instant) {
+        let held = self.floating.is_dragged() || self.press.is_held();
+        self.yields = self.panel.make_way(window.filter(|_| !held), now);
+    }
+
+    /// Pengaturannya baru saja diubah, dan hasilnya terlihat di liriknya.
+    pub fn show_change(&self, now: Instant) {
+        self.panel.show_change(now);
+    }
+
     /// Dipanggil tiap tick. `preview` menampilkannya walaupun tidak ada lagu.
     pub fn update(
         &mut self,
@@ -83,21 +100,29 @@ impl Overlay {
     ) -> Result<()> {
         let still = reduce_motion();
         let app = state.playback().map(|song| song.app.as_str());
-        let hidden = settings.overlay && {
-            let screen = displays::frame(monitor(self.floating.top()));
-            self.cover
-                .hides(screen, self.panel.window, settings.fullscreen, app, now)
-        };
+        let hidden = settings.overlay && self.is_covered(settings, app, now);
         self.arrange(state, settings, (preview, hidden), still, now)?;
         self.panel.show(self.surface.is_some());
         let visible = self.opacity.target() > 0.0;
         let scale = near(self.floating.top()).scale;
         // Klik tembus ke aplikasi di belakangnya, kecuali diminta atau selama diseret dari notch.
-        let reachable = settings.reaches_overlay(self.cover.front(), self.unlocked);
+        let reachable = self.is_reachable(settings);
         let covers = reachable && visible && self.floating.frame(scale).contains(cursor());
         self.panel
             .set_clickable(covers || self.floating.is_dragged() || self.press.is_held());
         Ok(())
+    }
+
+    /// Aplikasi layar penuh menyembunyikan liriknya, kecuali selama liriknya sedang diatur. `player`
+    /// adalah aplikasi yang memutar lagunya.
+    fn is_covered(&mut self, settings: &Settings, player: Option<&str>, now: Instant) -> bool {
+        let screen = displays::frame(monitor(self.floating.top()));
+        let (window, choice) = (self.panel.window, settings.fullscreen);
+        self.cover.hides(screen, window, choice, player, now) && !self.configuring
+    }
+
+    fn is_reachable(&self, settings: &Settings) -> bool {
+        !self.yields && settings.reaches_overlay(self.cover.front(), self.unlocked)
     }
 
     /// Menyusun isinya di jendela yang belum tentu terlihat. Urutan pilihannya sama seperti di
@@ -336,7 +361,10 @@ mod tests {
     use std::time::Duration;
 
     use crate::notch::pictures::{bmp, folder};
-    use windows::core::init_mta;
+    use crate::settings::{Front, Fullscreen};
+    use crate::utils::window::{Handler, Window};
+    use windows::Win32::UI::WindowsAndMessaging::{WS_EX_TOPMOST, WS_POPUP};
+    use windows::core::{init_mta, w};
 
     /// Lirik contoh yang melayang. Piksel, lebar gambar, dan ukuran latarnya.
     fn picture(overlay: &mut Overlay, settings: &Settings) -> (Vec<[u8; 4]>, usize, Rect) {
@@ -377,6 +405,54 @@ mod tests {
             let words = pixels.iter().filter(|pixel| pixel[0] > 200).count();
             assert!(words > 500, "liriknya tertulis");
             assert!(area.height > 60.0);
+        }
+    }
+
+    #[test]
+    fn it_makes_way_for_the_settings_window_unless_it_is_dragged() {
+        let mut overlay = overlay();
+        let handler: Handler = Box::new(|_, _, _| None);
+        let window = Window::new(w!("Tes"), WS_POPUP, WS_EX_TOPMOST, handler).unwrap();
+        let (window, now) = (Some(window.handle), Instant::now());
+        overlay.make_way(window, now);
+        assert_eq!(overlay.panel.behind(), window);
+        overlay.press.begin(Point::ZERO);
+        overlay.make_way(window, now);
+        assert_eq!(overlay.panel.behind(), None, "sedang diseret");
+        overlay.press.end();
+        overlay.make_way(window, now);
+        assert_eq!(overlay.panel.behind(), window);
+        overlay.make_way(None, now);
+        assert_eq!(overlay.panel.behind(), None, "ditutup");
+    }
+
+    #[test]
+    fn a_fullscreen_app_does_not_hide_lyrics_that_are_being_set_up() {
+        let mut overlay = overlay();
+        let settings = Settings {
+            overlay: true,
+            fullscreen: Fullscreen::Always,
+            ..Settings::default()
+        };
+        overlay.cover = Cover::over(Front {
+            covers: true,
+            game: false,
+        });
+        for (configuring, hidden) in [(false, true), (true, false)] {
+            overlay.configuring = configuring;
+            let covered = overlay.is_covered(&settings, None, Instant::now());
+            assert_eq!(covered, hidden, "pengaturan terbuka: {configuring}");
+        }
+    }
+
+    /// Selama jendela pengaturan terbuka, liriknya bisa digeser tanpa menahan tombol apa pun.
+    #[test]
+    fn it_can_be_clicked_unless_it_is_behind_the_settings_window() {
+        let mut overlay = overlay();
+        overlay.unlocked = true;
+        for (yields, reached) in [(false, true), (true, false)] {
+            overlay.yields = yields;
+            assert_eq!(overlay.is_reachable(&Settings::default()), reached);
         }
     }
 

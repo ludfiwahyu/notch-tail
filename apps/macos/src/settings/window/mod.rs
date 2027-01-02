@@ -15,13 +15,14 @@ use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSButton,
     NSCellImagePosition, NSColor, NSColorPanel, NSControl, NSEvent, NSEventTrackingRunLoopMode,
-    NSFont, NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSScrollView, NSTextAlignment,
-    NSTextField, NSView, NSVisualEffectMaterial, NSVisualEffectView, NSWindow, NSWindowDelegate,
-    NSWindowStyleMask, NSWindowTitleVisibility,
+    NSFloatingWindowLevel, NSFont, NSFontWeightMedium, NSFontWeightSemibold, NSImage, NSScrollView,
+    NSTextAlignment, NSTextField, NSView, NSVisualEffectMaterial, NSVisualEffectView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
 use crate::components::container::flipped;
+use crate::components::panel::Order;
 use crate::features::music::Tab;
 use crate::settings::page::{Facts, Form, Request, Section};
 use crate::settings::{Language, PLATFORM, Preview, Settings};
@@ -51,6 +52,7 @@ struct Page {
 
 pub struct Preferences {
     window: Retained<NSWindow>,
+    order: Order,
     section: Cell<Section>,
     preview: Cell<Option<Preview>>,
     facts: RefCell<Facts>,
@@ -78,8 +80,17 @@ impl Preferences {
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setContentMinSize(SMALLEST);
         window.setDelegate(Some(delegate));
+        // Dibuka dari notch di atas permainan atau film, jendelanya tidak boleh hilang di belakangnya.
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+        // Panel pemilih warna tetap di depannya.
+        let level = NSFloatingWindowLevel - 1;
+        window.setLevel(level);
         Self {
             window,
+            order: Order::new(level),
             section: Cell::new(Section::General),
             preview: Cell::default(),
             facts: RefCell::new(Facts::new(&PLATFORM)),
@@ -89,6 +100,16 @@ impl Preferences {
 
     pub fn is_open(&self) -> bool {
         self.window.isVisible()
+    }
+
+    /// Jendelanya, selama terlihat.
+    pub fn shown(&self) -> Option<&NSWindow> {
+        self.is_open().then_some(&*self.window)
+    }
+
+    /// Mengalah pada editor lirik selama editornya dipakai.
+    pub fn make_way(&self, editor: Option<&NSWindow>) {
+        self.order.stay_behind(&self.window, editor);
     }
 
     /// Keadaan notch yang harus diperlihatkan sekarang.

@@ -29,7 +29,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CAShapeLayer};
 
 use crate::components::container::{fill, host};
-use crate::components::panel::{floating_panel, hide_in_recordings, stay_behind};
+use crate::components::panel::{Order, floating_panel, has_cursor, hide_in_recordings};
 use crate::features::battery;
 use crate::features::calendar::view::CalendarView;
 use crate::features::hud::Hud;
@@ -60,14 +60,12 @@ use crate::utils::animation::{change, reduce_motion};
 use crate::utils::drawing::{bitmap, symbol};
 use notch_tail_core::features::lyrics::overlay::SHADOW as CONTENT_SHADOW;
 use notch_tail_core::features::music::sync::State;
-use notch_tail_core::utils::time::{Brief, Linger};
+use notch_tail_core::utils::time::Linger;
 
 /// Isi notch yang tertutup sudah pudar sepenuhnya setelah ini.
 const FADE_DELAY: Duration = Duration::from_millis(500);
 /// Notch yang dibuka lewat pintasan menutup lagi setelah ini, kecuali kursor ada di atasnya.
 const SHORTCUT_DURATION: Duration = Duration::from_secs(3);
-/// Setelah pengaturannya diubah, notch tetap di depan jendela pengaturan selama ini.
-const CHANGE_DURATION: Duration = Duration::from_secs(1);
 /// Cahaya sewarna sampul di belakangnya.
 const GLOW_RADIUS: f64 = 32.0;
 const GLOW_OPACITY: f32 = 0.55;
@@ -88,11 +86,11 @@ pub struct Around<'a> {
     /// Lagunya disembunyikan oleh aplikasi layar penuh.
     pub hidden: bool,
     pub front: Front,
-    /// Tombol untuk meraih notch yang terkunci sedang ditahan.
+    /// Mouse boleh meraih notch walaupun terkunci.
     pub unlocked: bool,
-    /// Jendela pengaturan atau editor lirik yang sedang dipakai. Notch yang melayang mengalah
-    /// padanya.
-    pub in_use: Option<&'a NSWindow>,
+    /// Jendela pengaturan yang sedang terlihat, atau editor lirik yang sedang dipakai. Notch yang
+    /// melayang mengalah padanya.
+    pub window: Option<&'a NSWindow>,
 }
 
 /// Yang berlaku selama satu tick.
@@ -184,10 +182,7 @@ pub struct Notch {
     held_until: Cell<Option<Instant>>,
     /// Dibuka lewat pintasan, jadi bisa dipakai walaupun terkunci, sampai tertutup lagi.
     summoned: Cell<bool>,
-    /// Nomor jendela di depan notch ini, selama notch-nya mengalah.
-    behind: Cell<Option<isize>>,
-    /// Pengaturannya baru saja diubah, jadi hasilnya harus terlihat.
-    changed: Brief,
+    order: Order,
     /// Seberapa jauh gerakan membuka atau menutup yang sedang berjalan.
     progress: Cell<f64>,
     playing: Linger,
@@ -325,8 +320,7 @@ impl Notch {
             hover: Cell::new(Hover::new(Instant::now())),
             held_until: Cell::default(),
             summoned: Cell::default(),
-            behind: Cell::default(),
-            changed: Brief::default(),
+            order: Order::above_menu_bar(LEVEL),
             progress: Cell::default(),
             playing: Linger::default(),
             singing: Linger::default(),
@@ -368,7 +362,7 @@ impl Notch {
         let at = layout.map_or(Point::ZERO, |layout| layout.at);
         self.stage.setFrameOrigin(place.stage_origin(at));
         self.place.replace(Some(Rc::new(place)));
-        self.panel.orderFrontRegardless();
+        self.order.show(&self.panel);
     }
 
     /// Mengikuti pengaturan yang tidak diperiksa tiap tick.
@@ -428,9 +422,7 @@ impl Notch {
     pub fn return_to_desktop(&self) {
         if self.place.borrow().is_some() {
             self.panel.orderOut(None);
-            // Notch yang tadinya mengalah menyusul di tick berikutnya.
-            self.behind.take();
-            stay_behind(&self.panel, None, LEVEL);
+            self.order.show(&self.panel);
         }
     }
 
@@ -449,25 +441,9 @@ impl Notch {
         place.as_ref().is_some_and(|place| has_cursor(place.screen))
     }
 
-    /// Notch yang melayang mengalah pada jendela yang sedang dipakai, supaya semua isi jendela itu
-    /// bisa dilihat dan diklik. Setelah pengaturannya diubah, notch-nya sebentar di depan.
-    /// Mengembalikan `true` bila kursornya di atas jendela itu.
-    fn make_way(&self, window: Option<&NSWindow>, now: Instant) -> bool {
-        if self.changed.is_active(now) && NSEvent::pressedMouseButtons() != 0 {
-            self.changed.start(CHANGE_DURATION, now);
-        }
-        let yields = window.is_some_and(|window| has_cursor(window.frame()));
-        let window = window.filter(|_| !self.changed.is_active(now));
-        let number = window.map(|window| window.windowNumber());
-        if self.behind.replace(number) != number {
-            stay_behind(&self.panel, window, LEVEL);
-        }
-        yields
-    }
-
-    /// Pengaturannya baru saja diubah.
-    pub fn show_change(&self) {
-        self.changed.start(CHANGE_DURATION, Instant::now());
+    /// Pengaturannya baru saja diubah, dan hasilnya terlihat di notch.
+    pub fn show_change(&self, now: Instant) {
+        self.order.show_change(now);
     }
 
     /// Lirik yang diseret ke titik di layar itu kembali ke notch ini.
@@ -587,20 +563,20 @@ impl Notch {
             hidden,
             front,
             unlocked,
-            in_use,
+            window,
         } = around;
         let Some(place) = self.place.borrow().clone() else {
             return;
         };
         let now = Instant::now();
-        let yields = self.make_way(in_use.filter(|_| place.spot.floats()), now);
+        // Di tempat biasanya, notch tetap di depan karena tingkatnya.
+        let window = window.filter(|_| place.spot.floats());
+        let yields = self.order.make_way(&self.panel, window, now);
         let tick = Tick {
             state,
             settings,
             place: &place,
-            // Jendela pengaturan yang tertinggal di belakang permainan atau film tidak membuka notch
-            // di atasnya.
-            preview: preview.filter(|_| !front.covers && !front.game),
+            preview,
             hidden,
             locked: yields || !self.summoned.get() && settings.is_locked(front, unlocked),
             icon: icon
@@ -752,13 +728,6 @@ impl Drop for Notch {
         self.mirror.stop();
         self.panel.orderOut(None);
     }
-}
-
-/// Kursor berada di dalam `area`, dalam koordinat layar AppKit.
-fn has_cursor(NSRect { origin, size }: NSRect) -> bool {
-    let NSPoint { x, y } = NSEvent::mouseLocation();
-    (origin.x..=origin.x + size.width).contains(&x)
-        && (origin.y..=origin.y + size.height).contains(&y)
 }
 
 fn vibrate() {
