@@ -59,7 +59,9 @@ fn face(text: &str) -> &'static str {
 }
 
 impl TextBox {
-    /// Kotak di dalam jendela `parent`, yang belum punya tempat.
+    /// Kotak di dalam jendela `parent`, yang belum punya tempat. COM harus menyala di thread ini
+    /// sampai jendelanya dihancurkan. Tanpa itu, RichEdit membuat program mati setelah huruf
+    /// Mandarin di dalamnya diubah.
     pub fn new(parent: HWND) -> Result<Self> {
         let style = WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | ES_AUTOHSCROLL as u32;
         // SAFETY: kelasnya didaftarkan oleh Msftedit.dll, dan jendelanya dihancurkan bersama
@@ -266,7 +268,7 @@ fn native(Paint { color, .. }: Paint) -> COLORREF {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::notch::pictures::{bmp, folder, photograph};
     use crate::settings::Color;
@@ -274,22 +276,43 @@ mod tests {
     use crate::utils::surface::{Extent, Surface};
     use crate::utils::window::Window;
     use notch_tail_core::notch::geometry::Rect;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::MapWindowPoints;
     use windows::Win32::UI::Controls::{EM_POSFROMCHAR, EM_UNDO};
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
-    use windows::core::init_sta;
+    use windows::core::{StaApartment, init_sta};
 
     const DARK: Theme = Theme {
         dark: true,
         accent: Color(0, 120, 212),
     };
 
-    fn boxes() -> (Window, TextBox) {
+    /// Dipegang selama sebuah tes memakai kotak teks, dan dilepas setelah jendelanya.
+    ///
+    /// Setiap tes punya thread sendiri, sedangkan RichEdit menyimpan lebar huruf di satu tempat untuk
+    /// seluruh program. Dua thread yang mengisinya bersamaan kadang mendapat lebar yang salah.
+    pub struct Turn {
+        _apartment: StaApartment,
+        _turn: MutexGuard<'static, ()>,
+    }
+
+    impl Turn {
+        pub fn wait() -> Self {
+            static TURN: Mutex<()> = Mutex::new(());
+            Self {
+                _turn: TURN.lock().unwrap_or_else(PoisonError::into_inner),
+                _apartment: init_sta().unwrap(),
+            }
+        }
+    }
+
+    fn boxes() -> (Turn, Window, TextBox) {
+        let turn = Turn::wait();
         let handler = Box::new(|_, _, _| None);
         let parent = Window::new(w!("Tes"), WS_POPUP, WINDOW_EX_STYLE(0), handler).unwrap();
         let text = TextBox::new(parent.handle).unwrap();
-        (parent, text)
+        (turn, parent, text)
     }
 
     fn area(text: &TextBox) -> RECT {
@@ -312,7 +335,7 @@ mod tests {
 
     #[test]
     fn letters_are_counted_like_windows_does() {
-        let (_parent, text) = boxes();
+        let (_turn, _parent, text) = boxes();
         let words = "你好 🎵 b";
         text.load(words);
         assert_eq!(text.text(), words);
@@ -332,7 +355,7 @@ mod tests {
     /// Kursor teksnya ditaruh di tempat yang diklik, termasuk sebelum kotaknya mendapat tempat.
     #[test]
     fn a_click_finds_the_nearest_letter() {
-        let (_parent, text) = boxes();
+        let (_turn, _parent, text) = boxes();
         text.load("iiiWWW");
         text.dress(&Palette::new(DARK), 15.0);
         assert_eq!(text.letter_at(-9), 0);
@@ -347,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_hidden_box_keeps_its_size_and_the_keyboard() {
-        let (_parent, text) = boxes();
+        let (_turn, _parent, text) = boxes();
         let place = RECT {
             left: 20,
             top: 30,
@@ -373,7 +396,7 @@ mod tests {
     /// Sama dengan tulisan yang digambar pemilik jendelanya di tempat itu.
     #[test]
     fn the_text_starts_at_the_left_edge_of_its_place() {
-        let (_parent, text) = boxes();
+        let (_turn, _parent, text) = boxes();
         text.load("satu");
         text.place(RECT {
             left: 20,
@@ -391,8 +414,7 @@ mod tests {
     #[test]
     #[ignore = "menampilkan jendela di luar layar"]
     fn text_over_a_drawing() {
-        let _apartment = init_sta().unwrap();
-        let (parent, text) = boxes();
+        let (_turn, parent, text) = boxes();
         let style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         // SAFETY: jendelanya baru dibuat, dan letaknya di luar semua layar.
         unsafe {
@@ -440,7 +462,7 @@ mod tests {
     /// Mengganti font atau warna bukan perubahan yang bisa di-undo.
     #[test]
     fn a_new_font_keeps_the_undo_history() {
-        let (_parent, text) = boxes();
+        let (_turn, _parent, text) = boxes();
         text.load("satu");
         text.replace(0..4, "今天");
         assert!(text.needs_dress());
@@ -452,7 +474,7 @@ mod tests {
 
     #[test]
     fn loaded_text_cannot_be_undone() {
-        let (_parent, text) = boxes();
+        let (_turn, _parent, text) = boxes();
         text.load("lama");
         text.load("baru");
         text.send(EM_UNDO, 0, 0);
@@ -464,7 +486,7 @@ mod tests {
         assert_eq!(face("Selamat"), "Segoe UI");
         assert_eq!(face("今天 Selamat"), "Microsoft YaHei UI");
         assert_eq!(face("今日は"), "Yu Gothic UI");
-        let (_parent, text) = boxes();
+        let (_turn, _parent, text) = boxes();
         text.load("今天");
         text.dress(&Palette::new(DARK), 13.0);
         let mut look = CHARFORMAT2W::default();

@@ -469,6 +469,7 @@ mod tests {
     use std::{env, fs, process, thread};
 
     use super::*;
+    use crate::components::text_box::tests::Turn;
     use crate::notch::pictures::{bmp, folder, photograph, play, song};
     use crate::settings::{Color, Language};
     use crate::utils::drawing::{Font, Limit};
@@ -477,7 +478,7 @@ mod tests {
     use notch_tail_core::features::lyrics::editor::{Mark, Row, Shown};
     use notch_tail_core::features::lyrics::lrc;
     use notch_tail_core::notch::geometry::Point;
-    use windows::core::{init_sta, w};
+    use windows::core::w;
 
     const LRC: &str = "[00:01.00]今天的天气很好\n我们一起去海边唱歌\n[00:40.00]Selesai";
     const CONTROL: [bool; 3] = [true, false, false];
@@ -490,6 +491,7 @@ mod tests {
         editor: Rc<Editor>,
         sync: Arc<Mutex<sync::State>>,
         cache: PathBuf,
+        _turn: Turn,
     }
 
     impl Drop for Desk {
@@ -504,6 +506,7 @@ mod tests {
         }
 
         fn with(language: Language, lrc: &str) -> Self {
+            let turn = Turn::wait();
             let thread = thread::current().id();
             let name = format!("notch-tail-editor-{}-{thread:?}", process::id());
             let cache = env::temp_dir().join(name);
@@ -527,6 +530,7 @@ mod tests {
                 editor,
                 sync,
                 cache,
+                _turn: turn,
             };
             desk.resize(1_000, 680);
             // SAFETY: jendelanya masih ada.
@@ -899,7 +903,6 @@ mod tests {
     #[test]
     #[ignore = "menampilkan jendela di luar layar"]
     fn save_editor() {
-        let _apartment = init_sta().unwrap();
         const WIDE: (i32, i32) = (976, 648);
         const NARROW: (i32, i32) = (500, 608);
         let verses = (0..18).map(|index| {
