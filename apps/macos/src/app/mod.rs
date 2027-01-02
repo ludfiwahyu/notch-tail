@@ -6,7 +6,6 @@ mod watch;
 pub use menu::main_menu;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -38,6 +37,7 @@ use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Bundle, Status, Updater, Version};
 use crate::notch::geometry::Tab;
 use crate::notch::{Around, Notch, displays};
+use crate::settings::folders::Folders;
 use crate::settings::page::{Access, Facts, Family, Request, Section};
 use crate::settings::shortcuts::{self, Recorder, Shortcuts};
 use crate::settings::window::{self, Preferences};
@@ -85,12 +85,11 @@ pub struct Ivars {
     overlay: Overlay,
     status_item: Retained<NSStatusItem>,
     settings: RefCell<Settings>,
-    settings_path: PathBuf,
+    /// Tempat pengaturan, isi rak, lirik, dan artinya disimpan.
+    folders: Folders,
     sync: Arc<Mutex<sync::State>>,
     /// Dikirim ke pemutar oleh thread background.
     commands: Sender<Command>,
-    /// Tempat lirik dan artinya disimpan.
-    cache_dir: PathBuf,
     updater: Updater,
     quiet: RefCell<Quiet>,
     /// Aplikasinya dibuka lagi setelah keluar, dengan versi yang baru dipasang.
@@ -426,7 +425,7 @@ define_class!(
                     ivars.settings.borrow().language.strings(),
                     Arc::clone(&ivars.sync),
                     ivars.commands.clone(),
-                    ivars.cache_dir.clone(),
+                    ivars.folders.cache.clone(),
                 );
                 ivars.editor.replace(Some(Rc::new(editor)));
             }
@@ -445,13 +444,13 @@ define_class!(
                 return;
             };
             let editor = self.editor().filter(|editor| editor.is_editing(&track_id));
-            let saved = lrc::saved(&ivars.cache_dir, &track_id);
+            let saved = lrc::saved(&ivars.folders.cache, &track_id);
             let was_edited = saved.is_some_and(|lrc| lrc::origin(&lrc).is_none());
             let has_changes = editor.as_ref().is_some_and(|editor| editor.has_changes());
             if (was_edited || has_changes) && !self.may_discard_lyrics() {
                 return;
             }
-            if let Err(error) = lrc::forget(&ivars.cache_dir, &track_id) {
+            if let Err(error) = lrc::forget(&ivars.folders.cache, &track_id) {
                 eprintln!("gagal menghapus lirik: {error}");
             }
             if let Some(editor) = editor {
@@ -565,11 +564,8 @@ define_class!(
 
 impl Controller {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let library = std::env::home_dir()
-            .expect("folder home pengguna")
-            .join("Library");
-        let settings_path = library.join("Application Support/notch-tail/settings.toml");
-        let settings = Settings::load(&settings_path, &settings::defaults());
+        let folders = settings::folders();
+        let settings = Settings::load(&folders.settings(), &settings::defaults());
 
         let status_item =
             NSStatusBar::systemStatusBar().statusItemWithLength(NSSquareStatusItemLength);
@@ -583,8 +579,7 @@ impl Controller {
             );
         }
 
-        let cache_dir = library.join("Caches/notch-tail");
-        let (sync, commands) = sync::start(Arc::new(music::Mac), cache_dir.clone());
+        let (sync, commands) = sync::start(Arc::new(music::Mac), folders.cache.clone());
         // Build lokal dan binary tanpa bundle tidak pernah memasang pembaruan.
         let bundle = Bundle::running().filter(|_| Version::current().is_some());
         if let Some(bundle) = &bundle {
@@ -595,7 +590,7 @@ impl Controller {
         let updater = update::start(current, installer, settings.auto_update);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             notches: RefCell::default(),
-            store: Store::load(settings_path.with_file_name("shelf.toml")),
+            store: Store::load(folders.shelf()),
             shortcuts: Shortcuts::default(),
             keys: RefCell::default(),
             keys_checked_at: Cell::default(),
@@ -612,10 +607,9 @@ impl Controller {
             overlay: Overlay::new(mtm),
             status_item,
             settings: RefCell::new(settings),
-            settings_path,
+            folders,
             sync,
             commands,
-            cache_dir,
             updater,
             quiet: RefCell::default(),
             reopens: Cell::default(),
@@ -710,7 +704,7 @@ impl Controller {
             let mut settings = ivars.settings.borrow_mut();
             let old = settings.clone();
             change(&mut settings);
-            settings.save(&ivars.settings_path);
+            settings.save(&ivars.folders.settings());
             (old, settings.clone())
         };
         self.apply_settings();
@@ -841,6 +835,7 @@ impl Controller {
         Facts {
             displays: displays::list(self.mtm()),
             login: opens_at_login(),
+            portable: self.ivars().folders.is_portable,
             families: Rc::clone(families),
             tabs: self.ivars().sync.lock().unwrap().tabs.clone(),
             services: service_names(),

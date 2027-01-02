@@ -42,6 +42,7 @@ use crate::features::shelf::share::{self, Sharing};
 use crate::features::update::swap::{self, Quiet};
 use crate::features::update::{self, Exe, Status, Updater, Version};
 use crate::notch::{Action, Notch, displays, tallest_lyrics};
+use crate::settings::folders::Folders;
 use crate::settings::page::{Facts, Request};
 use crate::settings::shortcuts::{self, Shortcuts};
 use crate::settings::window::Preferences;
@@ -66,6 +67,8 @@ const OFFSET_STEP_MS: i64 = 100;
 pub struct App {
     /// Jendela notch pertama, yang menerima pesan dari timer, tray, dan pintasan.
     window: HWND,
+    /// Dikirim oleh `package/installer.iss` ke semua jendela sebelum exe-nya diganti atau dihapus.
+    close_requested: u32,
     /// Diberikan ke jendela yang dibuat belakangan, supaya pesannya sampai ke sini.
     me: Rc<OnceCell<Weak<Self>>>,
     tray: Tray,
@@ -88,9 +91,8 @@ pub struct App {
     /// Editor lirik yang terakhir dibuka.
     editor: RefCell<Option<Rc<Editor>>>,
     settings: RefCell<Settings>,
-    settings_path: PathBuf,
-    /// Tempat lirik disimpan.
-    cache_dir: PathBuf,
+    /// Tempat pengaturan, isi rak, dan lirik disimpan.
+    folders: Folders,
     sync: Arc<Mutex<sync::State>>,
     /// Dikirim ke pemutar oleh thread background.
     commands: Sender<Command>,
@@ -142,6 +144,7 @@ enum Leaving {
 
 /// Menjalankan aplikasi sampai pengguna keluar. Selesai seketika bila sudah ada yang berjalan.
 pub fn run() -> Result<()> {
+    // Namanya juga dipakai `package/installer.iss`.
     // SAFETY: handle-nya baru dibuat, dan hanya dilepas di sini.
     let instance = unsafe {
         let mutex = CreateMutexW(None, false, w!(r"Local\NotchTail"))?;
@@ -178,18 +181,22 @@ impl App {
         // SAFETY: jendelanya baru saja dibuat.
         unsafe { SetTimer(Some(window), TICK, TICK_MS, None) };
 
-        let settings = settings::load();
+        let folders = settings::folders();
+        let settings = settings::load(&folders.settings());
         let platform = Arc::new(music::Windows);
-        let cache_dir = settings::cache_dir();
-        let (sync, commands) = sync::start(platform, cache_dir.clone());
+        let (sync, commands) = sync::start(platform, folders.cache.clone());
         sync.lock().unwrap().follow(&settings);
-        let updater = update::start(Version::current(), Box::new(exe), settings.auto_update);
+        // Versi portable hanya diganti oleh pengguna.
+        let version = Version::current().filter(|_| !folders.is_portable);
+        let updater = update::start(version, Box::new(exe), settings.auto_update);
         let mut overlay = Overlay::new(overlay_panel(&me)?)?;
         overlay.configure(&settings);
-        let shelf = Rc::new(Shelf::load(settings::shelf_path()));
+        let shelf = Rc::new(Shelf::load(folders.shelf()));
         let notch = new_notch(panel, &shelf)?;
         let app = Rc::new(Self {
             window,
+            // SAFETY: tanpa syarat.
+            close_requested: unsafe { RegisterWindowMessageW(w!("NotchTailClose")) },
             me: Rc::clone(&me),
             tray: Tray::new(window, settings.menu_icon),
             autostart: Autostart::new(),
@@ -204,8 +211,7 @@ impl App {
             preferences: OnceCell::new(),
             editor: RefCell::default(),
             settings: RefCell::new(settings),
-            settings_path: settings::path(),
-            cache_dir,
+            folders,
             sync,
             commands,
             screens_changed: Cell::new(true),
@@ -440,6 +446,8 @@ impl App {
                 }
             }
             _ if message == self.tray.taskbar_created => self.tray.restore(),
+            // Sampai ke setiap notch, tetapi cukup dijalankan sekali.
+            _ if message == self.close_requested && index == 0 => self.leave(Leaving::App),
             // Klik di notch tidak mengambil fokus dari aplikasi yang sedang dipakai.
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             // Bisa datang selama jendelanya sedang dipindah, jadi ditangani di tick berikutnya.
@@ -593,7 +601,7 @@ impl App {
             self.settings.borrow().language.strings(),
             Arc::clone(&self.sync),
             self.commands.clone(),
-            self.cache_dir.clone(),
+            self.folders.cache.clone(),
             Box::new(move |message, wparam, lparam| {
                 let app = receiver.get()?.upgrade()?;
                 app.receive_editor(message, wparam, lparam)
@@ -682,6 +690,7 @@ impl App {
         Facts {
             displays: displays::list(settings.language.strings().display),
             login: self.autostart.is_on(),
+            portable: self.folders.is_portable,
             tabs: self.sync.lock().unwrap().tabs.clone(),
             ..Facts::new(&PLATFORM)
         }
@@ -944,6 +953,7 @@ impl App {
             opens_at_login: self.autostart.is_on(),
             update: &self.updater.status(),
             updatable: Version::current().is_some(),
+            portable: self.folders.is_portable,
         })
     }
 
@@ -1016,7 +1026,7 @@ impl App {
             let mut settings = self.settings.borrow_mut();
             let old = settings.clone();
             change(&mut settings);
-            settings.save(&self.settings_path);
+            settings.save(&self.folders.settings());
             (old, settings.clone())
         };
         if old.auto_update != new.auto_update {
@@ -1067,7 +1077,7 @@ impl App {
         let Some(track_id) = song.map(|song| song.track.id) else {
             return;
         };
-        let saved = lrc::saved(&self.cache_dir, &track_id);
+        let saved = lrc::saved(&self.folders.cache, &track_id);
         let was_edited = saved.is_some_and(|lrc| lrc::origin(&lrc).is_none());
         let editor = self.editor();
         let editor = editor.filter(|editor| editor.is_editing(&track_id));
@@ -1096,7 +1106,7 @@ impl App {
 
     /// Mencari lirik tanpa memakai yang sudah disimpan.
     fn fetch_again(&self, track_id: &str) {
-        if let Err(error) = lrc::forget(&self.cache_dir, track_id) {
+        if let Err(error) = lrc::forget(&self.folders.cache, track_id) {
             eprintln!("gagal menghapus lirik: {error}");
         }
         let editor = self.editor();

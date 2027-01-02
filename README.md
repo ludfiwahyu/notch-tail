@@ -18,21 +18,31 @@ Dibuat oleh [ludfiwahyu](https://github.com/ludfiwahyu).
 
 ## Memasang
 
-Unduh dari [release terbaru](https://github.com/ludfiwahyu/notch-tail/releases/latest).
+Unduh dari [release terbaru](https://github.com/ludfiwahyu/notch-tail/releases/latest):
 
-**Windows 11.** Windows 10 belum pernah dicoba. Taruh `notch-tail-windows-x64.exe` di folder yang boleh ditulis, misalnya `%LOCALAPPDATA%\Programs\Notch Tail`, lalu buka. Jangan di `Program Files`, karena auto-update tidak bisa mengganti file di sana. Filenya tidak ditandatangani, jadi SmartScreen bisa memperingatkan saat pertama kali dibuka: pilih **More info > Run anyway**.
+| File | Untuk | Auto-update |
+| --- | --- | --- |
+| `notch-tail-windows-x64-setup.exe` | Windows, lewat installer | ✓ |
+| `notch-tail-windows-x64-portable.zip` | Windows, tanpa dipasang | tidak |
+| `notch-tail-macos-arm64.dmg` | macOS di Apple Silicon | ✓ |
 
-**macOS (Apple Silicon).** Buka `notch-tail-macos-arm64.zip`, lalu pindahkan **Notch Tail** ke `/Applications`. Aplikasinya belum dinotarisasi Apple, jadi macOS menolaknya saat pertama kali dibuka. Izinkan di **System Settings > Privacy & Security > Open Anyway**.
+**Windows 11.** Windows 10 belum pernah dicoba. Installernya tidak butuh izin admin, dan memasang aplikasinya di `%LOCALAPPDATA%\Programs\Notch Tail` untuk pengguna yang sedang login. Hapus lewat **Settings > Apps > Installed apps**. Pengaturan dan lirik yang tersimpan tidak ikut dihapus. Filenya tidak ditandatangani, jadi SmartScreen bisa memperingatkan saat pertama kali dibuka: pilih **More info > Run anyway**.
+
+**Windows portable.** Ekstrak zip-nya ke folder mana saja yang boleh ditulis, misalnya di flash disk, lalu buka `notch-tail.exe`. Pengaturan, isi rak, dan lirik disimpan di `notch-tail-data` di sebelahnya, jadi pindahkan keduanya bersama-sama. Untuk memperbaruinya, tutup aplikasinya, lalu ganti `notch-tail.exe` dengan yang ada di zip terbaru.
+
+**macOS.** Buka dmg-nya, lalu seret **Notch Tail** ke **Applications**. Aplikasinya belum dinotarisasi Apple, jadi macOS menolaknya saat pertama kali dibuka. Izinkan di **System Settings > Privacy & Security > Open Anyway**.
 
 ## Auto-update
 
-Setiap perubahan kode di branch `main` menjadi release baru. Aplikasi mengeceknya saat dibuka dan setiap 6 jam, lalu memasangnya sendiri:
+Setiap perubahan kode di branch `main` menjadi release baru. Aplikasi yang terpasang mengeceknya saat dibuka dan setiap 6 jam, lalu memperbarui dirinya tanpa membuka installer lagi:
 
 1. File yang diunduh harus cocok dengan SHA-256 dari GitHub. Jika tidak, file itu dibuang.
 2. Aplikasi dibuka ulang setelah satu menit tanpa lagu, tanpa notch yang terbuka, dan tanpa jendela pengaturan.
 3. Setelah versi baru berjalan, versi lama di komputer dihapus.
 
-Matikan di **Pengaturan > Tentang**, atau lewat **Perbarui Otomatis** di menu. **Cek Pembaruan** di menu tetap bisa dipakai. Di GitHub hanya release terbaru yang disimpan. Tag setiap versi tetap ada, jadi versi lama bisa dibangun ulang dari kodenya.
+Matikan di **Pengaturan > Tentang**, atau lewat **Perbarui Otomatis** di menu. **Cek Pembaruan** di menu tetap bisa dipakai. Versi portable tidak punya keduanya.
+
+Di GitHub hanya release terbaru yang punya file unduhan, karena file versi lama dihapus setiap kali versi baru terbit. Halaman dan tag setiap versi tetap ada, jadi versi lama bisa dibangun ulang dari kodenya.
 
 ## Windows
 
@@ -64,7 +74,7 @@ Tombol favorit hanya berfungsi untuk aplikasi YouTube Music dengan **API Server*
 
 Yang juga mati sampai dinyalakan di Pengaturan: judul lagu saat lagu berganti, wajah kecil selama tidak ada lagu, notch di semua layar, dan notch yang tidak ikut terekam saat layar dibagikan.
 
-Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.toml` di folder yang sama, dan lirik di `%LOCALAPPDATA%\notch-tail\cache`. Yang disimpan di rak hanya letak filenya, bukan salinannya.
+Pengaturan disimpan di `%APPDATA%\notch-tail\settings.toml`, isi rak di `shelf.toml` di folder yang sama, dan lirik di `%LOCALAPPDATA%\notch-tail\cache`. Versi portable menyimpan semuanya di `notch-tail-data` di sebelah exe-nya. Yang disimpan di rak hanya letak filenya, bukan salinannya.
 
 **Cermin** dari kamera pertama yang ditemukan Windows, setelah dinyalakan di Pengaturan. Tombolnya ada di kanan atas notch yang terbuka. Klik cerminnya untuk mematikan dan menyalakan kamera. Kameranya selalu mati selama notch tertutup. Bila Windows belum mengizinkannya, klik cerminnya untuk membuka **Settings > Privacy & security > Camera**, lalu nyalakan **Let desktop apps access your camera**.
 
@@ -247,7 +257,7 @@ Butuh Rust 1.100 atau lebih baru.
 cargo build --release -p notch-tail-windows
 ```
 
-Hasilnya `target/release/notch-tail.exe`.
+Hasilnya `target/release/notch-tail.exe`. Installer dan zip portable-nya dibuat `apps/windows/package/bundle.sh` dari Git Bash, dengan Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
 
 **macOS** juga butuh Swift, yang sudah termasuk di Xcode maupun Command Line Tools (`xcode-select --install`):
 
@@ -255,7 +265,7 @@ Hasilnya `target/release/notch-tail.exe`.
 apps/macos/package/bundle.sh
 ```
 
-Hasilnya `target/Notch Tail.app`. Tutup dulu aplikasi yang masih berjalan lewat menu **Tutup Notch Tail** sebelum membuka hasil build yang baru.
+Hasilnya `target/Notch Tail.app`. Tutup dulu aplikasi yang masih berjalan lewat menu **Tutup Notch Tail** sebelum membuka hasil build yang baru. Dmg-nya dibuat `apps/macos/package/dmg.sh` dari aplikasi itu.
 
 Build lokal tidak punya nomor release, jadi tidak pernah memperbarui dirinya.
 
@@ -316,6 +326,8 @@ Ikon, manifest, dan skrip pembuat paket ada di `apps/<platform>/package/`. Baris
 | Menambah platform | Folder baru di `apps/` dengan nama folder yang sama seperti di atas |
 
 **Menaruh kode baru.** Yang hanya dipakai satu fitur tinggal di folder fitur itu. Pindahkan ke `components/` atau `utils/` setelah dipakai lebih dari satu tempat. Keduanya tidak boleh memakai kode dari `features/`, `notch/`, atau `app/`.
+
+**Mengirim perubahan.** Aturan commit, branch, dan release ada di [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Referensi
 

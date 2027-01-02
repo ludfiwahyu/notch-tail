@@ -6,7 +6,7 @@ pub mod swap;
 mod tests;
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,7 @@ use std::{fmt, thread};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use zip::ZipArchive;
 
 use crate::strings::Strings;
 
@@ -51,11 +52,17 @@ impl fmt::Display for Version {
 }
 
 /// Versi yang ditampilkan kepada pengguna.
-pub fn version_name() -> String {
-    Version::current().map_or_else(
-        || format!("{} (build lokal)", env!("CARGO_PKG_VERSION")),
-        |version| version.to_string(),
-    )
+pub fn version_name(portable: bool) -> String {
+    let (version, is_local) = match Version::current() {
+        Some(version) => (version.to_string(), false),
+        None => (env!("CARGO_PKG_VERSION").to_string(), true),
+    };
+    match (is_local, portable) {
+        (false, false) => version,
+        (false, true) => format!("{version} (portable)"),
+        (true, false) => format!("{version} (build lokal)"),
+        (true, true) => format!("{version} (build lokal, portable)"),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -325,6 +332,15 @@ fn fetch(release: &Release, path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Menyalin file `name` dari `archive`, sebuah zip, ke `to`.
+pub fn extract(archive: &Path, name: &str, to: &Path) -> io::Result<()> {
+    let mut archive = ZipArchive::new(File::open(archive)?)?;
+    let mut content = archive.by_name(name)?;
+    let mut file = File::create(to)?;
+    io::copy(&mut content, &mut file)?;
+    file.sync_all()
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {

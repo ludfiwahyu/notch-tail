@@ -1686,7 +1686,7 @@ fn save_mirror() {
 fn save_current_song() {
     let folder = folder();
     let platform = Arc::new(music::Windows);
-    let mut scenery = Scenery::of(platform, settings::cache_dir(), true, 96);
+    let mut scenery = Scenery::of(platform, settings::folders().cache, true, 96);
     let text = Settings::default().language.strings();
     println!("{:?}", scenery.state.lock().unwrap().status(text));
     for (name, open) in [("sekarang-tertutup", false), ("sekarang-terbuka", true)] {

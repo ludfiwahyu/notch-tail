@@ -1,5 +1,5 @@
 # Menguji dan membangun aplikasi di kedua platform. Setiap push ke main juga menjadi release baru,
-# yang dipasang sendiri oleh aplikasi pengguna.
+# yang dipasang sendiri oleh aplikasi pengguna. Aturan branch-nya ada di CONTRIBUTING.md.
 name: Release
 
 on:
@@ -45,16 +45,17 @@ jobs:
       NOTCH_TAIL_VERSION: ${{ needs.version.outputs.number }}
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal --component clippy
-      - run: cargo +stable clippy --locked -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
-      - run: cargo +stable test --locked -p notch-tail-core -p notch-tail-windows
-      - run: cargo +stable build --locked --release -p notch-tail-windows
-      - run: mv target/release/notch-tail.exe notch-tail-windows-x64.exe
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy --locked -p notch-tail-core -p notch-tail-windows --all-targets -- -D warnings
+      - run: cargo test --locked -p notch-tail-core -p notch-tail-windows
+      - run: apps/windows/package/bundle.sh
         shell: bash
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: notch-tail-windows-x64.exe
+          path: target/notch-tail-windows-x64-*
           if-no-files-found: error
 
   macos:
@@ -71,11 +72,11 @@ jobs:
       - run: cargo clippy --locked -p notch-tail-core -p notch-tail-macos --all-targets -- -D warnings
       - run: cargo test --locked -p notch-tail-core -p notch-tail-macos
       - run: apps/macos/package/bundle.sh
-      - run: ditto -c -k --keepParent "target/Notch Tail.app" notch-tail-macos-arm64.zip
+      - run: apps/macos/package/dmg.sh "target/Notch Tail.app" target/notch-tail-macos-arm64.dmg
       - uses: actions/upload-artifact@v7
         with:
           name: macos
-          path: notch-tail-macos-arm64.zip
+          path: target/notch-tail-macos-arm64.dmg
           if-no-files-found: error
 
   release:
@@ -94,15 +95,16 @@ jobs:
           merge-multiple: true
       # gh baru menerbitkan release-nya setelah semua filenya terunggah.
       - run: |
-          gh release create "$TAG" notch-tail-windows-x64.exe notch-tail-macos-arm64.zip \
+          gh release create "$TAG" notch-tail-* \
             --target "$GITHUB_SHA" --title "Notch Tail ${TAG#v}" --generate-notes --latest
-      # Tag-nya tetap ada, supaya commit setiap versi bisa dicari dan dibangun ulang.
-      - name: Hapus release lama
+      # Halaman dan tag-nya tetap ada, supaya perubahan dan commit setiap versi bisa dicari.
+      - name: Hapus file versi lama
+        shell: bash
         run: |
           files=$(gh release view "$TAG" --json isDraft,assets --jq 'select(.isDraft | not) | .assets | length')
-          test "$files" = 2
-          gh release list --limit 1000 --json tagName --jq '.[].tagName' | while read -r old; do
-            if [ "$old" != "$TAG" ]; then
-              gh release delete "$old" --yes
-            fi
-          done
+          test "$files" = 3
+          gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | select(.tag_name != env.TAG) | .assets[].url' |
+            while read -r file; do
+              gh api --method DELETE "$file"
+            done

@@ -179,6 +179,8 @@ pub struct Facts {
     pub displays: Vec<(String, String)>,
     /// Aplikasi ini terbuka sendiri saat login.
     pub login: bool,
+    /// Versi portable, yang hanya diganti oleh pengguna.
+    pub portable: bool,
     pub families: Rc<[Family]>,
     /// Tab YouTube yang sedang terbuka.
     pub tabs: Vec<Tab>,
@@ -195,6 +197,7 @@ impl Facts {
             platform,
             displays: Vec::new(),
             login: false,
+            portable: false,
             families: Rc::default(),
             tabs: Vec::new(),
             services: Vec::new(),
@@ -1003,8 +1006,13 @@ impl Builder<'_> {
         let text = self.text;
         self.add("", Control::Icon);
         self.add(text.app_name, Control::Fact("Notch Tail".to_string()));
-        self.add(text.version, Control::Fact(update::version_name()));
-        self.toggle(Toggle::AutoUpdate);
+        self.add(
+            text.version,
+            Control::Fact(update::version_name(self.facts.portable)),
+        );
+        if !self.facts.portable {
+            self.toggle(Toggle::AutoUpdate);
+        }
         self.add(text.created_by, Control::Link(AUTHOR_URL));
         self.add(text.license, Control::Fact("GPL-3.0".to_string()));
     }
@@ -1359,6 +1367,25 @@ mod tests {
         let rows = rows(Section::Player, &settings, &facts);
         let applies = arranged.map(|title| named(&rows, title).applies);
         assert_eq!(applies, [true, false, true, false, false, false, true]);
+    }
+
+    /// Versi portable hanya diganti oleh pengguna.
+    #[test]
+    fn a_portable_app_says_so_and_offers_no_updates() {
+        let text = Language::Indonesian.strings();
+        for portable in [false, true] {
+            let facts = Facts {
+                portable,
+                ..facts()
+            };
+            let rows = rows(Section::About, &everything(), &facts);
+            let Control::Fact(version) = &named(&rows, text.version).control else {
+                unreachable!("versinya hanya tulisan");
+            };
+            assert_eq!(version.contains("portable"), portable);
+            let automatic = text.toggles[Toggle::AutoUpdate as usize];
+            assert_eq!(rows.iter().any(|row| row.title == automatic), !portable);
+        }
     }
 
     #[test]

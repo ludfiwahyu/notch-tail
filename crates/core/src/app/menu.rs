@@ -57,6 +57,8 @@ pub struct Facts<'a> {
     pub update: &'a Status,
     /// `false` untuk build lokal, yang tidak pernah memperbarui dirinya.
     pub updatable: bool,
+    /// Versi portable, yang hanya diganti oleh pengguna.
+    pub portable: bool,
 }
 
 pub fn items(facts: Facts) -> Vec<Item> {
@@ -139,7 +141,7 @@ pub fn items(facts: Facts) -> Vec<Item> {
 
     let languages = Language::ALL.into_iter().zip(LANGUAGE_NAMES);
     let is_used = |language: &Language| *language == settings.language;
-    let version = format!("{} {}", text.version, update::version_name());
+    let version = format!("{} {}", text.version, update::version_name(facts.portable));
     items.extend([
         Item::Line,
         Item::Group(text.groups.app),
@@ -157,13 +159,19 @@ pub fn items(facts: Facts) -> Vec<Item> {
             Choice::OpenAtLogin,
             facts.opens_at_login,
         ),
-        switch(
-            Icon::Sync,
-            text.update.automatic,
-            Choice::AutoUpdate,
-            settings.auto_update,
-        ),
-        update_entry(text, facts.update, facts.updatable),
+    ]);
+    if !facts.portable {
+        items.extend([
+            switch(
+                Icon::Sync,
+                text.update.automatic,
+                Choice::AutoUpdate,
+                settings.auto_update,
+            ),
+            update_entry(text, facts.update, facts.updatable),
+        ]);
+    }
+    items.extend([
         Item::Note(match facts.update.note(text) {
             Some(note) => format!("{version} · {note}"),
             None => version,
@@ -290,6 +298,7 @@ mod tests {
             opens_at_login: false,
             update,
             updatable,
+            portable: false,
         })
     }
 
@@ -356,6 +365,7 @@ mod tests {
                 opens_at_login: false,
                 update: &Status::Idle,
                 updatable: true,
+                portable: false,
             });
             let found = items.iter().find_map(|item| match item {
                 Item::Switch {
@@ -418,6 +428,38 @@ mod tests {
         assert_eq!(entry(Status::Ready(version), true), (Choice::Reopen, true));
     }
 
+    /// Versi portable hanya diganti oleh pengguna.
+    #[test]
+    fn a_portable_app_says_so_and_offers_no_updates() {
+        let menu = |portable| {
+            items(Facts {
+                settings: &Settings::default(),
+                status: Vec::new(),
+                has_song: false,
+                opens_at_login: false,
+                update: &Status::Idle,
+                updatable: !portable,
+                portable,
+            })
+        };
+        let version = |items: &[Item]| {
+            items.iter().rev().find_map(|item| match item {
+                Item::Note(note) => Some(note.clone()),
+                _ => None,
+            })
+        };
+        let updates = |items: &[Item]| {
+            let updates = |(choice, _): &(Choice, bool)| {
+                matches!(choice, Choice::AutoUpdate | Choice::CheckUpdate)
+            };
+            choices(items).iter().filter(|found| updates(found)).count()
+        };
+        let (usual, portable) = (menu(false), menu(true));
+        assert!(!version(&usual).unwrap().contains("portable"));
+        assert!(version(&portable).unwrap().contains("portable"));
+        assert_eq!((updates(&usual), updates(&portable)), (2, 0));
+    }
+
     #[test]
     fn a_question_can_always_be_cancelled() {
         for language in Language::ALL {
@@ -469,6 +511,7 @@ mod tests {
                 opens_at_login: false,
                 update: &Status::Idle,
                 updatable: false,
+                portable: false,
             });
             items.into_iter().find_map(|item| match item {
                 Item::Stepper { value, .. } => Some(value),

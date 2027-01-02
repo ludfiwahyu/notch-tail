@@ -4,12 +4,15 @@ pub use notch_tail_core::features::update::*;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, fs, io};
+use std::{env, io};
 
 use swap::{remove, swap};
 
-/// Nama file di setiap release, sama dengan yang diunggah `.github/workflows/release.yml`.
-const ASSET: &str = "notch-tail-windows-x64.exe";
+/// Versi portable di setiap release, sama dengan yang diunggah `.github/workflows/release.yml`. Versi
+/// yang terpasang mengambil exe barunya dari sini, jadi installernya tidak perlu dijalankan lagi.
+const ASSET: &str = "notch-tail-windows-x64-portable.zip";
+/// Letak exe-nya di zip itu, sama dengan yang dibuat `package/bundle.sh`.
+const EXE: &str = "Notch Tail/notch-tail.exe";
 
 /// Exe yang terpasang.
 #[derive(Clone)]
@@ -38,8 +41,8 @@ impl Installer for Exe {
     /// Windows mengizinkan exe yang sedang berjalan diganti namanya, tetapi tidak ditimpa.
     fn install(&self, file: &Path) -> Result<(), String> {
         let new = self.0.with_extension("new.exe");
-        // Folder unduhannya bisa berada di disk lain, jadi filenya disalin dulu.
-        let installed = fs::copy(file, &new).and_then(|_| swap(&new, &self.0, &self.old()));
+        // Di folder yang sama dengan exe-nya, supaya cukup ditukar namanya.
+        let installed = extract(file, EXE, &new).and_then(|()| swap(&new, &self.0, &self.old()));
         installed.map_err(|error| {
             // Mungkin belum sempat dibuat.
             let _ = remove(&new);
@@ -52,7 +55,8 @@ impl Installer for Exe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::OpenOptions;
+    use notch_tail_core::features::shelf::archive;
+    use std::fs::{self, OpenOptions};
     use std::os::windows::fs::OpenOptionsExt;
 
     fn files(folder: &Path) -> Vec<String> {
@@ -63,16 +67,26 @@ mod tests {
         names
     }
 
-    /// Folder berisi exe versi 1, dan folder lain berisi versi 2 yang baru diunduh.
+    /// Folder berisi exe versi 1, dan zip berisi versi 2 yang baru diunduh.
     fn installed() -> (PathBuf, Exe, PathBuf) {
         let name = std::thread::current().name().unwrap().replace("::", "-");
         let folder = env::temp_dir().join(format!("{name}-{}", std::process::id()));
         let app = folder.join("app");
         fs::create_dir_all(&app).unwrap();
-        let (exe, download) = (app.join("notch-tail.exe"), folder.join(ASSET));
+        let exe = app.join("notch-tail.exe");
         fs::write(&exe, "1").unwrap();
-        fs::write(&download, "2").unwrap();
+        let download = zip(&folder, "notch-tail.exe", "2");
         (folder, Exe(exe), download)
+    }
+
+    /// Susunannya sama dengan zip portable yang dibuat `package/bundle.sh`.
+    fn zip(folder: &Path, name: &str, content: &str) -> PathBuf {
+        let app = folder.join("Notch Tail");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join(name), content).unwrap();
+        let zip = archive::compress(std::slice::from_ref(&app), |_| None).unwrap();
+        fs::remove_dir_all(app).unwrap();
+        zip
     }
 
     #[test]
@@ -89,14 +103,23 @@ mod tests {
     }
 
     #[test]
+    fn a_zip_without_the_app_changes_nothing() {
+        let (folder, exe, _) = installed();
+        let other = zip(&folder, "LICENSE", "GPL");
+        assert!(exe.install(&other).is_err());
+        assert_eq!(files(&folder.join("app")), ["notch-tail.exe"]);
+        assert_eq!(fs::read_to_string(&exe.0).unwrap(), "1");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_second_update_replaces_the_one_that_was_never_opened() {
         let (folder, exe, download) = installed();
         exe.install(&download).unwrap();
         // Versi 1 masih berjalan, jadi filenya tidak bisa dihapus.
         let running = OpenOptions::new().read(true).share_mode(1).open(exe.old());
         let running = running.unwrap();
-        fs::write(&download, "3").unwrap();
-        exe.install(&download).unwrap();
+        exe.install(&zip(&folder, "notch-tail.exe", "3")).unwrap();
         assert_eq!(fs::read_to_string(&exe.0).unwrap(), "3");
         drop(running);
         assert_eq!(fs::read_to_string(exe.old()).unwrap(), "1");

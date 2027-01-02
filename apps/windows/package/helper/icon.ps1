@@ -1,4 +1,5 @@
-# Menggambar icon.ico. Hanya perlu dijalankan lagi bila gambarnya diubah, dari apps/windows/package:
+# Menggambar icon.ico, serta icon.png dan wizard.png untuk installernya. Hanya perlu dijalankan lagi
+# bila gambarnya diubah, dari apps/windows/package:
 #   powershell -ExecutionPolicy Bypass -File helper/icon.ps1
 # Dengan -Preview, setiap ukuran juga disimpan sebagai PNG di folder itu.
 param([string]$Preview)
@@ -80,4 +81,15 @@ for ($index = 0; $index -lt $sizes.Count; $index++) {
     $offset += $images[$index].Length
 }
 foreach ($image in $images) { $writer.Write([byte[]]$image) }
-[IO.File]::WriteAllBytes((Join-Path (Split-Path $PSScriptRoot) 'icon.ico'), $stream.ToArray())
+$package = Split-Path $PSScriptRoot
+[IO.File]::WriteAllBytes((Join-Path $package 'icon.ico'), $stream.ToArray())
+[IO.File]::WriteAllBytes((Join-Path $package 'icon.png'), $images[-1])
+
+# Sisi kiri halaman terakhir installer, yang selalu 164 x 314 dikali skala layar.
+$wizard = New-Object Drawing.Bitmap 492, 942
+$canvas = [Drawing.Graphics]::FromImage($wizard)
+$canvas.Clear($dark)
+$icon = [Drawing.Image]::FromStream((New-Object IO.MemoryStream (, $images[-1])))
+$canvas.DrawImage($icon, 118, 343, 256, 256)
+$canvas.Dispose()
+$wizard.Save((Join-Path $package 'wizard.png'), [Drawing.Imaging.ImageFormat]::Png)

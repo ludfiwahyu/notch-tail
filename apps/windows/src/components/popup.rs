@@ -469,6 +469,7 @@ mod tests {
             opens_at_login: false,
             update,
             updatable: true,
+            portable: false,
         })
     }
 

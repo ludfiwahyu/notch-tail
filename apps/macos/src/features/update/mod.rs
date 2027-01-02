@@ -4,13 +4,13 @@ pub use notch_tail_core::features::update::*;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, io, process};
+use std::{env, fs, io, process};
 
 use swap::{remove, swap};
 
 /// Nama file di setiap release, sama dengan yang diunggah `.github/workflows/release.yml`.
-const ASSET: &str = "notch-tail-macos-arm64.zip";
-/// Nama aplikasinya di dalam zip, walaupun pengguna mengganti nama yang terpasang.
+const ASSET: &str = "notch-tail-macos-arm64.dmg";
+/// Nama aplikasinya di dalam dmg, walaupun pengguna mengganti nama yang terpasang.
 const APP: &str = "Notch Tail.app";
 
 /// Aplikasi yang terpasang.
@@ -62,18 +62,34 @@ impl Installer for Bundle {
 
 impl Bundle {
     fn install_from(&self, file: &Path, folder: &Path) -> Result<(), String> {
-        // Sisa pembaruan yang terputus.
-        remove(folder).map_err(|error| error.to_string())?;
-        run(Command::new("/usr/bin/ditto")
-            .args(["-x", "-k"])
-            .args([file, folder]))?;
+        // Mungkin ada sisa pembaruan yang terputus.
+        remove(folder)
+            .and_then(|()| fs::create_dir(folder))
+            .map_err(|error| error.to_string())?;
         let new = folder.join(APP);
+        copy_from(file, &new)?;
         run(Command::new("/usr/bin/codesign")
             .args(["--verify", "--deep", "--strict"])
             .arg(&new))?;
         swap(&new, &self.0, &self.old())
             .map_err(|error| format!("{} tidak bisa diperbarui: {error}", self.0.display()))
     }
+}
+
+/// Menyalin aplikasinya dari `dmg` ke `to`.
+fn copy_from(dmg: &Path, to: &Path) -> Result<(), String> {
+    // Di sebelah unduhannya, supaya tidak terlihat di Finder.
+    let volume = dmg.with_extension("volume");
+    fs::create_dir(&volume).map_err(|error| error.to_string())?;
+    run(Command::new("/usr/bin/hdiutil")
+        .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+        .args([&*volume, dmg]))?;
+    let copied = run(Command::new("/usr/bin/ditto").args([&volume.join(APP), to]));
+    // Dipaksa, karena macOS bisa masih memeriksa isinya. Isinya tidak pernah ditulis.
+    let detached = run(Command::new("/usr/bin/hdiutil")
+        .args(["detach", "-force"])
+        .arg(&volume));
+    copied.and(detached)
 }
 
 fn run(command: &mut Command) -> Result<(), String> {
@@ -89,7 +105,6 @@ fn run(command: &mut Command) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -110,7 +125,7 @@ mod tests {
             (Self(folder), Bundle(app))
         }
 
-        /// Zip berisi aplikasi versi 2. `damage` mengubahnya setelah ditandatangani.
+        /// Dmg berisi aplikasi versi 2. `damage` mengubahnya setelah ditandatangani.
         fn download(&self, damage: bool) -> PathBuf {
             let app = self.0.join("unduhan").join(APP);
             bundle(&app, "2");
@@ -121,12 +136,10 @@ mod tests {
             if damage {
                 fs::write(app.join("Contents/Resources/versi"), "3").unwrap();
             }
-            let zip = self.0.join(ASSET);
-            run(Command::new("ditto")
-                .args(["-c", "-k", "--keepParent"])
-                .args([&app, &zip]))
-            .unwrap();
-            zip
+            let dmg = self.0.join(ASSET);
+            let script = concat!(env!("CARGO_MANIFEST_DIR"), "/package/dmg.sh");
+            run(Command::new(script).args([&app, &dmg])).unwrap();
+            dmg
         }
     }
 
@@ -162,6 +175,8 @@ mod tests {
         assert_eq!(version(&app.0), "2");
         assert_eq!(version(&app.old()), "1");
         assert!(!app.0.with_file_name(".Notch Tail.new").exists());
+        let volume = folder.0.join(ASSET).with_extension("volume").join(APP);
+        assert!(!volume.exists(), "dmg-nya masih terpasang");
     }
 
     #[test]

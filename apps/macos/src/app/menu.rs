@@ -25,6 +25,7 @@ impl Controller {
                 opens_at_login: opens_at_login(),
                 update: &ivars.updater.status(),
                 updatable: Version::current().is_some(),
+                portable: ivars.folders.is_portable,
             })
         };
         menu.removeAllItems();

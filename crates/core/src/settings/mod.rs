@@ -5,6 +5,7 @@
 //! `board.rs` kisi tempat ukuran sampul dan pemutar diubah di jendela itu.
 
 pub mod board;
+pub mod folders;
 mod options;
 pub mod page;
 

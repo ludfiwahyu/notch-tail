@@ -6,8 +6,9 @@ pub mod window;
 pub use notch_tail_core::settings::*;
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use folders::Folders;
 use page::{Platform, Section};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F10, VK_F11, VK_H, VK_I};
 
@@ -63,32 +64,28 @@ pub fn defaults() -> Settings {
     }
 }
 
-pub fn load() -> Settings {
+pub fn load(path: &Path) -> Settings {
     Settings {
         // Tersimpan di file dari versi lama, padahal tidak ada penerjemahnya.
         meaning: Meaning::Off,
-        ..Settings::load(&path(), &defaults())
+        ..Settings::load(path, &defaults())
     }
 }
 
-/// `%APPDATA%\notch-tail\settings.toml`.
-pub fn path() -> PathBuf {
-    folder("APPDATA").join("settings.toml")
-}
-
-/// `%APPDATA%\notch-tail\shelf.toml`.
-pub fn shelf_path() -> PathBuf {
-    folder("APPDATA").join("shelf.toml")
-}
-
+/// Folder di sebelah exe-nya untuk versi portable. Selain itu `%APPDATA%\notch-tail` dan
 /// `%LOCALAPPDATA%\notch-tail\cache`.
-pub fn cache_dir() -> PathBuf {
-    folder("LOCALAPPDATA").join("cache")
-}
-
-fn folder(variable: &str) -> PathBuf {
-    let parent = env::var_os(variable).map_or_else(env::temp_dir, PathBuf::from);
-    parent.join(FOLDER)
+pub fn folders() -> Folders {
+    let exe = env::current_exe().unwrap_or_default();
+    Folders::beside(&exe).unwrap_or_else(|| {
+        let users_own = |variable| {
+            let parent = env::var_os(variable).map_or_else(env::temp_dir, PathBuf::from);
+            parent.join(FOLDER)
+        };
+        Folders::new(
+            users_own("APPDATA"),
+            users_own("LOCALAPPDATA").join("cache"),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -97,8 +94,9 @@ mod tests {
 
     #[test]
     fn settings_and_cache_are_in_different_folders() {
-        assert!(path().ends_with(r"notch-tail\settings.toml"));
-        assert!(cache_dir().ends_with(r"notch-tail\cache"));
+        let folders = folders();
+        assert!(folders.settings().ends_with(r"notch-tail\settings.toml"));
+        assert!(folders.cache.ends_with(r"notch-tail\cache"));
     }
 
     #[test]

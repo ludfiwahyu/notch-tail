@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::*;
+use crate::features::shelf::archive;
 
 const ASSET: &str = "notch-tail-test.exe";
 const CONTENT: &[u8] = b"versi baru";
@@ -270,4 +271,21 @@ fn local_builds_never_update() {
     thread::sleep(Duration::from_millis(200));
     assert_eq!(server.checks.load(Ordering::SeqCst), 0);
     assert_eq!(updater.status(), Status::Idle);
+}
+
+#[test]
+fn one_file_is_taken_out_of_a_zip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    fs::create_dir(path("Notch Tail")).unwrap();
+    fs::write(path("Notch Tail/notch-tail.exe"), CONTENT).unwrap();
+    fs::write(path("Notch Tail/LICENSE"), "GPL").unwrap();
+    let zip = archive::compress(&[path("Notch Tail")], |_| None).unwrap();
+    extract(&zip, "Notch Tail/notch-tail.exe", &path("new.exe")).unwrap();
+    assert_eq!(fs::read(path("new.exe")).unwrap(), CONTENT);
+
+    assert!(extract(&zip, "notch-tail.exe", &path("salah.exe")).is_err());
+    fs::write(&zip, "bukan zip").unwrap();
+    assert!(extract(&zip, "Notch Tail/notch-tail.exe", &path("salah.exe")).is_err());
+    assert!(!path("salah.exe").exists(), "tidak ada sisa");
 }

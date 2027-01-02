@@ -5,9 +5,12 @@ pub mod window;
 
 pub use notch_tail_core::settings::*;
 
+use std::env;
+
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
 
+use folders::Folders;
 use page::Platform;
 
 /// Semua fitur ada di macOS.
@@ -38,6 +41,15 @@ pub fn defaults() -> Settings {
     }
 }
 
+/// `~/Library/Application Support/notch-tail` dan `~/Library/Caches/notch-tail`.
+pub fn folders() -> Folders {
+    let library = env::home_dir()
+        .expect("folder home pengguna")
+        .join("Library");
+    let config = library.join("Application Support/notch-tail");
+    Folders::new(config, library.join("Caches/notch-tail"))
+}
+
 /// Warna aksen pilihan pengguna, atau milik macOS.
 pub fn accent_color(settings: &Settings) -> Retained<NSColor> {
     let accent = settings.accent;
@@ -58,6 +70,14 @@ impl WithAlpha for Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_and_cache_are_in_different_folders() {
+        let folders = folders();
+        let settings = "Library/Application Support/notch-tail/settings.toml";
+        assert!(folders.settings().ends_with(settings));
+        assert!(folders.cache.ends_with("Library/Caches/notch-tail"));
+    }
 
     #[test]
     fn default_shortcuts_are_written_like_in_a_menu() {
